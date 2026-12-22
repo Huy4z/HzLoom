@@ -1,0 +1,794 @@
+/* PROTOTYPE (throwaway): HzLoom v0.1 Hybrid WebGL + Native DOM Overlay Styles */
+:root {
+  --font-sans: "Noto Sans CJK SC", "Noto Sans", "Ubuntu Sans", system-ui, sans-serif;
+  --font-serif: "Noto Serif CJK SC", "Noto Serif", Georgia, serif;
+  --font-mono: "Noto Sans Mono CJK SC", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: #04060c;
+  color: #f4f7fb;
+  font-family: var(--font-sans);
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Outer viewport centers the 16:9 stage in live preview; exact 1920x1080 in export mode */
+.viewport-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #03050a;
+  overflow: hidden;
+}
+
+.stage-frame {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: center center;
+  overflow: hidden;
+  background: #050814;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+}
+
+body.export-mode .stage-frame {
+  box-shadow: none;
+}
+
+#gl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+  display: block;
+}
+
+#overlay-root {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ov-stage-inner {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  will-change: transform;
+}
+
+/* ============================================================================
+   VARIANT A: CYBER-HUD (赛博机能 HUD)
+   ============================================================================ */
+.cyber-reticles {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+}
+
+.cyber-top-left {
+  position: absolute;
+  top: 66px;
+  left: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cyber-sys-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cyber-led {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00f0ff;
+}
+
+.cyber-sys-tag {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(215, 248, 255, 0.88);
+}
+
+.cyber-section-chip {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding: 4px 12px;
+  border: 1px solid rgba(0, 240, 255, 0.42);
+  background: rgba(6, 18, 36, 0.62);
+  backdrop-filter: blur(12px);
+  color: #7df6ff;
+}
+
+.cyber-section-chip[data-hot="1"] {
+  border-color: rgba(255, 42, 133, 0.85);
+  background: rgba(255, 42, 133, 0.22);
+  color: #ffd0e5;
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.4);
+}
+
+.cyber-stems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 210px;
+  padding: 12px 14px;
+  background: rgba(7, 13, 28, 0.52);
+  border: 1px solid rgba(0, 240, 255, 0.2);
+  border-left: 3px solid rgba(0, 240, 255, 0.8);
+  backdrop-filter: blur(14px);
+}
+
+.stem-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: rgba(185, 224, 245, 0.78);
+}
+
+.stem-meter span {
+  width: 34px;
+}
+
+.stem-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.stem-fill {
+  height: 100%;
+  width: 0%;
+}
+
+.stem-c1 { background: linear-gradient(90deg, #00f0ff, #7df9ff); }
+.stem-c2 { background: linear-gradient(90deg, #6366f1, #a855f7); }
+.stem-c3 { background: linear-gradient(90deg, #ff2a85, #ff7ab6); }
+.stem-c4 { background: linear-gradient(90deg, #38bdf8, #34d399); }
+
+.cyber-top-right {
+  position: absolute;
+  top: 64px;
+  right: 72px;
+  text-align: right;
+}
+
+.cyber-timecode {
+  font-family: var(--font-mono);
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f2fbff;
+  text-shadow: 0 0 18px rgba(0, 240, 255, 0.45);
+}
+
+.cyber-telemetry-sub {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: rgba(176, 224, 246, 0.75);
+}
+
+.cyber-telemetry-sub .sep {
+  margin: 0 8px;
+  color: rgba(0, 240, 255, 0.55);
+}
+
+/* Frosted glass cyber track card */
+.cyber-card {
+  position: absolute;
+  left: 72px;
+  bottom: 104px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 18px 28px 18px 18px;
+  background: rgba(8, 15, 32, 0.56);
+  backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(0, 240, 255, 0.34);
+  border-left: 4px solid #00f0ff;
+  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.cyber-card-thumb-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  border: 1px solid rgba(155, 246, 255, 0.55);
+  overflow: hidden;
+}
+
+.cyber-card-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cyber-card-thumb-glow {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 22px rgba(0, 240, 255, 0.85);
+}
+
+.cyber-card-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  color: #49efff;
+  margin-bottom: 6px;
+}
+
+.cyber-card-title {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  text-shadow: 0 2px 16px rgba(0, 240, 255, 0.32);
+}
+
+.cyber-card-meta {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cyber-artist {
+  font-size: 18px;
+  font-weight: 500;
+  color: rgba(226, 240, 255, 0.86);
+}
+
+.cyber-badge {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 3px 10px;
+  border-radius: 2px;
+  background: rgba(255, 42, 133, 0.22);
+  border: 1px solid rgba(255, 72, 152, 0.55);
+  color: #ffc8e0;
+}
+
+/* Bottom laser progress bar */
+.cyber-progress-wrap {
+  position: absolute;
+  left: 72px;
+  right: 72px;
+  bottom: 46px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.cyber-time {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(215, 242, 255, 0.84);
+  min-width: 56px;
+}
+
+.cyber-progress-track {
+  position: relative;
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: visible;
+}
+
+.cyber-progress-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #00f0ff 0%, #8b5cf6 58%, #ff2a85 100%);
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.7);
+}
+
+.cyber-progress-spark {
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 16px #00f0ff, 0 0 28px #ff2a85;
+}
+
+.cyber-seam-tick {
+  position: absolute;
+  top: -5px;
+  width: 2px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.ov-beat-flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 48%, rgba(0, 240, 255, 0.0), rgba(0, 240, 255, 0.28) 92%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ============================================================================
+   VARIANT B: ANIME-AMBIENT (插画氛围 · 底栏频谱)
+   ============================================================================ */
+.ambient-hero {
+  position: absolute;
+  top: 96px;
+  left: 106px;
+  max-width: 960px;
+}
+
+.ambient-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.26em;
+  color: rgba(226, 238, 255, 0.76);
+  margin-bottom: 18px;
+}
+
+.ambient-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffe1b0;
+}
+
+.ambient-title {
+  font-family: var(--font-serif);
+  font-size: 74px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.14;
+  color: #ffffff;
+  text-shadow: 0 6px 34px rgba(10, 18, 42, 0.65), 0 0 28px rgba(175, 220, 255, 0.28);
+}
+
+.ambient-subtitle {
+  margin-top: 14px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 26px;
+  letter-spacing: 0.16em;
+  color: rgba(235, 242, 255, 0.86);
+  text-shadow: 0 2px 18px rgba(10, 18, 42, 0.7);
+}
+
+.ambient-rule {
+  margin: 26px 0 18px;
+  width: 112px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(255, 224, 178, 0.92), rgba(140, 218, 255, 0.12));
+}
+
+.ambient-credit {
+  font-size: 18px;
+  letter-spacing: 0.16em;
+  color: rgba(224, 236, 252, 0.84);
+  text-shadow: 0 2px 12px rgba(8, 14, 30, 0.7);
+}
+
+.credit-sep {
+  margin: 0 12px;
+  opacity: 0.55;
+}
+
+.ambient-corner-tag {
+  position: absolute;
+  top: 96px;
+  right: 106px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.2em;
+  color: rgba(226, 238, 255, 0.72);
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(12, 20, 42, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+}
+
+/* Frosted glass minimal track strip positioned cleanly above bottom bar spectrum (zero overlap) */
+.ambient-glass-strip {
+  position: absolute;
+  left: 106px;
+  bottom: 218px;
+  width: 520px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 22px 14px 14px;
+  border-radius: 18px;
+  background: rgba(12, 20, 42, 0.44);
+  backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 16px 42px rgba(4, 10, 24, 0.42);
+}
+
+.ambient-strip-thumb {
+  width: 62px;
+  height: 62px;
+  border-radius: 11px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.ambient-strip-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ambient-strip-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ambient-strip-title {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+}
+
+.ambient-strip-time {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: rgba(226, 238, 255, 0.8);
+}
+
+.ambient-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.ambient-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #9be7ff 0%, #ffe6be 100%);
+  box-shadow: 0 0 12px rgba(255, 232, 190, 0.75);
+}
+
+/* ============================================================================
+   VARIANT C: ANIME-WAVE (插画氛围 · 丝滑声浪 — Asymmetric Gallery Variant)
+   ============================================================================ */
+.wave-vertical-caption {
+  position: absolute;
+  top: 104px;
+  left: 84px;
+  writing-mode: vertical-rl;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  letter-spacing: 0.36em;
+  color: rgba(242, 247, 255, 0.76);
+  text-shadow: 0 4px 18px rgba(8, 12, 26, 0.65);
+}
+
+.wave-v-line {
+  width: 1px;
+  height: 64px;
+  background: linear-gradient(180deg, rgba(255, 224, 180, 0.85), rgba(255, 255, 255, 0.1));
+}
+
+.wave-showcase-card {
+  position: absolute;
+  top: 132px;
+  right: 112px;
+  width: 390px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: rgba(11, 18, 36, 0.48);
+  backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 28px 72px rgba(4, 10, 26, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.wave-card-art-wrap {
+  position: relative;
+  width: 100%;
+  height: 240px;
+  overflow: hidden;
+}
+
+.wave-card-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wave-card-art-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.45), transparent 60%);
+  opacity: 0.1;
+}
+
+.wave-card-content {
+  padding: 28px 30px 30px;
+}
+
+.wave-card-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: rgba(180, 224, 255, 0.78);
+  margin-bottom: 12px;
+}
+
+.wave-card-title {
+  font-family: var(--font-serif);
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+}
+
+.wave-card-sub {
+  margin-top: 8px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  color: rgba(232, 240, 255, 0.8);
+}
+
+.wave-card-artist {
+  margin-top: 16px;
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 232, 198, 0.88);
+}
+
+.wave-progress-block {
+  margin-top: 26px;
+}
+
+.wave-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.wave-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #88e2ff, #d4bcff, #ffe0b5);
+}
+
+.wave-progress-times {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: rgba(220, 234, 252, 0.72);
+}
+
+/* ============================================================================
+   PROTOTYPE CHROME (hidden automatically when ?export=1)
+   ============================================================================ */
+body.export-mode .proto-chrome {
+  display: none !important;
+}
+
+/* Floating Bottom Prototype Switcher (prototype/UI.md) */
+.proto-switcher {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(16px);
+  color: #f8fafc;
+  font-size: 13px;
+}
+
+.proto-switcher button {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 15px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.proto-switcher button:hover {
+  background: rgba(0, 240, 255, 0.24);
+  border-color: rgba(0, 240, 255, 0.65);
+}
+
+.proto-switcher-label {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  min-width: 260px;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+.proto-tag {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #111827;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+/* Collapsible Top-Right Live Inspector & Playback Drawer */
+.proto-drawer {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 900;
+  width: 340px;
+  border-radius: 14px;
+  background: rgba(10, 13, 22, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  color: #e2e8f0;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.proto-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.proto-drawer.collapsed .proto-drawer-body {
+  display: none;
+}
+
+.proto-drawer-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proto-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.proto-btn {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.proto-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.proto-btn.primary {
+  background: rgba(0, 240, 255, 0.22);
+  border-color: rgba(0, 240, 255, 0.6);
+}
+
+.proto-scrub {
+  width: 100%;
+  accent-color: #00f0ff;
+}
+
+.proto-file-label {
+  flex: 1;
+  text-align: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.proto-file-label:hover {
+  border-color: #00f0ff;
+  color: #fff;
+}
+
+.proto-file-label input {
+  display: none;
+}
+
+.proto-state-box {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: pre-wrap;
+  color: #93c5fd;
+  max-height: 195px;
+  overflow: auto;
+}

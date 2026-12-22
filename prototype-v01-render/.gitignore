@@ -1,0 +1,4 @@
+node_modules/
+output/
+public/assets/*.wav
+public/assets/*.profile.json

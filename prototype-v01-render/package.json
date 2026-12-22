@@ -1,0 +1,14 @@
+{
+  "name": "hzloom-prototype-v01-render",
+  "private": true,
+  "type": "module",
+  "description": "PROTOTYPE (throwaway) for HzLoom #6: visual aesthetics (cyber-hud / anime-ambient) + Ubuntu 26.04 RTX 4060 headless Chromium -> FFmpeg h264_nvenc 30s chunk concat verification.",
+  "scripts": {
+    "preview": "node server.mjs",
+    "export": "node export.mjs",
+    "benchmark": "node export.mjs --benchmark-only"
+  },
+  "dependencies": {
+    "playwright": "^1.52.0"
+  }
+}

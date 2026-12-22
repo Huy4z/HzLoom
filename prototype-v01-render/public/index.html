@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HzLoom v0.1 Visual Prototype (Throwaway)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!--
+    PROTOTYPE PLAN (prototype/UI.md):
+    Three structurally distinct visualizer presets (cyber-hud, anime-ambient, anime-wave),
+    switchable via ?variant= and the floating bottom bar, sharing one WebGL2 compositing canvas
+    + native DOM Overlay layer (ADR 0008) for both live 60fps preview and deterministic NVENC export.
+  -->
+  <div class="viewport-shell">
+    <div class="stage-frame" id="stage-frame">
+      <canvas id="gl-canvas" width="1920" height="1080"></canvas>
+      <div id="overlay-root"></div>
+    </div>
+  </div>
+
+  <!-- Collapsible Live Preview Controls & State Readout (auto-hidden in ?export=1) -->
+  <div class="proto-drawer proto-chrome" id="proto-drawer">
+    <div class="proto-drawer-head" id="proto-drawer-toggle">
+      <span>HZLOOM PROTOTYPE INSPECTOR</span>
+      <span id="drawer-caret">▼</span>
+    </div>
+    <div class="proto-drawer-body">
+      <div class="proto-row">
+        <button class="proto-btn primary" id="btn-play">▶ Play Audio</button>
+        <button class="proto-btn" id="btn-seam">Jump 29.0s (Seam)</button>
+      </div>
+      <input type="range" class="proto-scrub" id="scrub-range" min="0" max="3839" value="1830" />
+      <div class="proto-row">
+        <label class="proto-file-label">
+          Load Audio (.mp3/.wav)
+          <input type="file" id="input-audio" accept="audio/*" />
+        </label>
+        <label class="proto-file-label">
+          Load Image (.png/.jpg)
+          <input type="file" id="input-image" accept="image/*" />
+        </label>
+      </div>
+      <div class="proto-state-box" id="state-readout">Initializing WebGL2 compositor...</div>
+    </div>
+  </div>
+
+  <!-- Floating Bottom Variant Switcher (prototype/UI.md) -->
+  <div class="proto-switcher proto-chrome" id="proto-switcher">
+    <span class="proto-tag">PROTOTYPE</span>
+    <button id="btn-prev" title="Previous variant (←)">←</button>
+    <div class="proto-switcher-label" id="switcher-label">A · cyber-hud</div>
+    <button id="btn-next" title="Next variant (→)">→</button>
+  </div>
+
+  <audio id="audio-el" preload="auto"></audio>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
