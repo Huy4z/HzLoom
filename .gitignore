@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.local
+data/
+output/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.scratch/
