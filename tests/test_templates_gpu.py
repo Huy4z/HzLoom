@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ import soundfile as sf
 from PIL import Image
 
 from hzloom.audio import analyze_audio
+from hzloom.blender_env import build_nvidia_gpu_env, find_blender_executable
 from hzloom.models import PreviewRenderConfig
 from hzloom.overlay import build_overlay_assets
 from hzloom.pipeline import run_preview_pipeline
@@ -144,8 +146,21 @@ def test_both_reference_templates_and_all_five_visual_components_render_on_rtx_4
         "anime-ambient",
         overrides={"text_overlay": {"style": "hidden", "show_progress": False}},
     )
+    anime_hud_text = _render_variant(
+        "anime_hud_text",
+        "anime-ambient",
+        overrides={"text_overlay": {"style": "hud", "show_progress": True}},
+    )
     text_slice = (slice(int(360 * 0.35), int(360 * 0.64)), slice(int(640 * 0.02), int(640 * 0.48)))
     assert _mean_abs_diff(anime_default[text_slice], anime_hidden_text[text_slice]) > 4.0
+    assert _mean_abs_diff(anime_default[text_slice], anime_hud_text[text_slice]) > 4.0
+
+    cyber_artistic_text = _render_variant(
+        "cyber_artistic_text",
+        "cyber-hud",
+        overrides={"text_overlay": {"style": "artistic", "show_progress": False}},
+    )
+    assert _mean_abs_diff(cyber_default, cyber_artistic_text) > 5.0
 
     # 4. Toggle background mode + blur and effects (bloom=0, particles=False, shake=0, ca=0)
     cyber_no_fx = _render_variant(
@@ -163,22 +178,65 @@ def test_both_reference_templates_and_all_five_visual_components_render_on_rtx_4
     )
     assert _mean_abs_diff(cyber_default, cyber_no_fx) > 6.0
 
-    # 5. Drop-in third-party/community TemplatePack with ZERO code changes (no render_scene.py!)
+    # 5. Drop-in community TemplatePack with custom scene_contract names & standard Blender planes
     dropin_root = tmp_path / "community_templates"
     dropin_pack = dropin_root / "community-glow"
     dropin_pack.mkdir(parents=True)
     src_pack = load_template_pack("anime-ambient")
-    shutil.copy2(src_pack.entry_blend_path, dropin_pack / "master.blend")
+    custom_blend = dropin_pack / "master.blend"
+    shutil.copy2(src_pack.entry_blend_path, custom_blend)
+
+    # Rename objects & replace HZ_CoverArt with Blender's native primitive_plane_add() mesh
+    rename_expr = (
+        "import bpy; "
+        "bpy.data.objects['HZ_Camera'].name = 'Comm_Cam'; "
+        "bpy.data.objects['HZ_Backdrop'].name = 'Comm_BG'; "
+        "bpy.data.objects['HZ_HudBackplate'].name = 'Comm_BP'; "
+        "old_cov = bpy.data.objects['HZ_CoverArt']; "
+        "cov_mat = old_cov.data.materials[0]; "
+        "cov_mat.name = 'Comm_CoverMat'; "
+        "bpy.data.objects.remove(old_cov, do_unlink=True); "
+        "bpy.ops.mesh.primitive_plane_add(size=2.0, location=(0, 0, -0.004)); "
+        "new_cov = bpy.context.active_object; "
+        "new_cov.name = 'Comm_Cover'; "
+        "new_cov.data.materials.append(cov_mat); "
+        "bpy.context.preferences.filepaths.save_version = 0; "
+        f"bpy.ops.wm.save_as_mainfile(filepath={str(custom_blend.resolve())!r})"
+    )
+    proc = subprocess.run(
+        [
+            find_blender_executable(),
+            "--background",
+            str(custom_blend),
+            "--python-exit-code",
+            "1",
+            "--python-expr",
+            rename_expr,
+        ],
+        env=build_nvidia_gpu_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Community blend setup failed: {proc.stderr}"
+
     manifest_data = src_pack.manifest.model_dump()
     manifest_data["template_id"] = "community-glow"
     manifest_data["name"] = "Community Glow Pack"
     manifest_data["build_script"] = None
     manifest_data["render_script"] = None
+    manifest_data["scene_contract"]["camera"] = "Comm_Cam"
+    manifest_data["scene_contract"]["backdrop"] = "Comm_BG"
+    manifest_data["scene_contract"]["hud_backplate"] = "Comm_BP"
+    manifest_data["scene_contract"]["cover_art"] = "Comm_Cover"
     (dropin_pack / "manifest.json").write_text(
         json.dumps(manifest_data, indent=2), encoding="utf-8"
     )
     dropin_frame = _render_variant(
-        "dropin_community", "community-glow", templates_root=dropin_root
+        "dropin_community",
+        "community-glow",
+        overrides={"cover": {"shape": "circle", "show_border": True}},
+        templates_root=dropin_root,
     )
     assert float(np.std(dropin_frame)) > 14.0
 

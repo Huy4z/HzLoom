@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 
@@ -12,6 +13,7 @@ def main() -> None:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Could not load universal Blender driver at {driver_path}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     module.main()
 

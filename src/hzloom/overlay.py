@@ -61,9 +61,9 @@ ARTISTIC_FONT_CANDIDATES: dict[str, tuple[str, ...]] = {
 def compute_cover_bounds(
     cover: CoverComponent, width: int, height: int
 ) -> tuple[float, float, float, float]:
-    """Return normalized (u0, v0, u1, v1) bounds, enforcing pixel-square aspect for circles."""
+    """Return normalized (u0, v0, u1, v1) bounds enforcing 1:1 pixel-square cover aspect."""
     u0, v0, u1, v1 = cover.rect.bounds
-    if cover.shape != "circle":
+    if cover.shape == "hidden":
         return (u0, v0, u1, v1)
     box_w_px = (u1 - u0) * float(width)
     box_h_px = (v1 - v0) * float(height)
@@ -75,30 +75,45 @@ def compute_cover_bounds(
     return (cu - half_u, cv - half_v, cu + half_u, cv + half_v)
 
 
+def is_cyber_left_wireframe_layout(components: VisualComponents) -> bool:
+    """Return True when HUD sits on the right and cover occupies Cyber HUD's lower-left slot."""
+    return (
+        components.text_overlay.style == "hud"
+        and components.cover.shape != "hidden"
+        and components.cover.rect.x < 0.12
+        and components.cover.rect.y >= 0.32
+        and components.text_overlay.rect.x >= 0.35
+    )
+
+
 def compute_progress_bar_rect(
     components: VisualComponents, layout: TemplateLayout | None = None
 ) -> NormalizedRect:
     """Compute the normalized progress rail rect shared by 2D overlay and 3D Blender playhead."""
     tr = components.text_overlay.rect
+    if layout is not None:
+        hp = layout.hud_panel
+        if (
+            abs(tr.x - hp.x) < 1e-3
+            and abs(tr.y - hp.y) < 1e-3
+            and abs(tr.w - hp.w) < 1e-3
+            and abs(tr.h - hp.h) < 1e-3
+        ):
+            bar = layout.progress_bar
+            # Keep space inside the HUD box beneath the rail for timecodes when panel is compact
+            if components.text_overlay.style == "hud":
+                max_y = tr.y + tr.h * 0.87
+                if bar.y > max_y:
+                    return NormalizedRect(x=bar.x, y=max_y, w=bar.w, h=bar.h)
+            return bar.model_copy(deep=True)
     if components.text_overlay.style == "hud":
-        if layout is not None:
-            hp = layout.hud_panel
-            if (
-                abs(tr.x - hp.x) < 1e-3
-                and abs(tr.y - hp.y) < 1e-3
-                and abs(tr.w - hp.w) < 1e-3
-                and abs(tr.h - hp.h) < 1e-3
-            ):
-                return layout.progress_bar.model_copy(deep=True)
-        return NormalizedRect(
-            x=min(0.96, tr.x + tr.w * 0.04),
-            y=min(0.95, tr.y + tr.h * 0.89),
-            w=max(0.05, min(1.0 - (tr.x + tr.w * 0.04), tr.w * 0.92)),
-            h=0.006,
-        )
+        x_hud = min(0.95, tr.x + tr.w * 0.04)
+        y_hud = min(0.92, tr.y + tr.h * 0.85)
+        w_hud = max(0.05, min(1.0 - x_hud - 0.01, tr.w * 0.92))
+        return NormalizedRect(x=x_hud, y=y_hud, w=w_hud, h=0.006)
 
     x_art = min(0.92, tr.x + tr.w * 0.02)
-    y_art = min(0.94, tr.y + tr.h * 0.88)
+    y_art = min(0.92, tr.y + tr.h * 0.86)
     w_art = max(0.08, min(1.0 - x_art - 0.01, tr.w * 0.90))
     return NormalizedRect(x=x_art, y=y_art, w=w_art, h=0.004)
 
@@ -111,13 +126,27 @@ def _load_overlay_font(
     custom_fonts: Mapping[str, Path] | None = None,
 ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     has_cjk = bool(text and _contains_cjk(text))
-    if custom_fonts and not has_cjk:
-        for custom_key in (style, "display" if style == "artistic_title" else ""):
-            if custom_key and custom_key in custom_fonts:
-                try:
-                    return ImageFont.truetype(str(custom_fonts[custom_key]), size=size)
-                except OSError:
-                    pass
+    if custom_fonts:
+        if has_cjk:
+            cjk_keys: tuple[str, ...] = (
+                (f"cjk_{style}", "cjk_title", "cjk_display", "cjk")
+                if style in {"artistic_title", "bold", "heavy", "semibold"}
+                else (f"cjk_{style}", "cjk_subtitle", "cjk_regular", "cjk")
+            )
+            for ckey in cjk_keys:
+                if ckey in custom_fonts:
+                    try:
+                        return ImageFont.truetype(str(custom_fonts[ckey]), size=size)
+                    except OSError:
+                        pass
+        else:
+            latin_keys = (style, "display") if style == "artistic_title" else (style,)
+            for custom_key in latin_keys:
+                if custom_key in custom_fonts:
+                    try:
+                        return ImageFont.truetype(str(custom_fonts[custom_key]), size=size)
+                    except OSError:
+                        pass
 
     if has_cjk:
         if style == "artistic_title":
@@ -311,7 +340,10 @@ def _prepare_cover_and_background(
                 config.width, config.height, primary_rgb, secondary_rgb
             )
     else:
-        if has_explicit_bg and config.background_path:
+        # `blurred_cover` mode prefers cover art (falling back to background_path if no cover art).
+        if has_explicit_cover:
+            base_bg = _cover_fit_resize(cover_sq, config.width, config.height)
+        elif has_explicit_bg and config.background_path:
             with Image.open(config.background_path) as src_bg:
                 base_bg = _cover_fit_resize(src_bg, config.width, config.height)
         else:
@@ -478,9 +510,9 @@ def _render_hud_text_layer(
     hx0, hy0, hx1, hy1 = px(tr.x), py(tr.y), px(tr.x + tr.w), py(tr.y + tr.h)
     panel_w = max(8, hx1 - hx0)
     panel_h = max(8, hy1 - hy0)
-    # Local HUD typography scale adapts cleanly if user resizes the HUD card.
+    # Local HUD typography scale adapts cleanly when user resizes the HUD card.
     hud_s = scale * min(panel_w / max(1.0, 0.576 * w), panel_h / max(1.0, 0.780 * h))
-    hud_s = max(scale * 0.45, min(scale * 1.35, hud_s))
+    hud_s = max(scale * 0.28, min(scale * 1.35, hud_s))
 
     # 1. Soft outer drop shadow + deep smoked obsidian glass fill in backplate
     shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -690,7 +722,8 @@ def _render_hud_text_layer(
 
     # Minimal progress footer: current timecode (left) + total duration (right), ZERO media buttons
     f_time = _load_overlay_font("mono", max(10, int(24 * hud_s)), custom_fonts=custom_fonts)
-    time_y = pry + max(6, int(28 * hud_s))
+    time_h = max(12, int(26 * hud_s))
+    time_y = min(pry + max(6, int(26 * hud_s)), hy1 - time_h - max(4, int(10 * hud_s)))
     if components.text_overlay.show_progress:
         total_str = format_timecode(metadata.duration_sec)
         tb = fg_draw.textbbox((0, 0), total_str, font=f_time)
@@ -698,16 +731,11 @@ def _render_hud_text_layer(
             (prx1 - (tb[2] - tb[0]), time_y),
             total_str,
             font=f_time,
-            fill=(228, 234, 245, 220),
+            fill=(*text_rgb, 224),
         )
 
-    # 4. Left Cyber wireframe header & mini-EQ accent when cover is on left and HUD on right
-    if (
-        components.cover.shape != "hidden"
-        and components.cover.rect.x < 0.15
-        and tr.x > 0.32
-        and layout is not None
-    ):
+    # 4. Left Cyber wireframe header & mini-EQ accent only for Cyber HUD's standard layout
+    if is_cyber_left_wireframe_layout(components) and layout is not None:
         lx0, ly0, lx1 = px(0.028), py(0.142), px(0.374)
         fg_draw.line(
             [(lx0, ly0), (lx1, ly0)], fill=(255, 255, 255, 130), width=max(1, int(1.6 * scale))
@@ -798,9 +826,9 @@ def _render_hud_text_layer(
 
 def _render_artistic_text_layer(
     *,
+    back: Image.Image,
     fg: Image.Image,
     metadata: TrackMetadata,
-    config: PreviewRenderConfig,
     components: VisualComponents,
     progress_rect: NormalizedRect,
     w: int,
@@ -808,7 +836,7 @@ def _render_artistic_text_layer(
     scale: float,
     secondary_rgb: tuple[int, int, int],
     custom_fonts: Mapping[str, Path] | None,
-) -> tuple[Image.Image, tuple[int, int], ImageFont.FreeTypeFont | ImageFont.ImageFont]:
+) -> tuple[Image.Image, Image.Image, tuple[int, int], ImageFont.FreeTypeFont | ImageFont.ImageFont]:
     """Render ethereal calligraphic serif title & subtitle (zero opaque HUD box)."""
     tr = components.text_overlay.rect
     tx0 = int(round(tr.x * w))
@@ -819,7 +847,12 @@ def _render_artistic_text_layer(
     box_h = max(40, ty1 - ty0)
 
     title_str = components.text_overlay.title or metadata.title
-    artist_str = components.text_overlay.artist or metadata.artist
+    base_artist = components.text_overlay.artist or metadata.artist
+    artist_str = (
+        f"{base_artist}  /  {components.text_overlay.genre}"
+        if components.text_overlay.genre
+        else base_artist
+    )
     text_rgb = hex_to_rgb(components.text_overlay.primary_color)
 
     measure = ImageDraw.Draw(fg)
@@ -915,7 +948,7 @@ def _render_artistic_text_layer(
         ),
     )
 
-    # Optional subtle minimalist progress hairline if explicitly enabled
+    # Optional subtle minimalist progress hairline (rail drawn on backplate behind 3D playhead)
     f_time = _load_overlay_font("mono", max(9, int(18 * scale)), custom_fonts=custom_fonts)
     prx0 = int(round(progress_rect.x * w))
     pry = int(round(progress_rect.y * h))
@@ -924,7 +957,7 @@ def _render_artistic_text_layer(
 
     if components.text_overlay.show_progress:
         rail_h = max(1, int(2.0 * scale))
-        crisp_draw.rounded_rectangle(
+        ImageDraw.Draw(back).rounded_rectangle(
             [prx0, pry - rail_h, prx1, pry + rail_h],
             radius=rail_h,
             fill=(255, 255, 255, 72),
@@ -935,10 +968,21 @@ def _render_artistic_text_layer(
             (prx1 - (tb[2] - tb[0]), time_y),
             total_str,
             font=f_time,
-            fill=(*text_rgb, 200),
+            fill=(*text_rgb, 215),
         )
 
-    return fg, (prx0, time_y), f_time
+    return back, fg, (prx0, time_y), f_time
+
+
+def _composite_custom_overlay(layer: Image.Image, overlay_path: Path | None) -> Image.Image:
+    if overlay_path is None or not overlay_path.is_file():
+        return layer
+    try:
+        with Image.open(overlay_path) as extra:
+            rgba = extra.convert("RGBA").resize(layer.size, Image.Resampling.LANCZOS)
+            return Image.alpha_composite(layer, rgba)
+    except OSError:
+        return layer
 
 
 def build_overlay_assets(
@@ -950,6 +994,7 @@ def build_overlay_assets(
     components: VisualComponents,
     layout: TemplateLayout | None = None,
     custom_fonts: Mapping[str, Path] | None = None,
+    custom_vectors: Mapping[str, Path] | None = None,
 ) -> OverlayAssets:
     """Build 2x-supersampled transparent 2D overlay layers, cover RGBA, and graded backdrop."""
     out = Path(output_dir)
@@ -1011,10 +1056,10 @@ def build_overlay_assets(
             custom_fonts=custom_fonts,
         )
     elif components.text_overlay.style == "artistic":
-        fg, time_pos, f_time = _render_artistic_text_layer(
+        back, fg, time_pos, f_time = _render_artistic_text_layer(
+            back=back,
             fg=fg,
             metadata=metadata,
-            config=config,
             components=components,
             progress_rect=progress_rect,
             w=w,
@@ -1023,6 +1068,10 @@ def build_overlay_assets(
             secondary_rgb=secondary_rgb,
             custom_fonts=custom_fonts,
         )
+
+    if custom_vectors:
+        back = _composite_custom_overlay(back, custom_vectors.get("backplate_overlay"))
+        fg = _composite_custom_overlay(fg, custom_vectors.get("foreground_overlay"))
 
     backplate_png = out / "hud_backplate.png"
     back.resize((config.width, config.height), Image.Resampling.LANCZOS).save(
@@ -1039,6 +1088,7 @@ def build_overlay_assets(
     start_int = max(0, int(math.floor(start_sec)))
     end_int = max(start_int, int(math.floor(start_sec + config.duration_sec)))
     show_tc = components.text_overlay.style != "hidden" and components.text_overlay.show_progress
+    tc_rgb = hex_to_rgb(components.text_overlay.primary_color)
 
     timecode_pngs: dict[int, Path] = {}
     if show_tc:
@@ -1048,7 +1098,7 @@ def build_overlay_assets(
                 time_pos,
                 format_timecode(float(sec)),
                 font=f_time,
-                fill=(242, 246, 255, 238),
+                fill=(*tc_rgb, 238),
             )
             tc_path = out / f"timecode_{sec:04d}.png"
             tc_img.resize((config.width, config.height), Image.Resampling.LANCZOS).save(

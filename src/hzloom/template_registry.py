@@ -8,9 +8,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from hzloom.visual_components import TemplatePackManifest
+from hzloom.visual_components import TEMPLATE_ID_PATTERN, TemplatePackManifest
 
-_VALID_TEMPLATE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_VALID_TEMPLATE_ID = re.compile(TEMPLATE_ID_PATTERN)
 
 
 class TemplatePackError(ValueError):
@@ -179,7 +179,7 @@ def load_template_pack(
     templates_root: str | Path | None = None,
 ) -> TemplatePack:
     """Load and validate a single TemplatePack by `template_id`."""
-    if not _VALID_TEMPLATE_ID.match(template_id):
+    if not _VALID_TEMPLATE_ID.fullmatch(template_id):
         raise TemplatePackError(f"Invalid template_id: {template_id!r}")
     root = Path(templates_root) if templates_root is not None else get_default_templates_root()
     pack_dir = root / template_id

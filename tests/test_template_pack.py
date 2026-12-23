@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from hzloom.models import PreviewRenderConfig, TrackMetadata
+from hzloom.models import NormalizedRect, PreviewRenderConfig, TrackMetadata
 from hzloom.template_registry import (
     TemplatePackError,
     discover_templates,
@@ -151,6 +151,14 @@ def test_resolve_visual_components_preserves_template_defaults_for_unset_preview
     assert resolved_default.spectrum.primary_color == "#50E3C2"
     assert resolved_default.effects.bloom_intensity == pytest.approx(0.40)
 
+    # Deserialized JSON round-trip of PreviewRenderConfig must NOT clobber non-cyber-hud defaults
+    round_tripped = PreviewRenderConfig.model_validate_json(
+        PreviewRenderConfig(template_id="anime-dropin").model_dump_json()
+    )
+    resolved_rt = resolve_visual_components(manifest, preview_config=round_tripped)
+    assert resolved_rt.spectrum.primary_color == "#50E3C2"
+    assert resolved_rt.effects.bloom_intensity == pytest.approx(0.40)
+
     # Explicitly set fields on PreviewRenderConfig override the template defaults
     resolved_override = resolve_visual_components(
         manifest,
@@ -218,6 +226,16 @@ def test_validate_template_pack_rejects_path_traversal_and_id_mismatch(tmp_path:
     with pytest.raises(TemplatePackError, match="inside template pack"):
         validate_template_pack(traversal_dir)
 
+    # Typo in scene_contract or assets must fail validation loudly (extra="forbid")
+    typo_dir = tmp_path / "typo-pack"
+    typo_dir.mkdir()
+    (typo_dir / "master.blend").write_bytes(b"BLENDER")
+    typo_manifest = _sample_manifest_dict("typo-pack")
+    typo_manifest["scene_contract"] = {"compositor_bloom": "HZ_Comp_Bloom"}
+    (typo_dir / "manifest.json").write_text(json.dumps(typo_manifest), encoding="utf-8")
+    with pytest.raises(TemplatePackError, match="Invalid manifest.json"):
+        validate_template_pack(typo_dir)
+
 
 def _sample_track_metadata() -> TrackMetadata:
     return TrackMetadata(
@@ -260,7 +278,7 @@ def test_overlay_pipeline_renders_circle_cover_artistic_text_and_crisp_artwork_b
         background=BackgroundComponent(mode="artwork", blur_strength=0.0, bass_zoom_strength=0.4),
         cover=CoverComponent(
             shape="circle",
-            rect={"x": 0.70, "y": 0.15, "w": 0.20, "h": 0.36},  # type: ignore[arg-type]
+            rect=NormalizedRect(x=0.70, y=0.15, w=0.20, h=0.36),
             show_border=True,
             glow_enabled=True,
         ),
@@ -271,7 +289,7 @@ def test_overlay_pipeline_renders_circle_cover_artistic_text_and_crisp_artwork_b
         ),
         text_overlay=TextOverlayComponent(
             style="artistic",
-            rect={"x": 0.03, "y": 0.28, "w": 0.45, "h": 0.30},  # type: ignore[arg-type]
+            rect=NormalizedRect(x=0.03, y=0.28, w=0.45, h=0.30),
             title="Mercury Lamp",
             artist="Shiki ~ Link to you ?",
             primary_color="#FFFFFF",
@@ -380,3 +398,82 @@ def test_builtin_templates_discover_both_reference_packs() -> None:
     # Cover box and artistic title rect must not vertically collide when cover is enabled
     assert anime_vc.cover.rect.y + anime_vc.cover.rect.h <= anime_vc.text_overlay.rect.y - 0.04
 
+
+def test_overlay_blurred_cover_uses_cover_over_bg_and_composites_custom_vectors(
+    tmp_path: Path,
+) -> None:
+    from PIL import Image
+
+    from hzloom.overlay import build_overlay_assets
+
+    # Solid green cover vs solid blue background so we can verify source selection
+    cover_path = tmp_path / "cover_green.png"
+    bg_path = tmp_path / "bg_blue.png"
+    Image.new("RGB", (256, 256), (20, 220, 40)).save(cover_path)
+    Image.new("RGB", (640, 360), (20, 40, 230)).save(bg_path)
+
+    # Custom template vector/overlay stamp in top-right corner
+    vec_path = tmp_path / "stamp.png"
+    stamp = Image.new("RGBA", (640, 360), (0, 0, 0, 0))
+    stamp.paste((255, 200, 0, 255), (580, 10, 620, 50))
+    stamp.save(vec_path)
+
+    cfg = PreviewRenderConfig(
+        width=640,
+        height=360,
+        fps=30,
+        start_sec=2.0,
+        duration_sec=1.0,
+        cover_path=str(cover_path),
+        background_path=str(bg_path),
+    )
+
+    vc_art = VisualComponents(
+        background=BackgroundComponent(mode="artwork", blur_strength=0.0),
+        cover=CoverComponent(shape="hidden"),
+        text_overlay=TextOverlayComponent(
+            style="artistic",
+            title="月光",
+            artist="测试歌手",
+            primary_color="#FF8800",
+            show_progress=True,
+        ),
+    )
+    art_assets = build_overlay_assets(
+        output_dir=tmp_path / "mode_art",
+        metadata=_sample_track_metadata(),
+        bpm=120.0,
+        config=cfg,
+        components=vc_art,
+        custom_vectors={"foreground_overlay": vec_path},
+    )
+    vc_blur = vc_art.model_copy(
+        update={"background": BackgroundComponent(mode="blurred_cover", blur_strength=0.5)}
+    )
+    blur_assets = build_overlay_assets(
+        output_dir=tmp_path / "mode_blur",
+        metadata=_sample_track_metadata(),
+        bpm=120.0,
+        config=cfg,
+        components=vc_blur,
+    )
+
+    with (
+        Image.open(art_assets.background_png) as img_a,
+        Image.open(blur_assets.background_png) as img_b,
+    ):
+        arr_a = np.asarray(img_a, dtype=np.float32)
+        arr_b = np.asarray(img_b, dtype=np.float32)
+        # artwork mode uses blue background_path -> B > G
+        assert float(arr_a[:, :, 2].mean()) > float(arr_a[:, :, 1].mean()) + 30.0
+        # blurred_cover mode uses green cover_path -> G > B
+        assert float(arr_b[:, :, 1].mean()) > float(arr_b[:, :, 2].mean()) + 15.0
+
+    # Custom foreground_overlay vector asset must appear in top-right of foreground_png
+    with Image.open(art_assets.foreground_png) as fg_img:
+        fg_arr = np.asarray(fg_img)
+        assert int(fg_arr[25, 600, 3]) > 200
+
+    # artistic + show_progress=True must draw empty rail on backplate (behind 3D playhead)
+    with Image.open(art_assets.backplate_png) as bp_img:
+        assert int(np.max(np.asarray(bp_img)[:, :, 3])) > 30

@@ -26,12 +26,9 @@ WORLD_H = 9.0
 CAM_DIST = 200.0 / 9.0
 
 WAVE_SAMPLES = 192
-ACCENT_BARS_COUNT = 36
 BARS_STYLE_COUNT = 56
 RADIAL_STYLE_COUNT = 128
 SPEC_PARTICLES_COUNT = 160
-MINI_EQ_COUNT = 22
-RADIAL_HALO_COUNT = 144
 
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
 
@@ -45,7 +42,7 @@ class DriverContext:
     cfg: dict[str, Any]
     components: dict[str, Any]
     contract: dict[str, str]
-    mini_eq_box: tuple[float, float, float, float]
+    mini_eq_box: tuple[float, float, float, float] | None
     spectrum_box: tuple[float, float, float, float]
     progress_rail: tuple[float, float, float, float]
     tc_images: dict[int, Any]
@@ -53,8 +50,11 @@ class DriverContext:
     particle_is_foreground: np.ndarray | None
     spec_particle_seeds: np.ndarray
     cumulative_mids: np.ndarray
+    backdrop_base_scale: tuple[float, float, float]
     backdrop_base_strength: float
     backdrop_base_wash: float
+    bloom_base_strength: float
+    streaks_base_strength: float
     post_glow_base_strength: float
     start_sec: float
     duration_sec: float
@@ -170,30 +170,93 @@ def _get_comp_input(comp_ng: Any, node_name: str, socket_name: str, fallback: fl
     return float(node.inputs[socket_name].default_value)
 
 
+def _resolve_material(obj_name: str | None, fallback_mat_name: str) -> Any:
+    """Resolve active material from contracted object first, then global fallback name."""
+    if obj_name:
+        obj = _get_obj(obj_name)
+        if obj is not None and getattr(obj, "data", None) is not None:
+            mats = getattr(obj.data, "materials", None)
+            if mats and len(mats) > 0 and mats[0] is not None:
+                return mats[0]
+    return bpy.data.materials.get(fallback_mat_name)
+
+
+def _bind_material_image(mat: Any, preferred_node_name: str, img: Any) -> None:
+    if mat is None or not mat.use_nodes or mat.node_tree is None:
+        return
+    node = mat.node_tree.nodes.get(preferred_node_name)
+    if node is None:
+        node = next((n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"), None)
+    if node is not None:
+        node.image = img
+
+
+def _set_mat_input_obj(
+    obj_name: str | None,
+    fallback_mat_name: str,
+    node_name: str,
+    socket_name: str,
+    value: Any,
+) -> None:
+    mat = _resolve_material(obj_name, fallback_mat_name)
+    if mat is None or not mat.use_nodes or mat.node_tree is None:
+        return
+    node = mat.node_tree.nodes.get(node_name)
+    if node is None or socket_name not in node.inputs:
+        return
+    node.inputs[socket_name].default_value = value
+
+
+def _get_mat_input_obj(
+    obj_name: str | None,
+    fallback_mat_name: str,
+    node_name: str,
+    socket_name: str,
+    fallback: float,
+) -> float:
+    mat = _resolve_material(obj_name, fallback_mat_name)
+    if mat is None or not mat.use_nodes or mat.node_tree is None:
+        return fallback
+    node = mat.node_tree.nodes.get(node_name)
+    if node is None or socket_name not in node.inputs:
+        return fallback
+    return float(node.inputs[socket_name].default_value)
+
+
 def _set_plane_world_rect(
     obj: Any,
     bounds: tuple[float, float, float, float],
     z: float,
     scale_margin: float = 1.0,
 ) -> None:
-    """Position and resize a 4-vertex XY plane mesh cleanly to normalized bounds at depth z."""
+    """Position and scale an XY plane/mesh cleanly to normalized bounds without reordering verts."""
     u0, v0, u1, v1 = bounds
     x0, y0, _ = uv_to_world(u0, v0, z)
     x1, y1, _ = uv_to_world(u1, v1, z)
-    w = abs(x1 - x0) * scale_margin
-    h = abs(y0 - y1) * scale_margin
+    target_w = max(1e-4, abs(x1 - x0) * scale_margin)
+    target_h = max(1e-4, abs(y0 - y1) * scale_margin)
     cx = 0.5 * (x0 + x1)
     cy = 0.5 * (y0 + y1)
-    obj.location = Vector((cx, cy, z))
-    obj.scale = Vector((1.0, 1.0, 1.0))
+
     mesh = obj.data
-    if len(mesh.vertices) == 4:
-        hw, hh = w * 0.5, h * 0.5
-        verts = np.array(
-            [-hw, -hh, 0.0, hw, -hh, 0.0, hw, hh, 0.0, -hw, hh, 0.0], dtype=np.float32
-        )
-        mesh.vertices.foreach_set("co", verts)
-        mesh.update()
+    n_verts = len(mesh.vertices)
+    if n_verts > 0:
+        buf = np.empty(n_verts * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", buf)
+        xyz = buf.reshape((-1, 3))
+        min_x, max_x = float(np.min(xyz[:, 0])), float(np.max(xyz[:, 0]))
+        min_y, max_y = float(np.min(xyz[:, 1])), float(np.max(xyz[:, 1]))
+        local_w = max(1e-4, max_x - min_x)
+        local_h = max(1e-4, max_y - min_y)
+        local_cx = 0.5 * (min_x + max_x)
+        local_cy = 0.5 * (min_y + max_y)
+        sx = target_w / local_w
+        sy = target_h / local_h
+        obj.scale = Vector((sx, sy, 1.0))
+        obj.location = Vector((cx - local_cx * sx, cy - local_cy * sy, z))
+    else:
+        obj.location = Vector((cx, cy, z))
+        obj.scale = Vector((1.0, 1.0, 1.0))
 
 
 def _ensure_collection(name: str) -> Any:
@@ -485,73 +548,81 @@ def _ensure_standard_spectrum_objects(
         mod = obj.modifiers.new("HZ_GN_SpecParticles", type="NODES")
         mod.node_group = _ensure_gn_spec_particles("HZ_GN_SpecParticles", m_sp)
 
-    # 4. Waveform ribbons if missing from minimal community pack
-    if _get_obj("HZ_SpecWave_Back") is None:
-        for rib_name, mat_name, z_pos, c_lo, c_hi, strength in (
-            (
-                "HZ_SpecWave_Back",
-                "HZ_Mat_WaveBack",
-                -0.025,
-                (primary_lin[0] * 0.4, primary_lin[1] * 0.4, primary_lin[2] * 0.4, 1.0),
-                primary_lin,
-                1.7,
-            ),
-            (
-                "HZ_SpecWave_Front",
-                "HZ_Mat_WaveFront",
-                0.01,
-                (0.88, 0.91, 0.97, 1.0),
-                (1.0, 1.0, 1.0, 1.0),
-                1.95,
-            ),
-            (
-                "HZ_SpecLine_Electric",
-                "HZ_Mat_ElectricLine",
-                -0.008,
-                primary_lin,
-                secondary_lin,
-                2.6,
-            ),
-        ):
-            mesh = bpy.data.meshes.new(f"{rib_name}_Mesh")
-            verts = []
-            faces = []
-            for i in range(WAVE_SAMPLES):
-                t = i / float(WAVE_SAMPLES - 1)
-                verts.append((t, 0.0, z_pos))
-                verts.append((t, 0.05, z_pos))
-            for i in range(WAVE_SAMPLES - 1):
-                b0 = i * 2
-                faces.append((b0, b0 + 2, b0 + 3, b0 + 1))
-            mesh.from_pydata(verts, [], faces)
-            uv_layer = mesh.uv_layers.new(name="UVMap")
-            for poly in mesh.polygons:
-                for li in poly.loop_indices:
-                    vi = mesh.loops[li].vertex_index
-                    uv_layer.data[li].uv = ((vi // 2) / float(WAVE_SAMPLES - 1), float(vi % 2))
-            mesh.update()
-            obj = bpy.data.objects.new(rib_name, mesh)
-            coll.objects.link(obj)
-            mat = bpy.data.materials.get(mat_name)
-            if mat is None:
-                mat = bpy.data.materials.new(mat_name)
-                mat.use_nodes = True
-                nt = mat.node_tree
-                nt.nodes.clear()
-                tc = nt.nodes.new("ShaderNodeTexCoord")
-                sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-                ramp = nt.nodes.new("ShaderNodeValToRGB")
-                ramp.name = f"{mat_name.replace('HZ_Mat_', 'HZ_')}Ramp"
-                ramp.color_ramp.elements[0].color = c_lo
-                ramp.color_ramp.elements[1].color = c_hi
-                emit = nt.nodes.new("ShaderNodeEmission")
-                emit.inputs["Strength"].default_value = strength
-                out = nt.nodes.new("ShaderNodeOutputMaterial")
-                nt.links.new(tc.outputs["UV"], sep.inputs["Vector"])
-                nt.links.new(sep.outputs["Y"], ramp.inputs["Fac"])
-                nt.links.new(ramp.outputs["Color"], emit.inputs["Color"])
-                nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
-            obj.data.materials.append(mat)
+    # 4. Waveform ribbons (check each ribbon independently for partially pre-built community packs)
+    for rib_name, mat_name, z_pos, c_lo, c_hi, strength in (
+        (
+            "HZ_SpecWave_Back",
+            "HZ_Mat_WaveBack",
+            -0.025,
+            (primary_lin[0] * 0.4, primary_lin[1] * 0.4, primary_lin[2] * 0.4, 1.0),
+            primary_lin,
+            1.7,
+        ),
+        (
+            "HZ_SpecWave_Front",
+            "HZ_Mat_WaveFront",
+            0.01,
+            (0.88, 0.91, 0.97, 1.0),
+            (1.0, 1.0, 1.0, 1.0),
+            1.95,
+        ),
+        (
+            "HZ_SpecLine_Electric",
+            "HZ_Mat_ElectricLine",
+            -0.008,
+            primary_lin,
+            secondary_lin,
+            2.6,
+        ),
+    ):
+        if _get_obj(rib_name) is not None:
+            continue
+        mesh = bpy.data.meshes.new(f"{rib_name}_Mesh")
+        verts_rib: list[tuple[float, float, float]] = []
+        faces: list[tuple[int, int, int, int]] = []
+        for i in range(WAVE_SAMPLES):
+            t = i / float(WAVE_SAMPLES - 1)
+            verts_rib.append((t, 0.0, z_pos))
+            verts_rib.append((t, 0.05, z_pos))
+        for i in range(WAVE_SAMPLES - 1):
+            b0 = i * 2
+            faces.append((b0, b0 + 2, b0 + 3, b0 + 1))
+        mesh.from_pydata(verts_rib, [], faces)
+        uv_layer = mesh.uv_layers.new(name="UVMap")
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                vi = mesh.loops[li].vertex_index
+                uv_layer.data[li].uv = ((vi // 2) / float(WAVE_SAMPLES - 1), float(vi % 2))
+        mesh.update()
+        obj = bpy.data.objects.new(rib_name, mesh)
+        coll.objects.link(obj)
+        mat = bpy.data.materials.get(mat_name)
+        if mat is None:
+            mat = bpy.data.materials.new(mat_name)
+            mat.use_nodes = True
+            nt = mat.node_tree
+            nt.nodes.clear()
+            tc = nt.nodes.new("ShaderNodeTexCoord")
+            sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+            ramp = nt.nodes.new("ShaderNodeValToRGB")
+            ramp.name = f"{mat_name.replace('HZ_Mat_', 'HZ_')}Ramp"
+            ramp.color_ramp.elements[0].color = c_lo
+            ramp.color_ramp.elements[1].color = c_hi
+            emit = nt.nodes.new("ShaderNodeEmission")
+            emit.inputs["Strength"].default_value = strength
+            out = nt.nodes.new("ShaderNodeOutputMaterial")
+            nt.links.new(tc.outputs["UV"], sep.inputs["Vector"])
+            nt.links.new(sep.outputs["Y"], ramp.inputs["Fac"])
+            nt.links.new(ramp.outputs["Color"], emit.inputs["Color"])
+            nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+        obj.data.materials.append(mat)
+
+
+def _ribbon_sample_count(obj_name: str, fallback: int = WAVE_SAMPLES) -> int:
+    obj = _get_obj(obj_name)
+    if obj is None or len(obj.data.vertices) < 4:
+        return fallback
+    return len(obj.data.vertices) // 2
 
 
 def _update_ribbon_xy(
@@ -565,27 +636,40 @@ def _update_ribbon_xy(
     if obj is None:
         return
     mesh = obj.data
+    n_cols = len(mesh.vertices) // 2
+    if n_cols < 2:
+        return
+    if x_coords.shape[0] != n_cols:
+        src = np.linspace(0.0, 1.0, x_coords.shape[0], dtype=np.float32)
+        dst = np.linspace(0.0, 1.0, n_cols, dtype=np.float32)
+        x_coords = np.interp(dst, src, x_coords).astype(np.float32)
+        top_y = np.interp(dst, src, top_y).astype(np.float32)
+        bottom_y = np.interp(dst, src, bottom_y).astype(np.float32)
     coords = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
     mesh.vertices.foreach_get("co", coords)
     xyz = coords.reshape((-1, 3))
-    xyz[0::2, 0] = x_coords
-    xyz[1::2, 0] = x_coords
-    xyz[0::2, 1] = bottom_y
-    xyz[1::2, 1] = top_y
+    xyz[0 : n_cols * 2 : 2, 0] = x_coords
+    xyz[1 : n_cols * 2 : 2, 0] = x_coords
+    xyz[0 : n_cols * 2 : 2, 1] = bottom_y
+    xyz[1 : n_cols * 2 : 2, 1] = top_y
     mesh.vertices.foreach_set("co", xyz.ravel())
     mesh.update()
 
 
-def _ensure_cover_alpha_blended() -> None:
-    """Ensure HZ_Mat_CoverArt honors RGBA alpha channel so circular covers have clean edges."""
-    mat = bpy.data.materials.get("HZ_Mat_CoverArt")
+def _ensure_cover_alpha_blended(cover_obj_name: str | None = None) -> None:
+    """Ensure CoverArt material honors RGBA alpha channel so circular covers have clean edges."""
+    mat = _resolve_material(cover_obj_name, "HZ_Mat_CoverArt")
     if mat is None or not mat.use_nodes or mat.node_tree is None:
         return
     if hasattr(mat, "surface_render_method"):
         mat.surface_render_method = "BLENDED"
     nt = mat.node_tree
-    tex = nt.nodes.get("HZ_CoverImage")
-    emit = nt.nodes.get("HZ_CoverEmission")
+    tex = nt.nodes.get("HZ_CoverImage") or next(
+        (n for n in nt.nodes if n.type == "TEX_IMAGE"), None
+    )
+    emit = nt.nodes.get("HZ_CoverEmission") or next(
+        (n for n in nt.nodes if n.type == "EMISSION"), None
+    )
     out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
     if tex is None or emit is None or out is None:
         return
@@ -617,29 +701,42 @@ def apply_static_assets_and_theme(
     primary_lin = hex_to_linear_rgba(spec_cfg["primary_color"])
     secondary_lin = hex_to_linear_rgba(spec_cfg["secondary_color"])
 
+    cam_obj = _get_obj(contract.get("camera", "HZ_Camera"))
+    if cam_obj is not None and cam_obj.type == "CAMERA":
+        scene.camera = cam_obj
+
+    backdrop_name = contract.get("backdrop", "HZ_Backdrop")
+    hud_backplate_name = contract.get("hud_backplate", "HZ_HudBackplate")
+    cover_art_name = contract.get("cover_art", "HZ_CoverArt")
+    cover_glow_name = contract.get("cover_glow", "HZ_CoverGlow")
+    progress_fill_name = contract.get("progress_fill", "HZ_ProgressFill")
+
     _ensure_standard_spectrum_objects(primary_lin, secondary_lin)
-    _ensure_cover_alpha_blended()
+    _ensure_cover_alpha_blended(cover_art_name)
 
     # Capture .blend artistic baseline before applying per-frame animation
-    bg_base_strength = _get_mat_input("HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", 0.65)
-    bg_base_wash = _get_mat_input("HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", 0.14)
+    bg_base_strength = _get_mat_input_obj(
+        backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", 0.65
+    )
+    bg_base_wash = _get_mat_input_obj(
+        backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", 0.14
+    )
 
-    # Bind 3D image textures
+    # Bind 3D image textures via contracted objects (falling back to standard material names)
     bg_img = load_image_srgb(job["background_png"])
     bp_img = load_image_srgb(job["backplate_png"])
     cov_img = load_image_srgb(job["cover_png"])
     fg_img = load_image_srgb(job["foreground_png"])
 
-    for mat_name, node_name, img in (
-        ("HZ_Mat_Backdrop", "HZ_BackdropImage", bg_img),
-        ("HZ_Mat_HudBackplate", "HZ_BackplateImage", bp_img),
-        ("HZ_Mat_CoverArt", "HZ_CoverImage", cov_img),
-    ):
-        mat = bpy.data.materials.get(mat_name)
-        if mat is not None and mat.use_nodes and mat.node_tree is not None:
-            node = mat.node_tree.nodes.get(node_name)
-            if node is not None:
-                node.image = img
+    _bind_material_image(
+        _resolve_material(backdrop_name, "HZ_Mat_Backdrop"), "HZ_BackdropImage", bg_img
+    )
+    _bind_material_image(
+        _resolve_material(hud_backplate_name, "HZ_Mat_HudBackplate"), "HZ_BackplateImage", bp_img
+    )
+    _bind_material_image(
+        _resolve_material(cover_art_name, "HZ_Mat_CoverArt"), "HZ_CoverImage", cov_img
+    )
 
     # Apply hue-preserving theme colors across materials
     deep_primary = (primary_lin[0] * 0.38, primary_lin[1] * 0.38, primary_lin[2] * 0.38, 1.0)
@@ -668,16 +765,18 @@ def apply_static_assets_and_theme(
     _set_ramp_color("HZ_Mat_Particles", "HZ_ParticlesRamp", 0, primary_lin)
     _set_ramp_color("HZ_Mat_Particles", "HZ_ParticlesRamp", 2, secondary_lin)
 
-    _set_mat_input("HZ_Mat_CoverGlow", "HZ_CoverGlowEmission", "Color", primary_lin)
+    _set_mat_input_obj(
+        cover_glow_name, "HZ_Mat_CoverGlow", "HZ_CoverGlowEmission", "Color", primary_lin
+    )
     _set_mat_input("HZ_Mat_MiniEQCaps", "HZ_MiniEQCapEmission", "Color", primary_lin)
-    _set_mat_input("HZ_Mat_ProgressFill", "HZ_ProgressFillEmission", "Color", primary_lin)
+    _set_mat_input_obj(
+        progress_fill_name, "HZ_Mat_ProgressFill", "HZ_ProgressFillEmission", "Color", primary_lin
+    )
     _set_ramp_color("HZ_Mat_AmbientOrb", "HZ_AmbientOrbRamp", 1, secondary_lin)
     _set_mat_input("HZ_Mat_AmbientArcs", "HZ_AmbientArcsEmission", "Color", secondary_lin)
 
     # Dynamic Cover placement & visibility (square / circle / hidden)
     cover_cfg = comp["cover"]
-    cover_art_name = contract.get("cover_art", "HZ_CoverArt")
-    cover_glow_name = contract.get("cover_glow", "HZ_CoverGlow")
     cover_bounds_raw = job.get("cover_bounds")
     if cover_bounds_raw and len(cover_bounds_raw) == 4:
         cover_bounds = (
@@ -712,13 +811,14 @@ def apply_static_assets_and_theme(
     _set_visible("HZ_SpecStyle_Radial", active_style == "radial")
     _set_visible("HZ_SpecStyle_Particles", active_style == "particles")
 
-    # Cyber HUD mini-EQ only shown when HUD layout with left cover is active
+    # Cyber HUD mini-EQ only shown when Cyber HUD lower-left cover + right-HUD layout is active
     hud_active = comp["text_overlay"]["style"] == "hud"
     show_mini_eq = (
         hud_active
         and cov_visible
-        and float(cover_cfg["rect"]["x"]) < 0.15
-        and float(comp["text_overlay"]["rect"]["x"]) > 0.32
+        and float(cover_cfg["rect"]["x"]) < 0.12
+        and float(cover_cfg["rect"]["y"]) >= 0.32
+        and float(comp["text_overlay"]["rect"]["x"]) >= 0.35
     )
     _set_visible("HZ_MiniEQ", show_mini_eq)
     _set_visible("HZ_MiniEQ_Caps", show_mini_eq)
@@ -801,9 +901,7 @@ def _update_spectrum_bars(
             "value", [max(0.02, max_h * 0.024)] * n_bars
         )
         if "bar_width" in cap_obj.data.attributes:
-            cap_obj.data.attributes["bar_width"].data.foreach_set(
-                "value", (widths * 1.08).tolist()
-            )
+            cap_obj.data.attributes["bar_width"].data.foreach_set("value", (widths * 1.08).tolist())
         if "bar_energy" in cap_obj.data.attributes:
             cap_obj.data.attributes["bar_energy"].data.foreach_set("value", peak_energy.tolist())
         cap_obj.data.update()
@@ -979,7 +1077,10 @@ def _update_spectrum_particles(
     box_h = max(0.3, sy_top - sy_base)
 
     n_p = len(sp_obj.data.vertices)
-    seeds = ctx.spec_particle_seeds[:n_p]
+    if n_p <= ctx.spec_particle_seeds.shape[0]:
+        seeds = ctx.spec_particle_seeds[:n_p]
+    else:
+        seeds = np.random.default_rng(seed=202613).random((n_p, 4), dtype=np.float32)
     u_base = seeds[:, 0]
     v_bias = seeds[:, 1]
     phase = seeds[:, 2] * 2.0 * math.pi
@@ -997,9 +1098,9 @@ def _update_spectrum_particles(
     y_w = sy_base + np.clip(lift + wave_bob, 0.05, 0.95) * box_h
 
     pts = np.stack([x_w, y_w, 0.02 + z_off], axis=-1).astype(np.float32)
-    radii = (
-        0.011 + 0.040 * np.power(p_band, 1.35) + 0.018 * onset * v_bias
-    ) * min(1.25, max(0.6, box_h / 2.6))
+    radii = (0.011 + 0.040 * np.power(p_band, 1.35) + 0.018 * onset * v_bias) * min(
+        1.25, max(0.6, box_h / 2.6)
+    )
 
     sp_obj.data.vertices.foreach_set("co", pts.ravel())
     sp_obj.data.attributes["p_radius"].data.foreach_set("value", radii.tolist())
@@ -1021,7 +1122,7 @@ def _update_optional_accents(
     """Animate optional template-specific 3D accents (Cyber mini-EQ/halo, Ambient orb/arcs)."""
     meq_obj = _get_obj("HZ_MiniEQ")
     mcap_obj = _get_obj("HZ_MiniEQ_Caps")
-    if meq_obj is not None and not meq_obj.hide_render:
+    if meq_obj is not None and not meq_obj.hide_render and ctx.mini_eq_box is not None:
         mu0, mv0, _, mv1 = ctx.mini_eq_box
         _, my_top, _ = uv_to_world(mu0, mv0, 0.02)
         _, my_base, _ = uv_to_world(mu0, mv1, 0.02)
@@ -1145,8 +1246,12 @@ def _update_ambient_particles(
 
     p_obj.data.vertices.foreach_set("co", new_xyz.ravel())
     p_obj.data.update()
-    _set_mat_input(
-        "HZ_Mat_Particles", "HZ_ParticlesEmission", "Strength", 2.0 + 1.8 * highs + 1.2 * onset
+    _set_mat_input_obj(
+        p_name,
+        "HZ_Mat_Particles",
+        "HZ_ParticlesEmission",
+        "Strength",
+        2.0 + 1.8 * highs + 1.2 * onset,
     )
 
 
@@ -1169,38 +1274,44 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
     onset = float(ctx.features["onset_strength"][audio_idx])
     loudness = float(ctx.features["loudness"][audio_idx])
 
-    cam = _get_obj(ctx.contract.get("camera", "HZ_Camera"))
-    if cam is not None:
-        cam.location = Vector((0.0, 0.0, CAM_DIST))
-        cam.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
-
-    # 1. Background breathing & luminance pulse
-    bg_obj = _get_obj(ctx.contract.get("backdrop", "HZ_Backdrop"))
+    # 1. Background breathing & luminance pulse (relative to .blend baseline — Escape Hatch safe!)
+    backdrop_name = ctx.contract.get("backdrop", "HZ_Backdrop")
+    bg_obj = _get_obj(backdrop_name)
     zoom_strength = float(ctx.components["background"]["bass_zoom_strength"])
     if bg_obj is not None:
-        bg_scale = 1.0 + (0.04 * zoom_strength) * sub_bass + (0.018 * zoom_strength) * onset
-        bg_obj.scale = Vector((bg_scale, bg_scale, 1.0))
+        bg_factor = 1.0 + (0.04 * zoom_strength) * sub_bass + (0.018 * zoom_strength) * onset
+        bx, by, bz = ctx.backdrop_base_scale
+        bg_obj.scale = Vector((bx * bg_factor, by * bg_factor, bz))
 
     bg_mode = ctx.components["background"]["mode"]
     if bg_mode == "artwork":
-        bg_emit = max(0.85, ctx.backdrop_base_strength) + 0.08 * bass + 0.05 * onset
-        bg_wash = min(0.08, ctx.backdrop_base_wash) + 0.04 * loudness
+        bg_emit = ctx.backdrop_base_strength * (1.0 + 0.08 * bass + 0.05 * onset)
+        bg_wash = ctx.backdrop_base_wash + 0.04 * loudness
     else:
-        bg_emit = min(0.75, ctx.backdrop_base_strength) + 0.20 * bass + 0.12 * mids + 0.10 * onset
+        bg_emit = ctx.backdrop_base_strength * (1.0 + 0.25 * bass + 0.14 * mids + 0.12 * onset)
         bg_wash = ctx.backdrop_base_wash + 0.16 * loudness
-    _set_mat_input("HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", bg_emit)
-    _set_mat_input(
+    _set_mat_input_obj(backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", bg_emit)
+    _set_mat_input_obj(
+        backdrop_name,
         "HZ_Mat_Backdrop",
         "HZ_BackdropNoiseMap",
         "Location",
         (rel_time * 0.08, rel_time * 0.045, 0.0),
     )
-    _set_mat_input("HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", bg_wash)
+    _set_mat_input_obj(backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", bg_wash)
 
     # 2. Cover pulse
-    _set_mat_input("HZ_Mat_CoverArt", "HZ_CoverEmission", "Strength", 1.00 + 0.10 * onset)
-    _set_mat_input(
-        "HZ_Mat_CoverGlow", "HZ_CoverGlowEmission", "Strength", 1.1 + 1.8 * sub_bass + 1.0 * onset
+    cover_art_name = ctx.contract.get("cover_art", "HZ_CoverArt")
+    cover_glow_name = ctx.contract.get("cover_glow", "HZ_CoverGlow")
+    _set_mat_input_obj(
+        cover_art_name, "HZ_Mat_CoverArt", "HZ_CoverEmission", "Strength", 1.00 + 0.10 * onset
+    )
+    _set_mat_input_obj(
+        cover_glow_name,
+        "HZ_Mat_CoverGlow",
+        "HZ_CoverGlowEmission",
+        "Strength",
+        1.1 + 1.8 * sub_bass + 1.0 * onset,
     )
 
     # 3. Active Spectrum style
@@ -1232,7 +1343,7 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
         if ph_obj is not None and not ph_obj.hide_render:
             ph_obj.location = Vector((px0 + fill_w, py_rail, 0.042))
 
-    # 5. Compositor Optical Effects (Bloom, Streaks, Shake, Chromatic Aberration, Timecode)
+    # 5. Compositor Optical Effects (modulated relative to .blend baseline so GUI edits survive)
     comp_ng = ctx.scene.compositing_node_group
     fx = ctx.components["effects"]
     bloom_base = float(fx["bloom_intensity"])
@@ -1241,13 +1352,13 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
         comp_ng,
         ctx.contract.get("compositor_bloom_node", "HZ_Comp_Bloom"),
         "Strength",
-        bloom_scale * (0.20 + 0.14 * onset + 0.07 * sub_bass),
+        ctx.bloom_base_strength * bloom_scale * (0.65 + 0.45 * onset + 0.22 * sub_bass),
     )
     _set_comp_input(
         comp_ng,
         ctx.contract.get("compositor_streaks_node", "HZ_Comp_Streaks"),
         "Strength",
-        bloom_scale * (0.06 + 0.10 * onset),
+        ctx.streaks_base_strength * bloom_scale * (0.75 + 1.25 * onset),
     )
     _set_comp_input(
         comp_ng,
@@ -1272,9 +1383,7 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
         _set_comp_input(
             comp_ng, shake_node, "Y", punch * 4.5 * px_scale * math.cos(rel_time * 39.0 + 1.1)
         )
-        _set_comp_input(
-            comp_ng, shake_node, "Angle", punch * 0.0028 * math.sin(rel_time * 31.0)
-        )
+        _set_comp_input(comp_ng, shake_node, "Angle", punch * 0.0028 * math.sin(rel_time * 31.0))
         _set_comp_input(
             comp_ng,
             shake_node,
@@ -1375,6 +1484,24 @@ def run_render_job(job_path: Path) -> None:
     else:
         progress_rail = _rect_to_bounds(layout["progress_bar"])
 
+    backdrop_obj = _get_obj(contract.get("backdrop", "HZ_Backdrop"))
+    bg_base_scale = (
+        (float(backdrop_obj.scale.x), float(backdrop_obj.scale.y), float(backdrop_obj.scale.z))
+        if backdrop_obj is not None
+        else (1.0, 1.0, 1.0)
+    )
+    bloom_base = _get_comp_input(
+        scene.compositing_node_group,
+        contract.get("compositor_bloom_node", "HZ_Comp_Bloom"),
+        "Strength",
+        0.32,
+    )
+    streaks_base = _get_comp_input(
+        scene.compositing_node_group,
+        contract.get("compositor_streaks_node", "HZ_Comp_Streaks"),
+        "Strength",
+        0.08,
+    )
     post_glow_base = _get_comp_input(
         scene.compositing_node_group,
         contract.get("compositor_post_glow_node", "HZ_Comp_PostGlow"),
@@ -1382,13 +1509,16 @@ def run_render_job(job_path: Path) -> None:
         0.05,
     )
 
+    mini_eq_raw = layout.get("mini_eq_box") if isinstance(layout, dict) else None
+    mini_eq_box = _rect_to_bounds(mini_eq_raw) if isinstance(mini_eq_raw, dict) else None
+
     ctx = DriverContext(
         scene=scene,
         features=features,
         cfg=cfg,
         components=components,
         contract=contract,
-        mini_eq_box=_rect_to_bounds(layout["mini_eq_box"]),
+        mini_eq_box=mini_eq_box,
         spectrum_box=_rect_to_bounds(components["spectrum"]["rect"]),
         progress_rail=progress_rail,
         tc_images=tc_images,
@@ -1396,13 +1526,59 @@ def run_render_job(job_path: Path) -> None:
         particle_is_foreground=particle_is_fg,
         spec_particle_seeds=spec_particle_seeds,
         cumulative_mids=cumulative_mids,
+        backdrop_base_scale=bg_base_scale,
         backdrop_base_strength=bg_base_strength,
         backdrop_base_wash=bg_base_wash,
+        bloom_base_strength=bloom_base,
+        streaks_base_strength=streaks_base,
         post_glow_base_strength=post_glow_base,
         start_sec=float(job["start_sec"]),
         duration_sec=float(features["metadata"]["duration_sec"]),
         feat_fps=int(features["fps"]),
     )
+
+    def _save_scene_preserving_baselines(path_str: str, preview_time: float) -> None:
+        """Save scene.blend at preview_time geometry without baking animated baseline drifts."""
+        update_scene_for_time(ctx, preview_time)
+        bg_name = ctx.contract.get("backdrop", "HZ_Backdrop")
+        bg_o = _get_obj(bg_name)
+        if bg_o is not None:
+            bg_o.scale = Vector(ctx.backdrop_base_scale)
+        _set_mat_input_obj(
+            bg_name,
+            "HZ_Mat_Backdrop",
+            "HZ_BackdropEmission",
+            "Strength",
+            ctx.backdrop_base_strength,
+        )
+        _set_mat_input_obj(
+            bg_name, "HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", ctx.backdrop_base_wash
+        )
+        c_ng = ctx.scene.compositing_node_group
+        _set_comp_input(
+            c_ng,
+            ctx.contract.get("compositor_bloom_node", "HZ_Comp_Bloom"),
+            "Strength",
+            ctx.bloom_base_strength,
+        )
+        _set_comp_input(
+            c_ng,
+            ctx.contract.get("compositor_streaks_node", "HZ_Comp_Streaks"),
+            "Strength",
+            ctx.streaks_base_strength,
+        )
+        _set_comp_input(
+            c_ng,
+            ctx.contract.get("compositor_post_glow_node", "HZ_Comp_PostGlow"),
+            "Strength",
+            ctx.post_glow_base_strength,
+        )
+        p_o = _get_obj(ctx.contract.get("particles", "HZ_Particles"))
+        if p_o is not None and ctx.particle_base_xyz is not None:
+            p_o.data.vertices.foreach_set("co", ctx.particle_base_xyz.ravel())
+            p_o.data.update()
+        Path(path_str).parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(path_str).resolve()))
 
     fps = int(cfg["fps"])
     clip_duration = float(job["duration_sec"])
@@ -1410,10 +1586,9 @@ def run_render_job(job_path: Path) -> None:
 
     if mode == "single_frame":
         target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
-        update_scene_for_time(ctx, target_time)
         if save_scene_path:
-            Path(save_scene_path).parent.mkdir(parents=True, exist_ok=True)
-            bpy.ops.wm.save_as_mainfile(filepath=str(Path(save_scene_path).resolve()))
+            _save_scene_preserving_baselines(save_scene_path, target_time)
+        update_scene_for_time(ctx, target_time)
         out_png = Path(job["output_path"])
         out_png.parent.mkdir(parents=True, exist_ok=True)
         scene.render.filepath = str(out_png.resolve())
@@ -1423,9 +1598,7 @@ def run_render_job(job_path: Path) -> None:
         frames_dir.mkdir(parents=True, exist_ok=True)
         total_frames = max(1, int(round(clip_duration * fps)))
         if save_scene_path:
-            update_scene_for_time(ctx, ctx.start_sec + clip_duration * 0.5)
-            Path(save_scene_path).parent.mkdir(parents=True, exist_ok=True)
-            bpy.ops.wm.save_as_mainfile(filepath=str(Path(save_scene_path).resolve()))
+            _save_scene_preserving_baselines(save_scene_path, ctx.start_sec + clip_duration * 0.5)
         for frame_i in range(total_frames):
             frame_png = frames_dir / f"frame_{frame_i + 1:05d}.png"
             update_scene_for_time(ctx, ctx.start_sec + frame_i / float(fps))

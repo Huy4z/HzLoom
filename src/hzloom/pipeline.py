@@ -83,6 +83,7 @@ def run_preview_pipeline(
         components=resolved_components,
         layout=pack.manifest.layout,
         custom_fonts=pack.resolved_fonts,
+        custom_vectors=pack.resolved_vectors,
     )
     timings["hud_generation"] = round(time.perf_counter() - t1, 3)
 

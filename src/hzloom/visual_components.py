@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hzloom.models import (
     HexColor,
@@ -15,10 +15,14 @@ from hzloom.models import (
     TemplateLayout,
 )
 
+TEMPLATE_ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
+
 BackgroundMode = Literal["artwork", "blurred_cover"]
 CoverShape = Literal["square", "circle", "hidden"]
 SpectrumStyle = Literal["bars", "waveform", "radial", "particles"]
 TextOverlayStyle = Literal["hud", "artistic", "hidden"]
+
+_LEGACY_PREVIEW_DEFAULTS = PreviewRenderConfig()
 
 
 def _validate_rect_inside_canvas(rect: NormalizedRect, field_name: str) -> None:
@@ -123,6 +127,8 @@ class VisualComponents(BaseModel):
 class TemplateSceneContract(BaseModel):
     """Named Blender object and Compositor node hooks exposed by a compliant TemplatePack."""
 
+    model_config = ConfigDict(extra="forbid")
+
     camera: str = "HZ_Camera"
     backdrop: str = "HZ_Backdrop"
     hud_backplate: str = "HZ_HudBackplate"
@@ -143,6 +149,8 @@ class TemplateSceneContract(BaseModel):
 class TemplatePackAssets(BaseModel):
     """Optional template-bundled font, vector, and thumbnail asset paths (relative to pack root)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     fonts: dict[str, str] = Field(default_factory=dict)
     vectors: dict[str, str] = Field(default_factory=dict)
     preview_thumbnail: str | None = None
@@ -151,8 +159,10 @@ class TemplatePackAssets(BaseModel):
 class TemplatePackManifest(BaseModel):
     """Standardized TemplatePack `manifest.json` contract (backward-compatible with v1.0)."""
 
-    schema_version: str = "2.0"
-    template_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1.0", "2.0"] = "2.0"
+    template_id: str = Field(min_length=1, pattern=TEMPLATE_ID_PATTERN)
     version: str = Field(min_length=1)
     name: str = Field(min_length=1)
     description: str = ""
@@ -161,13 +171,20 @@ class TemplatePackManifest(BaseModel):
     default_resolution: tuple[int, int] = (1920, 1080)
     default_fps: int = Field(default=60, ge=1, le=240)
     entry_blend: str = "master.blend"
-    build_script: str | None = "build_template.py"
+    build_script: str | None = None
     render_script: str | None = None
     layout: TemplateLayout
     defaults: TemplateDefaults = Field(default_factory=TemplateDefaults)
     default_components: VisualComponents | None = None
     assets: TemplatePackAssets = Field(default_factory=TemplatePackAssets)
     scene_contract: TemplateSceneContract = Field(default_factory=TemplateSceneContract)
+
+    @field_validator("default_resolution")
+    @classmethod
+    def _validate_resolution(cls, val: tuple[int, int]) -> tuple[int, int]:
+        if val[0] < 320 or val[1] < 180:
+            raise ValueError(f"default_resolution must be >= 320x180, got {val}")
+        return val
 
     def resolved_default_components(self) -> VisualComponents:
         """Return default `VisualComponents`, synthesizing from v1 layout/defaults when omitted."""
@@ -224,25 +241,29 @@ def resolve_visual_components(
     overrides: VisualComponents | Mapping[str, Any] | None = None,
     preview_config: PreviewRenderConfig | None = None,
 ) -> VisualComponents:
-    """Resolve final validated `VisualComponents` from template defaults, legacy config, & patch."""
+    """Resolve final validated `VisualComponents` from template defaults, legacy config, & patch.
+
+    Legacy `PreviewRenderConfig` fields only override template defaults when their values differ
+    from `PreviewRenderConfig`'s built-in defaults (preventing JSON round-trips from clobbering
+    non-Cyber-HUD templates with Cyber-HUD colors or bloom defaults).
+    """
     if isinstance(overrides, VisualComponents):
         return overrides.model_copy(deep=True)
 
     base = manifest.resolved_default_components().model_dump()
 
     if preview_config is not None:
-        explicit = preview_config.model_fields_set
-        if "accent_color" in explicit:
+        if preview_config.accent_color != _LEGACY_PREVIEW_DEFAULTS.accent_color:
             base["spectrum"]["primary_color"] = preview_config.accent_color
-        if "secondary_color" in explicit:
+        if preview_config.secondary_color != _LEGACY_PREVIEW_DEFAULTS.secondary_color:
             base["spectrum"]["secondary_color"] = preview_config.secondary_color
-        if "bloom_intensity" in explicit:
+        if preview_config.bloom_intensity != _LEGACY_PREVIEW_DEFAULTS.bloom_intensity:
             base["effects"]["bloom_intensity"] = preview_config.bloom_intensity
-        if "chromatic_aberration" in explicit:
+        if preview_config.chromatic_aberration != _LEGACY_PREVIEW_DEFAULTS.chromatic_aberration:
             base["effects"]["chromatic_aberration"] = preview_config.chromatic_aberration
-        if "bass_shake" in explicit:
+        if preview_config.bass_shake != _LEGACY_PREVIEW_DEFAULTS.bass_shake:
             base["effects"]["bass_shake"] = preview_config.bass_shake
-        if "genre_label" in explicit and preview_config.genre_label is not None:
+        if preview_config.genre_label is not None:
             base["text_overlay"]["genre"] = preview_config.genre_label
 
     if overrides is not None:

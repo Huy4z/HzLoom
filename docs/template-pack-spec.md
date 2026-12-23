@@ -41,11 +41,11 @@ All relative paths declared inside `manifest.json` (`entry_blend`, `build_script
   "build_script": "build_template.py",
   "render_script": null,
   "layout": {
-    "hud_panel": { "x": 0.018, "y": 0.300, "w": 0.440, "h": 0.280 },
-    "cover_box": { "x": 0.035, "y": 0.060, "w": 0.16875, "h": 0.300 },
+    "hud_panel": { "x": 0.030, "y": 0.365, "w": 0.440, "h": 0.255 },
+    "cover_box": { "x": 0.032, "y": 0.045, "w": 0.14625, "h": 0.260 },
     "mini_eq_box": { "x": 0.020, "y": 0.600, "w": 0.080, "h": 0.200 },
-    "spectrum_box": { "x": 0.015, "y": 0.720, "w": 0.520, "h": 0.265 },
-    "progress_bar": { "x": 0.024, "y": 0.555, "w": 0.380, "h": 0.004 }
+    "spectrum_box": { "x": 0.026, "y": 0.700, "w": 0.515, "h": 0.275 },
+    "progress_bar": { "x": 0.034, "y": 0.605, "w": 0.380, "h": 0.004 }
   },
   "defaults": {
     "accent_color": "#EAF4FF",
@@ -58,20 +58,20 @@ All relative paths declared inside `manifest.json` (`entry_blend`, `build_script
     "background": { "mode": "artwork", "blur_strength": 0.0, "bass_zoom_strength": 0.45 },
     "cover": {
       "shape": "hidden",
-      "rect": { "x": 0.035, "y": 0.060, "w": 0.16875, "h": 0.300 },
+      "rect": { "x": 0.032, "y": 0.045, "w": 0.14625, "h": 0.260 },
       "show_border": true,
       "glow_enabled": true
     },
     "spectrum": {
       "style": "bars",
-      "rect": { "x": 0.015, "y": 0.720, "w": 0.520, "h": 0.265 },
+      "rect": { "x": 0.026, "y": 0.700, "w": 0.515, "h": 0.275 },
       "primary_color": "#EAF4FF",
       "secondary_color": "#6EC6FF",
       "sensitivity": 1.05
     },
     "text_overlay": {
       "style": "artistic",
-      "rect": { "x": 0.018, "y": 0.300, "w": 0.440, "h": 0.280 },
+      "rect": { "x": 0.030, "y": 0.365, "w": 0.440, "h": 0.255 },
       "primary_color": "#F5FAFF",
       "show_progress": false
     },
@@ -154,5 +154,5 @@ Detected gracefully by presence without hardcoding template IDs:
 1. Create `templates/<your-pack-id>/` and save your Blender 5.x scene as `master.blend` (EEVEE GPU + AgX view transform + GPU Compositor enabled).
 2. Name your camera, backdrop, optional cover/particles, and compositor nodes using the `HZ_*` names above (or map custom names in `manifest.json -> scene_contract`).
 3. Add `manifest.json` with `schema_version: "2.0"`, `template_id: "<your-pack-id>"`, `render_script: null`, and desired `default_components`.
-4. Place any custom display fonts under `assets/fonts/` and register them in `manifest.json -> assets.fonts`.
-5. Run `hzloom.template_registry.discover_templates()` — the new pack is discovered, validated, and renderable across all 5 `VisualComponents` immediately without editing Python code.
+4. Place any custom display fonts under `assets/fonts/` (supported keys: `display`, `artistic_title`, `artistic_subtitle`, `bold`, `regular`, `mono`, and CJK keys `cjk_title`, `cjk_subtitle`, `cjk`) and optional RGBA overlay layers under `assets/vectors/` (supported keys: `foreground_overlay`, `backplate_overlay`), then register them in `manifest.json -> assets`.
+5. Run `hzloom.template_registry.discover_templates()` — the new pack is discovered, validated (`extra="forbid"` catches schema/contract typos loudly), and renderable across all 5 `VisualComponents` immediately without editing Python code.
