@@ -1,0 +1,354 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+
+import type { SongProject, UpdateProjectPatch, UploadAssetsInput } from "../api/projects";
+import {
+  formatBackgroundSource,
+  formatCoverSource,
+  formatMetadataSource,
+  formatProjectStatus,
+  formatTimecode,
+} from "../utils/format";
+import { DefaultMusicIcon } from "./DefaultMusicIcon";
+import { EnergyTimeline } from "./EnergyTimeline";
+
+interface ProjectWorkspaceProps {
+  project: SongProject;
+  busy: boolean;
+  onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<void>;
+  onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<void>;
+  onReanalyze: (projectId: string) => Promise<void>;
+  onDeleteProject: (projectId: string) => Promise<void>;
+}
+
+export function ProjectWorkspace({
+  project,
+  busy,
+  onUploadAssets,
+  onUpdateProject,
+  onReanalyze,
+  onDeleteProject,
+}: ProjectWorkspaceProps) {
+  const [title, setTitle] = useState(project.track.title || project.name);
+  const [artist, setArtist] = useState(project.track.artist);
+  const [genre, setGenre] = useState(project.track.genre || "Electronic");
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setTitle(project.track.title || project.name);
+    setArtist(project.track.artist);
+    setGenre(project.track.genre || "Electronic");
+    setSavedNotice(false);
+  }, [project.project_id, project.version, project.name, project.track]);
+
+  async function handleQuickCoverChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await onUploadAssets(project.project_id, { cover: file, autoAnalyze: false });
+  }
+
+  async function handleQuickBackgroundChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await onUploadAssets(project.project_id, { background: file, autoAnalyze: false });
+  }
+
+  async function handleReplaceAudioChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await onUploadAssets(project.project_id, { audio: file, autoAnalyze: true });
+  }
+
+  async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await onUpdateProject(project.project_id, {
+      name: title.trim() || project.name,
+      track: {
+        title: title.trim(),
+        artist: artist.trim(),
+        genre: genre.trim() || "Electronic",
+      },
+    });
+    setSavedNotice(true);
+  }
+
+  const overview = project.audio_overview;
+
+  return (
+    <>
+      <section className="card">
+        <div className="card__header">
+          <div>
+            <h2 className="card__title">{project.track.title || project.name}</h2>
+            <p className="card__subtitle">
+              工程 ID：<code>{project.project_id}</code> · 目录：
+              <code>projects/{project.project_id}/</code>
+            </p>
+          </div>
+          <div className="actions-row">
+            <span className="pill pill--ok">{formatProjectStatus(project.status)}</span>
+            <span className="pill">{formatMetadataSource(project.track.metadata_source)}</span>
+            <button
+              type="button"
+              className="btn btn--ghost btn--danger"
+              onClick={() => onDeleteProject(project.project_id)}
+              disabled={busy}
+            >
+              删除工程
+            </button>
+          </div>
+        </div>
+
+        {project.needs_cover_reminder && (
+          <div className="alert alert--reminder" role="status">
+            <span>
+              {project.cover_reminder_message ||
+                "未检测到音频内嵌封面，渲染将默认使用简约音乐图标占位；建议上传封面图。"}
+            </span>
+            <label className="upload-trigger">
+              <span>立即补充封面图</span>
+              <input
+                type="file"
+                aria-label="立即补充封面图"
+                accept=".png,.jpg,.jpeg,.webp,image/*"
+                onChange={handleQuickCoverChange}
+                disabled={busy}
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="assets-stage">
+          <div className="cover-preview">
+            {project.asset_urls.cover ? (
+              <img src={project.asset_urls.cover} alt={`${project.name} 专辑封面`} />
+            ) : (
+              <DefaultMusicIcon size="lg" testId="default-music-icon" />
+            )}
+          </div>
+
+          <div className="backdrop-preview">
+            {project.asset_urls.effective_background && (
+              <img
+                src={project.asset_urls.effective_background}
+                alt="当前铺底背景预览"
+                className="backdrop-preview__img"
+              />
+            )}
+            <div className="backdrop-preview__content">
+              <div className="actions-row">
+                <span className="pill pill--accent">
+                  封面：{formatCoverSource(project.assets.cover_source)}
+                </span>
+                <span className="pill">
+                  背景：{formatBackgroundSource(project.assets.background_source)}
+                </span>
+                {project.assets.audio_filename && (
+                  <span className="pill">原曲：{project.assets.audio_filename}</span>
+                )}
+              </div>
+
+              {overview && overview.cover_palette.length > 0 && (
+                <div className="palette-row" aria-label="提取主色板">
+                  {overview.cover_palette.map((hex, idx) => (
+                    <span key={`${hex}-${idx}`} className="swatch">
+                      <span className="swatch__dot" style={{ backgroundColor: hex }} />
+                      {hex}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="actions-row">
+                <label className="btn btn--ghost">
+                  <span>{project.assets.cover_relpath ? "替换封面图" : "上传封面图"}</span>
+                  <input
+                    type="file"
+                    aria-label="替换封面图"
+                    accept=".png,.jpg,.jpeg,.webp,image/*"
+                    onChange={handleQuickCoverChange}
+                    disabled={busy}
+                    hidden
+                  />
+                </label>
+
+                <label className="btn btn--ghost">
+                  <span>{project.assets.background_relpath ? "替换背景图" : "上传独立背景图"}</span>
+                  <input
+                    type="file"
+                    aria-label="上传独立背景图"
+                    accept=".png,.jpg,.jpeg,.webp,image/*"
+                    onChange={handleQuickBackgroundChange}
+                    disabled={busy}
+                    hidden
+                  />
+                </label>
+
+                <label className="btn btn--ghost">
+                  <span>替换原曲音频</span>
+                  <input
+                    type="file"
+                    aria-label="替换原曲音频"
+                    accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*"
+                    onChange={handleReplaceAudioChange}
+                    disabled={busy}
+                    hidden
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {project.asset_urls.audio && (
+          <audio
+            controls
+            className="audio-player"
+            src={project.asset_urls.audio}
+            aria-label="原曲试听播放器"
+          />
+        )}
+      </section>
+
+      <section className="card">
+        <div className="card__header">
+          <div>
+            <h3 className="card__title">音频特征分析与高潮试看区间</h3>
+            <p className="card__subtitle">
+              基于多频段 FFT 与节拍包络秒级提取，自动定位最具冲击力的副歌高潮预览段。
+            </p>
+          </div>
+          {project.assets.audio_relpath && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => onReanalyze(project.project_id)}
+              disabled={busy}
+            >
+              {busy ? "分析中..." : "重新分析音频"}
+            </button>
+          )}
+        </div>
+
+        {overview ? (
+          <>
+            <div className="metrics-grid">
+              <div className="metric-card">
+                <span className="metric-card__label">估算节拍 BPM</span>
+                <span className="metric-card__value">{overview.bpm.toFixed(1)}</span>
+                <span className="metric-card__sub">共检测到 {overview.beat_count} 个节拍点</span>
+              </div>
+
+              <div className="metric-card">
+                <span className="metric-card__label">曲目时长</span>
+                <span className="metric-card__value">
+                  {formatTimecode(overview.duration_sec)}
+                </span>
+                <span className="metric-card__sub">
+                  {project.track.sample_rate
+                    ? `${(project.track.sample_rate / 1000).toFixed(1)} kHz · ${project.track.channels ?? 2}ch`
+                    : `${overview.fps} fps · ${overview.num_frames} 帧`}
+                </span>
+              </div>
+
+              <div className="metric-card">
+                <span className="metric-card__label">自动高潮试看段</span>
+                <span className="metric-card__value">
+                  {formatTimecode(overview.climax.start_sec)} →{" "}
+                  {formatTimecode(overview.climax.end_sec)}
+                </span>
+                <span className="metric-card__sub">
+                  长度 {overview.climax.duration_sec.toFixed(1)}s · 综合能量{" "}
+                  {Math.round(overview.climax.energy_score * 100)}%
+                </span>
+              </div>
+
+              <div className="metric-card">
+                <span className="metric-card__label">频谱与多轨扩展</span>
+                <span className="metric-card__value">{overview.bands_count} 频段 FFT</span>
+                <span className="metric-card__sub">
+                  {overview.stems_enabled
+                    ? `多轨分轨已启用 (${overview.stems_available.join(", ")})`
+                    : "Demucs 多轨扩展字段已预留（未启用）"}
+                </span>
+              </div>
+            </div>
+
+            <EnergyTimeline overview={overview} />
+          </>
+        ) : (
+          <div className="empty-hint">
+            尚未完成音频特征分析，请先上传 WAV / MP3 / FLAC 原曲或点击重新分析。
+          </div>
+        )}
+      </section>
+
+      <form className="card" onSubmit={handleSaveMetadata}>
+        <div className="card__header">
+          <div>
+            <h3 className="card__title">曲目元数据</h3>
+            <p className="card__subtitle">
+              自动从音频标签或文件名兜底提取，创作者可随时微调并持久保存到工程配置。
+            </p>
+          </div>
+          {savedNotice && <span className="pill pill--ok">已保存</span>}
+        </div>
+
+        <div className="form-grid">
+          <label className="field">
+            <span className="field__label">曲目名称</span>
+            <input
+              type="text"
+              className="input"
+              aria-label="曲目名称"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setSavedNotice(false);
+              }}
+              disabled={busy}
+            />
+          </label>
+
+          <label className="field">
+            <span className="field__label">歌手 / 创作者</span>
+            <input
+              type="text"
+              className="input"
+              aria-label="歌手 / 创作者"
+              value={artist}
+              onChange={(e) => {
+                setArtist(e.target.value);
+                setSavedNotice(false);
+              }}
+              disabled={busy}
+            />
+          </label>
+
+          <label className="field">
+            <span className="field__label">流派标签</span>
+            <input
+              type="text"
+              className="input"
+              aria-label="流派标签"
+              value={genre}
+              onChange={(e) => {
+                setGenre(e.target.value);
+                setSavedNotice(false);
+              }}
+              disabled={busy}
+            />
+          </label>
+        </div>
+
+        <div className="actions-row">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            保存曲目信息
+          </button>
+        </div>
+      </form>
+    </>
+  );
+}
