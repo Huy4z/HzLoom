@@ -1,11 +1,16 @@
 {
+  "schema_version": "2.0",
   "template_id": "cyber-hud",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "Cyber HUD Visualizer",
-  "description": "Reference Style 01: Frosted cyber HUD panel, multi-layer HDR spectrum, outer 3D radial halo, vertical mini-EQ, and AgX optical post-processing.",
+  "description": "Reference Style 01: Frosted cyber HUD panel, multi-layer HDR waveform spectrum, outer 3D radial halo, vertical mini-EQ, and AgX optical post-processing.",
+  "style_tags": ["cyber", "hud", "electronic", "high-energy", "neon"],
   "aspect_ratio": "16:9",
   "default_resolution": [1920, 1080],
   "default_fps": 60,
+  "entry_blend": "master.blend",
+  "build_script": "build_template.py",
+  "render_script": null,
   "layout": {
     "hud_panel": { "x": 0.392, "y": 0.112, "w": 0.576, "h": 0.780 },
     "cover_box": { "x": 0.028, "y": 0.395, "w": 0.253125, "h": 0.450 },
@@ -19,5 +24,59 @@
     "bloom_intensity": 0.34,
     "chromatic_aberration": 0.012,
     "bass_shake": 0.45
+  },
+  "default_components": {
+    "background": {
+      "mode": "blurred_cover",
+      "blur_strength": 0.65,
+      "bass_zoom_strength": 0.80
+    },
+    "cover": {
+      "shape": "square",
+      "rect": { "x": 0.028, "y": 0.395, "w": 0.253125, "h": 0.450 },
+      "show_border": true,
+      "glow_enabled": true
+    },
+    "spectrum": {
+      "style": "waveform",
+      "rect": { "x": 0.415, "y": 0.435, "w": 0.530, "h": 0.343 },
+      "primary_color": "#FF0A28",
+      "secondary_color": "#38E4FF",
+      "sensitivity": 1.0
+    },
+    "text_overlay": {
+      "style": "hud",
+      "rect": { "x": 0.392, "y": 0.112, "w": 0.576, "h": 0.780 },
+      "primary_color": "#F5F8FF",
+      "show_progress": true
+    },
+    "effects": {
+      "bloom_intensity": 0.34,
+      "floating_particles": true,
+      "bass_shake": 0.45,
+      "chromatic_aberration": 0.012
+    }
+  },
+  "assets": {
+    "fonts": {},
+    "vectors": {},
+    "preview_thumbnail": null
+  },
+  "scene_contract": {
+    "camera": "HZ_Camera",
+    "backdrop": "HZ_Backdrop",
+    "hud_backplate": "HZ_HudBackplate",
+    "cover_art": "HZ_CoverArt",
+    "cover_glow": "HZ_CoverGlow",
+    "particles": "HZ_Particles",
+    "progress_fill": "HZ_ProgressFill",
+    "progress_head": "HZ_ProgressHead",
+    "compositor_hud_node": "HZ_Comp_HudForeground",
+    "compositor_timecode_node": "HZ_Comp_Timecode",
+    "compositor_bloom_node": "HZ_Comp_Bloom",
+    "compositor_streaks_node": "HZ_Comp_Streaks",
+    "compositor_post_glow_node": "HZ_Comp_PostGlow",
+    "compositor_shake_node": "HZ_Comp_CameraShake",
+    "compositor_lens_node": "HZ_Comp_LensDist"
   }
 }

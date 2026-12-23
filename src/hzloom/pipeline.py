@@ -1,9 +1,11 @@
-"""End-to-end Milestone 1 TruePreview pipeline: Audio -> HUD -> Blender 5.x GPU -> FFmpeg NVENC."""
+"""End-to-end TruePreview pipeline: Audio -> 2D Overlay -> Blender 5.x GPU -> FFmpeg NVENC."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from hzloom.audio import analyze_audio
 from hzloom.ffmpeg_encoder import (
@@ -11,13 +13,14 @@ from hzloom.ffmpeg_encoder import (
     validate_mp4_spec,
     verify_mp4_decoded_frames,
 )
-from hzloom.hud import build_cyber_hud_assets
 from hzloom.models import PreviewRenderConfig, TruePreviewResult
+from hzloom.overlay import build_overlay_assets
 from hzloom.renderer import (
-    load_template_manifest,
+    load_template_pack,
     render_frame_sequence,
     render_single_frame,
 )
+from hzloom.visual_components import VisualComponents, resolve_visual_components
 
 
 def run_preview_pipeline(
@@ -25,8 +28,10 @@ def run_preview_pipeline(
     audio_path: str | Path,
     output_dir: str | Path,
     config: PreviewRenderConfig | None = None,
+    components: VisualComponents | Mapping[str, Any] | None = None,
     rebuild_template: bool = False,
     blender_path: str | None = None,
+    templates_root: str | Path | None = None,
 ) -> TruePreviewResult:
     """Run the full local audio -> Blender 5.x GPU -> FFmpeg NVENC TruePreview pipeline."""
     cfg = (config or PreviewRenderConfig()).model_copy(deep=True)
@@ -35,7 +40,10 @@ def run_preview_pipeline(
     out_root.mkdir(parents=True, exist_ok=True)
     timings: dict[str, float] = {}
 
-    manifest = load_template_manifest(cfg.template_id)
+    pack = load_template_pack(cfg.template_id, templates_root=templates_root)
+    resolved_components = resolve_visual_components(
+        pack.manifest, overrides=components, preview_config=cfg
+    )
 
     # 1. Fast frame-aligned FFT audio analysis & climax detection
     t0 = time.perf_counter()
@@ -65,14 +73,16 @@ def run_preview_pipeline(
     cfg.start_sec = round(start_sec, 3)
     cfg.duration_sec = round(effective_dur, 3)
 
-    # 2. 2x-supersampled transparent 2D Cyber HUD layers & cover/backdrop assets
+    # 2. 2x-supersampled transparent 2D overlay layers & cover/backdrop assets
     t1 = time.perf_counter()
-    hud_assets = build_cyber_hud_assets(
+    overlay_assets = build_overlay_assets(
         output_dir=out_root / "hud",
         metadata=features.metadata,
         bpm=features.bpm,
         config=cfg,
-        layout=manifest.layout,
+        components=resolved_components,
+        layout=pack.manifest.layout,
+        custom_fonts=pack.resolved_fonts,
     )
     timings["hud_generation"] = round(time.perf_counter() - t1, 3)
 
@@ -91,13 +101,15 @@ def run_preview_pipeline(
     render_single_frame(
         features=features,
         audio_features_json=feat_json,
-        hud_assets=hud_assets,
+        hud_assets=overlay_assets,
         output_png=preview_png,
         config=cfg,
+        components=resolved_components,
         frame_time_sec=peak_time,
         save_scene_blend=scene_blend,
         rebuild_template=rebuild_template,
         blender_path=blender_path,
+        templates_root=templates_root,
     )
     timings["single_frame_render"] = round(time.perf_counter() - t2, 3)
 
@@ -107,12 +119,14 @@ def run_preview_pipeline(
     _, gpu_clip = render_frame_sequence(
         features=features,
         audio_features_json=feat_json,
-        hud_assets=hud_assets,
+        hud_assets=overlay_assets,
         frames_dir=frames_dir,
         config=cfg,
+        components=resolved_components,
         save_scene_blend=None,
         rebuild_template=False,
         blender_path=blender_path,
+        templates_root=templates_root,
     )
     timings["clip_frames_render"] = round(time.perf_counter() - t3, 3)
 

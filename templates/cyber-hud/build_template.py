@@ -209,19 +209,27 @@ def build_materials() -> dict[str, bpy.types.Material]:
     nt.links.new(mix_s.outputs["Shader"], out_bp.inputs["Surface"])
     mats["backplate"] = m_bp
 
-    # 3. Cover Art Material
+    # 3. Cover Art Material (alpha-blended so both square and circular cover masks render cleanly)
     m_cov = bpy.data.materials.new("HZ_Mat_CoverArt")
     m_cov.use_nodes = True
+    if hasattr(m_cov, "surface_render_method"):
+        m_cov.surface_render_method = "BLENDED"
     nt = m_cov.node_tree
     nt.nodes.clear()
     tex_cov = nt.nodes.new("ShaderNodeTexImage")
     tex_cov.name = "HZ_CoverImage"
+    transp_cov = nt.nodes.new("ShaderNodeBsdfTransparent")
     emit_cov = nt.nodes.new("ShaderNodeEmission")
     emit_cov.name = "HZ_CoverEmission"
     emit_cov.inputs["Strength"].default_value = 1.05
+    mix_cov = nt.nodes.new("ShaderNodeMixShader")
+    mix_cov.name = "HZ_CoverAlphaMix"
     out_cov = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(tex_cov.outputs["Color"], emit_cov.inputs["Color"])
-    nt.links.new(emit_cov.outputs["Emission"], out_cov.inputs["Surface"])
+    nt.links.new(tex_cov.outputs["Alpha"], mix_cov.inputs["Fac"])
+    nt.links.new(transp_cov.outputs["BSDF"], mix_cov.inputs[1])
+    nt.links.new(emit_cov.outputs["Emission"], mix_cov.inputs[2])
+    nt.links.new(mix_cov.outputs["Shader"], out_cov.inputs["Surface"])
     mats["cover"] = m_cov
 
     # 4. Cover Backlight Rim Glow Material (soft radial emission behind cover square)

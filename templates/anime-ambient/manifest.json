@@ -1,0 +1,82 @@
+{
+  "schema_version": "2.0",
+  "template_id": "anime-ambient",
+  "version": "1.0.0",
+  "name": "Anime Ambient Glow",
+  "description": "Reference Style 02: Full-bleed atmospheric anime illustration, ethereal center optical orb and orbital light arcs, calligraphic glowing typography, bottom-left mirrored spectrum bars, and dreamy AgX bloom.",
+  "style_tags": ["ambient", "anime", "illustrative", "ethereal", "melodic"],
+  "aspect_ratio": "16:9",
+  "default_resolution": [1920, 1080],
+  "default_fps": 60,
+  "entry_blend": "master.blend",
+  "build_script": "build_template.py",
+  "render_script": null,
+  "layout": {
+    "hud_panel": { "x": 0.030, "y": 0.365, "w": 0.440, "h": 0.255 },
+    "cover_box": { "x": 0.032, "y": 0.045, "w": 0.14625, "h": 0.260 },
+    "mini_eq_box": { "x": 0.020, "y": 0.600, "w": 0.080, "h": 0.200 },
+    "spectrum_box": { "x": 0.026, "y": 0.700, "w": 0.515, "h": 0.275 },
+    "progress_bar": { "x": 0.034, "y": 0.605, "w": 0.380, "h": 0.004 }
+  },
+  "defaults": {
+    "accent_color": "#EAF4FF",
+    "secondary_color": "#6EC6FF",
+    "bloom_intensity": 0.42,
+    "chromatic_aberration": 0.005,
+    "bass_shake": 0.18
+  },
+  "default_components": {
+    "background": {
+      "mode": "artwork",
+      "blur_strength": 0.0,
+      "bass_zoom_strength": 0.45
+    },
+    "cover": {
+      "shape": "hidden",
+      "rect": { "x": 0.032, "y": 0.045, "w": 0.14625, "h": 0.260 },
+      "show_border": true,
+      "glow_enabled": true
+    },
+    "spectrum": {
+      "style": "bars",
+      "rect": { "x": 0.026, "y": 0.700, "w": 0.515, "h": 0.275 },
+      "primary_color": "#EAF4FF",
+      "secondary_color": "#6EC6FF",
+      "sensitivity": 1.05
+    },
+    "text_overlay": {
+      "style": "artistic",
+      "rect": { "x": 0.030, "y": 0.365, "w": 0.440, "h": 0.255 },
+      "primary_color": "#F5FAFF",
+      "show_progress": false
+    },
+    "effects": {
+      "bloom_intensity": 0.42,
+      "floating_particles": true,
+      "bass_shake": 0.18,
+      "chromatic_aberration": 0.005
+    }
+  },
+  "assets": {
+    "fonts": {},
+    "vectors": {},
+    "preview_thumbnail": null
+  },
+  "scene_contract": {
+    "camera": "HZ_Camera",
+    "backdrop": "HZ_Backdrop",
+    "hud_backplate": "HZ_HudBackplate",
+    "cover_art": "HZ_CoverArt",
+    "cover_glow": "HZ_CoverGlow",
+    "particles": "HZ_Particles",
+    "progress_fill": "HZ_ProgressFill",
+    "progress_head": "HZ_ProgressHead",
+    "compositor_hud_node": "HZ_Comp_HudForeground",
+    "compositor_timecode_node": "HZ_Comp_Timecode",
+    "compositor_bloom_node": "HZ_Comp_Bloom",
+    "compositor_streaks_node": "HZ_Comp_Streaks",
+    "compositor_post_glow_node": "HZ_Comp_PostGlow",
+    "compositor_shake_node": "HZ_Comp_CameraShake",
+    "compositor_lens_node": "HZ_Comp_LensDist"
+  }
+}

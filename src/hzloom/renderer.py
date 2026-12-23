@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,28 +23,43 @@ from hzloom.models import (
     PreviewRenderConfig,
     TemplateManifest,
 )
+from hzloom.overlay import compute_cover_bounds, compute_progress_bar_rect
+from hzloom.template_registry import (
+    TemplatePack,
+    discover_templates,
+    get_default_templates_root,
+    load_template_pack,
+)
+from hzloom.visual_components import VisualComponents, resolve_visual_components
 
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
+
+__all__ = [
+    "GPU_DIAG_MARKER",
+    "discover_templates",
+    "ensure_master_template",
+    "get_templates_root",
+    "load_template_manifest",
+    "load_template_pack",
+    "render_frame_sequence",
+    "render_single_frame",
+    "verify_frame_not_blank",
+]
 
 
 def get_templates_root() -> Path:
     """Resolve repository templates/ directory."""
-    repo_root = Path(__file__).resolve().parents[2]
-    templates_dir = repo_root / "templates"
-    if templates_dir.is_dir():
-        return templates_dir
-    cwd_templates = Path.cwd() / "templates"
-    if cwd_templates.is_dir():
-        return cwd_templates
-    raise FileNotFoundError("Could not locate HzLoom templates/ directory")
+    return get_default_templates_root()
 
 
-def load_template_manifest(template_id: str = "cyber-hud") -> TemplateManifest:
-    """Load and validate `templates/<template_id>/manifest.json`."""
-    manifest_path = get_templates_root() / template_id / "manifest.json"
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f"Template manifest not found: {manifest_path}")
-    return TemplateManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+def load_template_manifest(
+    template_id: str = "cyber-hud",
+    *,
+    templates_root: str | Path | None = None,
+) -> TemplateManifest:
+    """Load and validate `templates/<template_id>/manifest.json` as legacy TemplateManifest."""
+    pack = load_template_pack(template_id, templates_root=templates_root)
+    return TemplateManifest.model_validate(pack.manifest.model_dump())
 
 
 def ensure_master_template(
@@ -51,16 +67,21 @@ def ensure_master_template(
     *,
     rebuild: bool = False,
     blender_path: str | None = None,
+    templates_root: str | Path | None = None,
 ) -> Path:
-    """Ensure `templates/<template_id>/master.blend` exists, building it if missing."""
-    template_dir = get_templates_root() / template_id
-    build_script = template_dir / "build_template.py"
-    master_blend = template_dir / "master.blend"
-    if not build_script.is_file():
-        raise FileNotFoundError(f"Template builder not found: {build_script}")
+    """Ensure a TemplatePack's entry `.blend` exists, running its build_script if needed."""
+    pack = load_template_pack(template_id, templates_root=templates_root)
+    master_blend = pack.entry_blend_path
 
     if master_blend.is_file() and not rebuild:
         return master_blend
+
+    build_script = pack.build_script_path
+    if build_script is None or not build_script.is_file():
+        raise FileNotFoundError(
+            f"TemplatePack {template_id!r} cannot rebuild missing entry_blend "
+            f"({master_blend}) without a valid build_script"
+        )
 
     resolved_blender = find_blender_executable(blender_path)
     env = build_nvidia_gpu_env()
@@ -118,12 +139,16 @@ def _build_base_job_payload(
     audio_features_json: Path,
     hud_assets: CyberHudAssets,
     config: PreviewRenderConfig,
-    manifest: TemplateManifest,
+    pack: TemplatePack,
+    components: VisualComponents,
     save_scene_blend: Path | None,
 ) -> dict[str, Any]:
     start_sec = config.start_sec if config.start_sec is not None else features.climax.start_sec
+    cover_bounds = list(compute_cover_bounds(components.cover, config.width, config.height))
+    progress_bar = compute_progress_bar_rect(components, pack.manifest.layout).model_dump()
     return {
         "mode": mode,
+        "template_id": pack.manifest.template_id,
         "audio_features_json": str(audio_features_json.resolve()),
         "backplate_png": str(hud_assets.backplate_png.resolve()),
         "foreground_png": str(hud_assets.foreground_png.resolve()),
@@ -131,7 +156,11 @@ def _build_base_job_payload(
         "background_png": str(hud_assets.background_png.resolve()),
         "timecode_pngs": {str(k): str(v.resolve()) for k, v in hud_assets.timecode_pngs.items()},
         "config": config.model_dump(),
-        "layout": manifest.layout.model_dump(),
+        "components": components.model_dump(),
+        "cover_bounds": cover_bounds,
+        "progress_bar": progress_bar,
+        "layout": pack.manifest.layout.model_dump(),
+        "scene_contract": pack.manifest.scene_contract.model_dump(),
         "start_sec": start_sec,
         "duration_sec": config.duration_sec,
         "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
@@ -140,7 +169,7 @@ def _build_base_job_payload(
 
 def _run_blender_job(
     *,
-    template_id: str,
+    pack: TemplatePack,
     job_payload: dict[str, Any],
     job_json_path: Path,
     gpu_backend: str = "opengl",
@@ -149,9 +178,12 @@ def _run_blender_job(
     timeout_sec: int = 600,
 ) -> GpuProbeResult:
     master_blend = ensure_master_template(
-        template_id=template_id, rebuild=rebuild_template, blender_path=blender_path
+        template_id=pack.manifest.template_id,
+        rebuild=rebuild_template,
+        blender_path=blender_path,
+        templates_root=pack.root_dir.parent,
     )
-    render_script = master_blend.parent / "render_scene.py"
+    render_script = pack.render_script_path
     if not render_script.is_file():
         raise FileNotFoundError(f"Template render driver not found: {render_script}")
 
@@ -192,20 +224,26 @@ def render_single_frame(
     hud_assets: CyberHudAssets,
     output_png: Path,
     config: PreviewRenderConfig,
+    components: VisualComponents | Mapping[str, Any] | None = None,
     frame_time_sec: float | None = None,
     save_scene_blend: Path | None = None,
     rebuild_template: bool = False,
     blender_path: str | None = None,
+    templates_root: str | Path | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Render a single preview PNG via Blender 5.x RTX 4060 EEVEE."""
-    manifest = load_template_manifest(config.template_id)
+    pack = load_template_pack(config.template_id, templates_root=templates_root)
+    resolved_components = resolve_visual_components(
+        pack.manifest, overrides=components, preview_config=config
+    )
     job_payload = _build_base_job_payload(
         mode="single_frame",
         features=features,
         audio_features_json=audio_features_json,
         hud_assets=hud_assets,
         config=config,
-        manifest=manifest,
+        pack=pack,
+        components=resolved_components,
         save_scene_blend=save_scene_blend,
     )
     start_sec = float(job_payload["start_sec"])
@@ -216,7 +254,7 @@ def render_single_frame(
 
     job_path = output_png.parent / "render_job_single.json"
     gpu_result = _run_blender_job(
-        template_id=config.template_id,
+        pack=pack,
         job_payload=job_payload,
         job_json_path=job_path,
         blender_path=blender_path,
@@ -234,26 +272,32 @@ def render_frame_sequence(
     hud_assets: CyberHudAssets,
     frames_dir: Path,
     config: PreviewRenderConfig,
+    components: VisualComponents | Mapping[str, Any] | None = None,
     save_scene_blend: Path | None = None,
     rebuild_template: bool = False,
     blender_path: str | None = None,
+    templates_root: str | Path | None = None,
 ) -> tuple[list[Path], GpuProbeResult]:
     """Render a multi-frame PNG sequence via Blender 5.x RTX 4060 EEVEE."""
-    manifest = load_template_manifest(config.template_id)
+    pack = load_template_pack(config.template_id, templates_root=templates_root)
+    resolved_components = resolve_visual_components(
+        pack.manifest, overrides=components, preview_config=config
+    )
     job_payload = _build_base_job_payload(
         mode="clip",
         features=features,
         audio_features_json=audio_features_json,
         hud_assets=hud_assets,
         config=config,
-        manifest=manifest,
+        pack=pack,
+        components=resolved_components,
         save_scene_blend=save_scene_blend,
     )
     job_payload["output_dir"] = str(frames_dir.resolve())
 
     job_path = frames_dir.parent / "render_job_clip.json"
     gpu_result = _run_blender_job(
-        template_id=config.template_id,
+        pack=pack,
         job_payload=job_payload,
         job_json_path=job_path,
         blender_path=blender_path,
