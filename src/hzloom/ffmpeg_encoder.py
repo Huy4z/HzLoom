@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
+
+import numpy as np
+from PIL import Image
 
 from hzloom.models import MediaProbeResult
 
@@ -104,7 +108,7 @@ def validate_mp4_spec(
     max_duration_delta: float = 0.15,
     max_av_sync_delta: float = 0.12,
 ) -> MediaProbeResult:
-    """Assert that a probed MP4 matches H.264, BT.709 VUI, resolution, fps, and A/V sync."""
+    """Assert that a probed MP4 matches H.264, BT.709 VUI, frame count, fps, and A/V sync."""
     if probe.video_codec != "h264":
         raise MediaValidationError(f"Expected h264 video codec, got {probe.video_codec!r}")
     if probe.pixel_format != "yuv420p":
@@ -116,6 +120,12 @@ def validate_mp4_spec(
         )
     if abs(probe.fps - float(expected_fps)) > 0.1:
         raise MediaValidationError(f"Expected fps {expected_fps}, got {probe.fps}")
+
+    expected_frames = max(1, int(round(expected_duration_sec * expected_fps)))
+    if abs(probe.nb_video_frames - expected_frames) > 2:
+        raise MediaValidationError(
+            f"Expected ~{expected_frames} video frames, got {probe.nb_video_frames}"
+        )
 
     for field_name, actual, expected in (
         ("color_space", probe.color_space, "bt709"),
@@ -141,6 +151,80 @@ def validate_mp4_spec(
             f"(delta={probe.av_sync_delta_sec}s)"
         )
     return probe
+
+
+def verify_mp4_decoded_frames(
+    mp4_path: str | Path,
+    *,
+    expected_size: tuple[int, int],
+    duration_sec: float,
+) -> dict[str, float]:
+    """Decode start/mid/end frames from an MP4 and verify non-blank content and live motion."""
+    path = Path(mp4_path)
+    safe_dur = max(0.05, duration_sec)
+    if safe_dur >= 0.6:
+        sample_ts = [safe_dur * 0.1, safe_dur * 0.5, safe_dur * 0.9]
+    else:
+        sample_ts = [min(safe_dur * 0.5, max(0.0, safe_dur - 0.02))]
+
+    decoded_arrays: list[np.ndarray] = []
+    lumas: list[float] = []
+    with tempfile.TemporaryDirectory(prefix="hzloom_mp4_check_") as tmpdir:
+        for idx, ts in enumerate(sample_ts):
+            check_png = Path(tmpdir) / f"decoded_{idx}.png"
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                f"{ts:.4f}",
+                "-i",
+                str(path),
+                "-frames:v",
+                "1",
+                str(check_png),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0 or not check_png.is_file():
+                raise MediaValidationError(
+                    f"Failed to decode check frame at t={ts:.2f}s from {path}: "
+                    f"{proc.stderr or proc.stdout}"
+                )
+            with Image.open(check_png) as img:
+                if img.size != expected_size:
+                    raise MediaValidationError(
+                        f"Decoded MP4 frame size {img.size} != expected {expected_size}"
+                    )
+                rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
+            luma = float(
+                np.mean(0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2])
+            )
+            std_rgb = float(np.std(rgb))
+            max_rgb = float(np.max(rgb))
+            if luma < 8.0 or std_rgb < 14.0 or max_rgb < 120.0:
+                raise MediaValidationError(
+                    f"Decoded MP4 frame at t={ts:.2f}s looks blank/black: "
+                    f"luma={luma:.2f}, std={std_rgb:.2f}, max={max_rgb:.1f}"
+                )
+            decoded_arrays.append(rgb)
+            lumas.append(luma)
+
+    min_motion = 0.0
+    if len(decoded_arrays) >= 2:
+        diffs = [
+            float(np.mean(np.abs(decoded_arrays[i + 1] - decoded_arrays[i])))
+            for i in range(len(decoded_arrays) - 1)
+        ]
+        min_motion = min(diffs)
+        if max(diffs) < 1.0:
+            raise MediaValidationError(f"Decoded MP4 appears frozen across frames (diffs={diffs})")
+
+    return {
+        "min_luma": round(min(lumas), 2),
+        "max_luma": round(max(lumas), 2),
+        "min_frame_diff": round(min_motion, 2),
+    }
 
 
 def encode_frames_nvenc(
@@ -205,7 +289,7 @@ def encode_frames_nvenc(
         "-profile:v",
         "high",
         "-level:v",
-        "4.2",
+        "auto",
         "-rc",
         "vbr",
         "-cq",

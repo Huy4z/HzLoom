@@ -5,10 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
+from pydantic import ValidationError
 
 from hzloom.hud import build_cyber_hud_assets, format_timecode
 from hzloom.models import PreviewRenderConfig, TrackMetadata
+
+
+def test_preview_render_config_rejects_invalid_hex_colors() -> None:
+    with pytest.raises(ValidationError):
+        PreviewRenderConfig(accent_color="#ZZZZZZ")
+    with pytest.raises(ValidationError):
+        PreviewRenderConfig(secondary_color="not-a-color")
 
 
 def test_format_timecode_handles_minutes_and_seconds() -> None:

@@ -9,14 +9,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from hzloom.models import PreviewRenderConfig, TrackMetadata
+from hzloom.models import PreviewRenderConfig, TemplateLayout, TemplateManifest, TrackMetadata
 
-# Shared normalized [0..1] layout coordinates matching templates/cyber-hud/manifest.json.
-HUD_PANEL = (0.392, 0.112, 0.968, 0.892)  # (u0, v0, u1, v1)
-COVER_BOX = (0.028, 0.395, 0.281125, 0.845)  # exact 1:1 square at 16:9
-MINI_EQ_BOX = (0.296, 0.505, 0.374, 0.845)
-SPECTRUM_BOX = (0.415, 0.435, 0.945, 0.778)
-PROGRESS_RAIL = (0.415, 0.806, 0.945, 0.806)
+
+def _load_layout_from_manifest(template_id: str) -> TemplateLayout:
+    repo_root = Path(__file__).resolve().parents[2]
+    manifest_path = repo_root / "templates" / template_id / "manifest.json"
+    if not manifest_path.is_file():
+        manifest_path = Path.cwd() / "templates" / template_id / "manifest.json"
+    manifest = TemplateManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    return manifest.layout
+
 
 FONT_CANDIDATES = {
     "bold": (
@@ -552,10 +555,18 @@ def build_cyber_hud_assets(
     metadata: TrackMetadata,
     bpm: float,
     config: PreviewRenderConfig,
+    layout: TemplateLayout | None = None,
 ) -> CyberHudAssets:
     """Render 2x-supersampled transparent Cyber HUD backplate, foreground, timecodes, and cover."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
+
+    resolved_layout = layout or _load_layout_from_manifest(config.template_id)
+    hud_panel = resolved_layout.hud_panel.bounds
+    cover_box = resolved_layout.cover_box.bounds
+    mini_eq_box = resolved_layout.mini_eq_box.bounds
+    spectrum_box = resolved_layout.spectrum_box.bounds
+    progress_rail = resolved_layout.progress_bar.bounds
 
     accent_rgb = hex_to_rgb(config.accent_color)
     secondary_rgb = hex_to_rgb(config.secondary_color)
@@ -579,9 +590,8 @@ def build_cyber_hud_assets(
     # 1. HUD BACKPLATE (sits behind 3D spectrum, in front of background)
     # ------------------------------------------------------------------
     back = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    bdraw = ImageDraw.Draw(back)
 
-    hx0, hy0, hx1, hy1 = px(HUD_PANEL[0]), py(HUD_PANEL[1]), px(HUD_PANEL[2]), py(HUD_PANEL[3])
+    hx0, hy0, hx1, hy1 = px(hud_panel[0]), py(hud_panel[1]), px(hud_panel[2]), py(hud_panel[3])
 
     # Soft outer shadow under right HUD glass panel.
     shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -592,7 +602,7 @@ def build_cyber_hud_assets(
         fill=(0, 0, 0, 115),
     )
     # Also drop shadow under left cover box.
-    cx0, cy0, cx1, cy1 = px(COVER_BOX[0]), py(COVER_BOX[1]), px(COVER_BOX[2]), py(COVER_BOX[3])
+    cx0, cy0, cx1, cy1 = px(cover_box[0]), py(cover_box[1]), px(cover_box[2]), py(cover_box[3])
     sdraw.rectangle(
         [cx0 - int(8 * scale), cy0 - int(4 * scale), cx1 + int(12 * scale), cy1 + int(16 * scale)],
         fill=(0, 0, 0, 145),
@@ -600,17 +610,17 @@ def build_cyber_hud_assets(
     shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=int(18 * scale)))
     back = Image.alpha_composite(back, shadow_layer)
 
-    # Deep smoked obsidian glass fill for HUD card (high figure-ground contrast).
+    # Deep smoked obsidian glass fill for HUD card (hue-neutral accent reflection).
     panel_w, panel_h = hx1 - hx0, hy1 - hy0
     py_grid, px_grid = np.mgrid[0:panel_h, 0:panel_w].astype(np.float32)
     gu = px_grid / max(panel_w, 1)
     gv = py_grid / max(panel_h, 1)
     panel_rgba = np.zeros((panel_h, panel_w, 4), dtype=np.float32)
     sheen = np.exp(-((gu * 0.95 + gv * 1.2) ** 2) * 3.8) * 14.0
-    red_kiss = np.exp(-((gu - 0.10) ** 2 + (gv - 0.80) ** 2) * 4.2) * 16.0
-    panel_rgba[:, :, 0] = 7.0 + sheen * 0.8 + red_kiss * (accent_rgb[0] / 255.0)
-    panel_rgba[:, :, 1] = 8.5 + sheen * 0.9 + red_kiss * (accent_rgb[1] / 255.0) * 0.25
-    panel_rgba[:, :, 2] = 14.0 + sheen * 1.1 + red_kiss * (accent_rgb[2] / 255.0) * 0.35
+    accent_kiss = np.exp(-((gu - 0.10) ** 2 + (gv - 0.80) ** 2) * 4.2) * 15.0
+    panel_rgba[:, :, 0] = 7.0 + sheen * 0.8 + accent_kiss * (accent_rgb[0] / 255.0) * 0.75
+    panel_rgba[:, :, 1] = 8.5 + sheen * 0.9 + accent_kiss * (accent_rgb[1] / 255.0) * 0.75
+    panel_rgba[:, :, 2] = 14.0 + sheen * 1.1 + accent_kiss * (accent_rgb[2] / 255.0) * 0.75
     panel_rgba[:, :, 3] = 152.0 + 28.0 * gv
     panel_img = Image.fromarray(np.clip(panel_rgba, 0, 255).astype(np.uint8), mode="RGBA")
     back.alpha_composite(panel_img, dest=(hx0, hy0))
@@ -621,10 +631,10 @@ def build_cyber_hud_assets(
 
     # Subtle spectrum stage horizontal guide hairlines & floor baseline.
     sx0, sy0, sx1, sy1 = (
-        px(SPECTRUM_BOX[0]),
-        py(SPECTRUM_BOX[1]),
-        px(SPECTRUM_BOX[2]),
-        py(SPECTRUM_BOX[3]),
+        px(spectrum_box[0]),
+        py(spectrum_box[1]),
+        px(spectrum_box[2]),
+        py(spectrum_box[3]),
     )
     for frac in (0.25, 0.50, 0.75):
         gy = int(sy0 + (sy1 - sy0) * frac)
@@ -632,7 +642,7 @@ def build_cyber_hud_assets(
     bdraw.line([(sx0, sy1), (sx1, sy1)], fill=(255, 255, 255, 115), width=max(2, int(2.0 * scale)))
 
     # Progress bar empty rail (live glowing fill & playhead rendered in Blender 3D).
-    prx0, pry, prx1 = px(PROGRESS_RAIL[0]), py(PROGRESS_RAIL[1]), px(PROGRESS_RAIL[2])
+    prx0, pry, prx1 = px(progress_rail[0]), py(progress_rail[1]), px(progress_rail[2])
     rail_h = max(3, int(3.0 * scale))
     bdraw.rounded_rectangle(
         [prx0, pry - rail_h, prx1, pry + rail_h],
@@ -898,7 +908,7 @@ def build_cyber_hud_assets(
     )
     # Mini-EQ baseline.
     draw.line(
-        [(px(MINI_EQ_BOX[0]), py(MINI_EQ_BOX[3])), (px(MINI_EQ_BOX[2]), py(MINI_EQ_BOX[3]))],
+        [(px(mini_eq_box[0]), py(mini_eq_box[3])), (px(mini_eq_box[2]), py(mini_eq_box[3]))],
         fill=(255, 255, 255, 160),
         width=max(2, int(2.0 * scale)),
     )

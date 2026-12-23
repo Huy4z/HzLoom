@@ -66,6 +66,11 @@ def test_validate_gpu_probe_rejects_non_blender_5() -> None:
         validate_gpu_probe(old_blender)
 
 
+def test_find_blender_executable_fails_loudly_on_invalid_explicit_override() -> None:
+    with pytest.raises(BlenderGpuError, match="not valid"):
+        find_blender_executable(explicit_path="/nonexistent/path/to/blender")
+
+
 @pytest.mark.gpu
 def test_real_blender_5x_runs_headless_on_rtx_4060() -> None:
     blender_path = find_blender_executable()

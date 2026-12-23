@@ -8,6 +8,7 @@ Run via Blender 5.x headless:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import random
 import sys
@@ -16,15 +17,27 @@ from pathlib import Path
 import bpy  # type: ignore[import-not-found]
 from mathutils import Euler, Vector  # type: ignore[import-not-found]
 
-# Shared normalized [0..1] layout coordinates matching manifest.json and hzloom/hud.py.
+# Shared normalized [0..1] layout loaded from sibling manifest.json (single source of truth).
 WORLD_W = 16.0
 WORLD_H = 9.0
 CAM_DIST = 200.0 / 9.0  # Exact horizontal fit: 2 * D * (36/2) / 50 == 16.0 at Z = 0
 
-COVER_BOX = (0.028, 0.395, 0.281125, 0.845)
-MINI_EQ_BOX = (0.296, 0.505, 0.374, 0.845)
-SPECTRUM_BOX = (0.415, 0.435, 0.945, 0.778)
-PROGRESS_RAIL = (0.415, 0.806, 0.945, 0.806)
+
+def _load_manifest_boxes() -> dict[str, tuple[float, float, float, float]]:
+    manifest_path = Path(__file__).resolve().parent / "manifest.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    layout = data["layout"]
+    return {
+        key: (rect["x"], rect["y"], rect["x"] + rect["w"], rect["y"] + rect["h"])
+        for key, rect in layout.items()
+    }
+
+
+_BOXES = _load_manifest_boxes()
+COVER_BOX = _BOXES["cover_box"]
+MINI_EQ_BOX = _BOXES["mini_eq_box"]
+SPECTRUM_BOX = _BOXES["spectrum_box"]
+PROGRESS_RAIL = _BOXES["progress_bar"]
 
 WAVE_SAMPLES = 192
 ACCENT_BARS_COUNT = 36
@@ -971,6 +984,8 @@ def build_master_template(output_path: Path) -> None:
     # 11. Blender 5.1 GPU Compositor Stack
     setup_compositor(scene)
 
+    # Disable Blender auto-backup (.blend1) files when writing master.blend.
+    bpy.context.preferences.filepaths.save_version = 0
     output_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(output_path.resolve()))
     print(f"Saved master template: {output_path.resolve()}")

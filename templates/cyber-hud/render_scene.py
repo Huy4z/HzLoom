@@ -1,8 +1,9 @@
 """Drive the Cyber HUD Blender 5.1 master template with real AudioFeatures & render PNGs.
 
 Run via Blender 5.x headless:
-    blender --background templates/cyber-hud/master.blend --gpu-backend opengl \
-        --python templates/cyber-hud/render_scene.py -- --job /path/to/render_job.json
+    blender --background templates/cyber-hud/master.blend --python-exit-code 1 \
+        --gpu-backend opengl --python templates/cyber-hud/render_scene.py -- \
+        --job /path/to/render_job.json
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import argparse
 import json
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +25,6 @@ WORLD_W = 16.0
 WORLD_H = 9.0
 CAM_DIST = 200.0 / 9.0
 
-MINI_EQ_BOX = (0.296, 0.505, 0.374, 0.845)
-SPECTRUM_BOX = (0.415, 0.435, 0.945, 0.778)
-PROGRESS_RAIL = (0.415, 0.806, 0.945, 0.806)
-
 WAVE_SAMPLES = 192
 ACCENT_BARS_COUNT = 36
 MINI_EQ_COUNT = 22
@@ -35,15 +33,51 @@ RADIAL_BARS_COUNT = 144
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
 
 
+@dataclass
+class RenderSceneContext:
+    """Job-invariant state precomputed once per Blender render invocation."""
+
+    scene: bpy.types.Scene
+    features: dict[str, Any]
+    cfg: dict[str, Any]
+    mini_eq_box: tuple[float, float, float, float]
+    spectrum_box: tuple[float, float, float, float]
+    progress_rail: tuple[float, float, float, float]
+    tc_images: dict[int, bpy.types.Image]
+    particle_base_xyz: np.ndarray
+    particle_is_foreground: np.ndarray
+    cumulative_mids: np.ndarray
+    start_sec: float
+    duration_sec: float
+    feat_fps: int
+
+
 def uv_to_world(u: float, v: float, z: float = 0.0) -> tuple[float, float, float]:
     persp = (CAM_DIST - z) / CAM_DIST
     return ((u - 0.5) * WORLD_W * persp, (0.5 - v) * WORLD_H * persp, z)
 
 
+def _rect_to_bounds(rect: dict[str, float]) -> tuple[float, float, float, float]:
+    return (
+        float(rect["x"]),
+        float(rect["y"]),
+        float(rect["x"]) + float(rect["w"]),
+        float(rect["y"]) + float(rect["h"]),
+    )
+
+
+def _load_layout_boxes(job: dict[str, Any]) -> dict[str, tuple[float, float, float, float]]:
+    if "layout" in job and isinstance(job["layout"], dict):
+        return {k: _rect_to_bounds(v) for k, v in job["layout"].items()}
+    manifest_path = Path(__file__).resolve().parent / "manifest.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {k: _rect_to_bounds(v) for k, v in data["layout"].items()}
+
+
 def hex_to_linear_rgba(color_hex: str) -> tuple[float, float, float, float]:
     cleaned = color_hex.strip().lstrip("#")
     if len(cleaned) != 6:
-        return (1.0, 0.08, 0.22, 1.0)
+        raise ValueError(f"Invalid hex color: {color_hex!r}")
     rgb = [int(cleaned[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
 
     def srgb_to_lin(c: float) -> float:
@@ -70,10 +104,41 @@ def smooth_resample(values: np.ndarray, target_len: int, passes: int = 2) -> np.
     return out
 
 
+def _set_mat_input(mat_name: str, node_name: str, socket_name: str, value: Any) -> None:
+    bpy.data.materials[mat_name].node_tree.nodes[node_name].inputs[
+        socket_name
+    ].default_value = value
+
+
+def _set_ramp_color(
+    mat_name: str, node_name: str, element_index: int, color: tuple[float, float, float, float]
+) -> None:
+    bpy.data.materials[mat_name].node_tree.nodes[node_name].color_ramp.elements[
+        element_index
+    ].color = color
+
+
+def _update_ribbon_y(
+    obj_name: str,
+    *,
+    top_y: np.ndarray,
+    bottom_y: np.ndarray | None = None,
+) -> None:
+    mesh = bpy.data.objects[obj_name].data
+    coords = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", coords)
+    xyz = coords.reshape((-1, 3))
+    if bottom_y is not None:
+        xyz[0::2, 1] = bottom_y
+    xyz[1::2, 1] = top_y
+    mesh.vertices.foreach_set("co", xyz.ravel())
+    mesh.update()
+
+
 def apply_static_assets_and_theme(
     scene: bpy.types.Scene, job: dict[str, Any]
 ) -> dict[int, bpy.types.Image]:
-    """Bind images, accent theme colors, resolution, and compositor defaults."""
+    """Bind images, hue-preserving accent theme colors, resolution, and compositor defaults."""
     cfg = job["config"]
     scene.render.resolution_x = int(cfg["width"])
     scene.render.resolution_y = int(cfg["height"])
@@ -81,7 +146,7 @@ def apply_static_assets_and_theme(
     scene.eevee.taa_render_samples = int(cfg.get("eevee_samples", 16))
     scene.render.image_settings.compression = 15
 
-    accent_lin = hex_to_linear_rgba(cfg.get("accent_color", "#FF2244"))
+    accent_lin = hex_to_linear_rgba(cfg.get("accent_color", "#FF0A28"))
     secondary_lin = hex_to_linear_rgba(cfg.get("secondary_color", "#38E4FF"))
 
     # Bind 3D image textures
@@ -94,54 +159,29 @@ def apply_static_assets_and_theme(
     bpy.data.materials["HZ_Mat_HudBackplate"].node_tree.nodes["HZ_BackplateImage"].image = bp_img
     bpy.data.materials["HZ_Mat_CoverArt"].node_tree.nodes["HZ_CoverImage"].image = cov_img
 
-    # Apply rich saturated accent colors (keep crimson deep & vivid under AgX Punchy!)
-    pure_accent = (accent_lin[0], accent_lin[1] * 0.35, accent_lin[2] * 0.45, 1.0)
-    deep_accent = (pure_accent[0] * 0.40, pure_accent[1] * 0.20, pure_accent[2] * 0.25, 1.0)
-    wb_ramp = bpy.data.materials["HZ_Mat_WaveBack"].node_tree.nodes["HZ_WaveBackRamp"].color_ramp
-    wb_ramp.elements[0].color = deep_accent
-    wb_ramp.elements[1].color = pure_accent
-
-    el_ramp = (
-        bpy.data.materials["HZ_Mat_ElectricLine"].node_tree.nodes["HZ_ElectricLineRamp"].color_ramp
-    )
-    el_ramp.elements[0].color = pure_accent
-
-    rad_ramp = (
-        bpy.data.materials["HZ_Mat_RadialHalo"].node_tree.nodes["HZ_RadialHaloRamp"].color_ramp
-    )
-    rad_ramp.elements[0].color = pure_accent
-    rad_ramp.elements[1].color = (
-        min(1.0, pure_accent[0] * 0.95 + 0.12),
-        min(1.0, pure_accent[1] * 0.95 + 0.14),
-        min(1.0, pure_accent[2] * 0.95 + 0.14),
+    # Hue-preserving accent theme colors (uniform luminance scaling preserves any custom hue).
+    deep_accent = (accent_lin[0] * 0.38, accent_lin[1] * 0.38, accent_lin[2] * 0.38, 1.0)
+    mid_accent = (
+        min(1.0, accent_lin[0] * 0.90 + 0.14),
+        min(1.0, accent_lin[1] * 0.90 + 0.14),
+        min(1.0, accent_lin[2] * 0.90 + 0.14),
         1.0,
     )
+    _set_ramp_color("HZ_Mat_WaveBack", "HZ_WaveBackRamp", 0, deep_accent)
+    _set_ramp_color("HZ_Mat_WaveBack", "HZ_WaveBackRamp", 1, accent_lin)
+    _set_ramp_color("HZ_Mat_ElectricLine", "HZ_ElectricLineRamp", 0, accent_lin)
+    _set_ramp_color("HZ_Mat_RadialHalo", "HZ_RadialHaloRamp", 0, accent_lin)
+    _set_ramp_color("HZ_Mat_RadialHalo", "HZ_RadialHaloRamp", 1, mid_accent)
+    _set_ramp_color("HZ_Mat_Backdrop", "HZ_BackdropAccentRamp", 1, accent_lin)
+    _set_ramp_color("HZ_Mat_Particles", "HZ_ParticlesRamp", 0, accent_lin)
+    _set_ramp_color("HZ_Mat_Particles", "HZ_ParticlesRamp", 2, secondary_lin)
 
-    bg_ramp = (
-        bpy.data.materials["HZ_Mat_Backdrop"].node_tree.nodes["HZ_BackdropAccentRamp"].color_ramp
-    )
-    bg_ramp.elements[1].color = pure_accent
+    _set_mat_input("HZ_Mat_CoverGlow", "HZ_CoverGlowEmission", "Color", accent_lin)
+    _set_mat_input("HZ_Mat_MiniEQCaps", "HZ_MiniEQCapEmission", "Color", accent_lin)
+    _set_mat_input("HZ_Mat_ProgressFill", "HZ_ProgressFillEmission", "Color", accent_lin)
 
-    bpy.data.materials["HZ_Mat_CoverGlow"].node_tree.nodes["HZ_CoverGlowEmission"].inputs[
-        "Color"
-    ].default_value = pure_accent
-    bpy.data.materials["HZ_Mat_MiniEQCaps"].node_tree.nodes["HZ_MiniEQCapEmission"].inputs[
-        "Color"
-    ].default_value = pure_accent
-    bpy.data.materials["HZ_Mat_ProgressFill"].node_tree.nodes["HZ_ProgressFillEmission"].inputs[
-        "Color"
-    ].default_value = pure_accent
-
-    p_ramp = bpy.data.materials["HZ_Mat_Particles"].node_tree.nodes["HZ_ParticlesRamp"].color_ramp
-    p_ramp.elements[0].color = pure_accent
-    p_ramp.elements[2].color = secondary_lin
-
-    # Bind compositor foreground & load per-second timecode overlays
     comp_ng = scene.compositing_node_group
     comp_ng.nodes["HZ_Comp_HudForeground"].image = fg_img
-    comp_ng.nodes["HZ_Comp_Bloom"].inputs["Strength"].default_value = float(
-        cfg.get("bloom_intensity", 0.55)
-    )
 
     tc_images: dict[int, bpy.types.Image] = {}
     for sec_str, tc_path in job["timecode_pngs"].items():
@@ -149,94 +189,34 @@ def apply_static_assets_and_theme(
     return tc_images
 
 
-def update_scene_for_frame(
-    scene: bpy.types.Scene,
-    audio_idx: int,
+def _update_spectrum_ribbons(
+    ctx: RenderSceneContext,
+    bands: np.ndarray,
+    peaks: np.ndarray,
+    mids: float,
+    highs: float,
+    onset: float,
     rel_time: float,
-    track_time: float,
-    duration_sec: float,
-    features: dict[str, Any],
-    cfg: dict[str, Any],
-    tc_images: dict[int, bpy.types.Image],
-    particle_base_xyz: np.ndarray,
 ) -> None:
-    """Update Geometry Nodes attributes, spectrum ribbons, particles, camera, and compositor."""
-    num_frames = int(features["num_frames"])
-    idx = max(0, min(num_frames - 1, audio_idx))
-
-    bands = np.asarray(features["fft_bands"][idx], dtype=np.float32)
-    peaks = np.asarray(features["fft_peaks"][idx], dtype=np.float32)
-    sub_bass = float(features["sub_bass"][idx])
-    bass = float(features["bass"][idx])
-    mids = float(features["mids"][idx])
-    highs = float(features["highs"][idx])
-    onset = float(features["onset_strength"][idx])
-    loudness = float(features["loudness"][idx])
-
-    # ------------------------------------------------------------------
-    # 1. Camera Locked 0px to HUD Plane (Kick Shake Applied Post-HUD in Compositor!)
-    # ------------------------------------------------------------------
-    cam = bpy.data.objects["HZ_Camera"]
-    cam.location = Vector((0.0, 0.0, CAM_DIST))
-    cam.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
-
-    # ------------------------------------------------------------------
-    # 2. Backdrop Bass Zoom, Luminance Pulse & Procedural Light Drift
-    # ------------------------------------------------------------------
-    bg_obj = bpy.data.objects["HZ_Backdrop"]
-    bg_scale = 1.0 + 0.032 * sub_bass + 0.015 * onset
-    bg_obj.scale = Vector((bg_scale, bg_scale, 1.0))
-    bg_nt = bpy.data.materials["HZ_Mat_Backdrop"].node_tree
-    bg_nt.nodes["HZ_BackdropEmission"].inputs["Strength"].default_value = (
-        0.58 + 0.20 * bass + 0.12 * mids + 0.10 * onset
-    )
-    bg_nt.nodes["HZ_BackdropNoiseMap"].inputs["Location"].default_value = (
-        rel_time * 0.08,
-        rel_time * 0.045,
-        0.0,
-    )
-    bg_nt.nodes["HZ_BackdropWashMix"].inputs["Factor"].default_value = 0.12 + 0.18 * loudness
-
-    # Cover stays flush inside its white border while glowing subtly on kicks
-    cov_obj = bpy.data.objects["HZ_CoverArt"]
-    cov_obj.scale = Vector((1.0, 1.0, 1.0))
-    bpy.data.materials["HZ_Mat_CoverArt"].node_tree.nodes["HZ_CoverEmission"].inputs[
-        "Strength"
-    ].default_value = 1.00 + 0.12 * onset
-    bpy.data.materials["HZ_Mat_CoverGlow"].node_tree.nodes["HZ_CoverGlowEmission"].inputs[
-        "Strength"
-    ].default_value = 1.1 + 1.8 * sub_bass + 1.0 * onset
-
-    # ------------------------------------------------------------------
-    # 3. Main Right-HUD Multi-Layer Spectrum Ribbons (sculpted like ref-01!)
-    # ------------------------------------------------------------------
-    su0, sv0, su1, sv1 = SPECTRUM_BOX
-    sx0, sy_top, _ = uv_to_world(su0, sv0, 0.0)
-    sx1, sy_base, _ = uv_to_world(su1, sv1, 0.0)
+    su0, sv0, su1, sv1 = ctx.spectrum_box
+    _, sy_top, _ = uv_to_world(su0, sv0, 0.0)
+    _, sy_base, _ = uv_to_world(su1, sv1, 0.0)
     max_h = sy_top - sy_base
-
     x_norm = np.linspace(0.0, 1.0, WAVE_SAMPLES, dtype=np.float32)
 
-    # Sculpted Avee-Player-inspired crimson peak silhouette: strong dramatic bass & treble swoops
-    # dipping cleanly through lower-mids so crimson and white waves weave expressively!
+    # 1. Delayed Accent Peak Wave
     back_shape = (
         0.55
         + 0.60 * np.exp(-((x_norm - 0.06) ** 2) / 0.025)
         + 0.45 * np.exp(-((x_norm - 0.96) ** 2) / 0.018)
     )
     peak_curve = smooth_resample(peaks, WAVE_SAMPLES, passes=10)
-    back_norm = np.tanh(0.06 + peak_curve * back_shape * 0.85) * 0.78
-    back_heights = np.clip(back_norm, 0.04, 0.82) * max_h
+    back_heights = (
+        np.clip(np.tanh(0.06 + peak_curve * back_shape * 0.85) * 0.78, 0.04, 0.82) * max_h
+    )
+    _update_ribbon_y("HZ_SpecWave_Back", top_y=sy_base + back_heights)
 
-    wb_mesh = bpy.data.objects["HZ_SpecWave_Back"].data
-    wb_coords = np.empty(WAVE_SAMPLES * 2 * 3, dtype=np.float32)
-    wb_mesh.vertices.foreach_get("co", wb_coords)
-    wb_xyz = wb_coords.reshape((-1, 3))
-    wb_xyz[1::2, 1] = sy_base + back_heights
-    wb_mesh.vertices.foreach_set("co", wb_xyz.ravel())
-    wb_mesh.update()
-
-    # Foreground silky pure-white smooth wave: lower valley in bass-mid, lush rolling crest in mids!
+    # 2. Foreground Pearlescent White Wave
     front_shape = (
         0.38
         + 0.48 * np.exp(-((x_norm - 0.02) ** 2) / 0.014)
@@ -244,18 +224,12 @@ def update_scene_for_frame(
         + 0.30 * np.exp(-((x_norm - 0.95) ** 2) / 0.015)
     )
     band_curve = smooth_resample(bands, WAVE_SAMPLES, passes=12)
-    front_norm = np.tanh(0.04 + band_curve * front_shape * 0.72) * 0.54
-    front_heights = np.clip(front_norm, 0.03, 0.58) * max_h
+    front_heights = (
+        np.clip(np.tanh(0.04 + band_curve * front_shape * 0.72) * 0.54, 0.03, 0.58) * max_h
+    )
+    _update_ribbon_y("HZ_SpecWave_Front", top_y=sy_base + front_heights)
 
-    wf_mesh = bpy.data.objects["HZ_SpecWave_Front"].data
-    wf_coords = np.empty(WAVE_SAMPLES * 2 * 3, dtype=np.float32)
-    wf_mesh.vertices.foreach_get("co", wf_coords)
-    wf_xyz = wf_coords.reshape((-1, 3))
-    wf_xyz[1::2, 1] = sy_base + front_heights
-    wf_mesh.vertices.foreach_set("co", wf_xyz.ravel())
-    wf_mesh.update()
-
-    # High-frequency electric seismic trace floating above waves (soft-capped, no flat clip).
+    # 3. High-frequency electric seismic trace floating above waves (soft-capped, no flat clip).
     raw_hi = np.interp(x_norm, np.linspace(0.0, 1.0, bands.shape[0]), bands).astype(np.float32)
     jagged = (
         np.sin(x_norm * 145.0 + rel_time * 16.0) * 0.52
@@ -265,29 +239,19 @@ def update_scene_for_frame(
     base_floor = np.maximum(back_heights * 0.85, front_heights * 1.15)
     shimmer_span = (0.06 + 0.24 * highs + 0.16 * mids) * (0.25 + 0.75 * raw_hi) * max_h
     raw_trace = base_floor + (0.18 + 0.82 * np.abs(jagged)) * shimmer_span
-    # Smooth soft compression below ceiling so trace NEVER flat-tops!
     line_y = sy_base + max_h * 0.94 * np.tanh(raw_trace / (max_h * 0.88))
     thickness = 0.014 + 0.008 * highs
+    _update_ribbon_y(
+        "HZ_SpecLine_Electric",
+        bottom_y=line_y - thickness * 0.5,
+        top_y=line_y + thickness * 0.5,
+    )
 
-    el_mesh = bpy.data.objects["HZ_SpecLine_Electric"].data
-    el_coords = np.empty(WAVE_SAMPLES * 2 * 3, dtype=np.float32)
-    el_mesh.vertices.foreach_get("co", el_coords)
-    el_xyz = el_coords.reshape((-1, 3))
-    el_xyz[0::2, 1] = line_y - thickness * 0.5
-    el_xyz[1::2, 1] = line_y + thickness * 0.5
-    el_mesh.vertices.foreach_set("co", el_xyz.ravel())
-    el_mesh.update()
-
-    # ------------------------------------------------------------------
-    # 4. Sparse Sculpted Bass/Transient Vertical Accent Bars (varied hero needles, no flat roof!)
-    # ------------------------------------------------------------------
+    # 4. Sparse sculpted transient accent bars (varied hero spikes, soft ceiling).
     ab_x = np.linspace(0.0, 1.0, ACCENT_BARS_COUNT, dtype=np.float32)
     ab_vals = np.interp(
-        ab_x,
-        np.linspace(0.0, 1.0, bands.shape[0], dtype=np.float32),
-        bands,
+        ab_x, np.linspace(0.0, 1.0, bands.shape[0], dtype=np.float32), bands
     ).astype(np.float32)
-    # Local peak emphasis + organic taper so 1-2 hero spikes soar while neighbors step down.
     ab_local_avg = smooth_resample(ab_vals, ACCENT_BARS_COUNT, passes=3)
     ab_contrast = np.clip(ab_vals + 0.65 * np.maximum(0.0, ab_vals - ab_local_avg), 0.0, 1.2)
     left_taper = 0.16 + 0.92 * np.exp(-((ab_x - 0.05) ** 2) / 0.016) * (
@@ -303,15 +267,20 @@ def update_scene_for_frame(
     )
     ab_mesh.update()
 
-    # ------------------------------------------------------------------
-    # 5. Left Compact Vertical Mini-EQ + Floating Crimson Peak Caps
-    # ------------------------------------------------------------------
-    _, mv0, _, mv1 = MINI_EQ_BOX
-    _, my_top, _ = uv_to_world(MINI_EQ_BOX[0], mv0, 0.02)
-    _, my_base, _ = uv_to_world(MINI_EQ_BOX[0], mv1, 0.02)
+
+def _update_mini_eq_and_halo(
+    ctx: RenderSceneContext,
+    bands: np.ndarray,
+    peaks: np.ndarray,
+    sub_bass: float,
+    onset: float,
+    rel_time: float,
+) -> None:
+    mu0, mv0, _, mv1 = ctx.mini_eq_box
+    _, my_top, _ = uv_to_world(mu0, mv0, 0.02)
+    _, my_base, _ = uv_to_world(mu0, mv1, 0.02)
     m_max_h = my_top - my_base
 
-    # Sculpted profile peaking toward right side of mini-EQ (matching ref-01 visual wedge!).
     m_x = np.linspace(0.0, 1.0, MINI_EQ_COUNT, dtype=np.float32)
     m_profile = 0.48 + 0.65 * np.power(m_x, 1.15)
     meq_src = np.interp(m_x, np.linspace(0.0, 1.0, bands.shape[0]), bands).astype(np.float32)
@@ -332,10 +301,7 @@ def update_scene_for_frame(
     mcap_mesh.vertices.foreach_set("co", mcap_xyz.ravel())
     mcap_mesh.update()
 
-    # ------------------------------------------------------------------
-    # 6. Giant Outer 3D Radial Spectrum Halo (Geometry Nodes)
-    # ------------------------------------------------------------------
-    # Mirrored symmetry around full circle so left and right screen arcs both stay kinetic!
+    # Giant outer 3D radial spectrum halo
     half_rad = RADIAL_BARS_COUNT // 2
     rad_half = np.interp(
         np.linspace(0.0, 1.0, half_rad, dtype=np.float32),
@@ -352,110 +318,188 @@ def update_scene_for_frame(
     rad_obj.data.attributes["band_energy"].data.foreach_set("value", rad_boosted.tolist())
     rad_obj.data.update()
 
-    # ------------------------------------------------------------------
-    # 7. 3D Floating Bokeh & Ember Particles Drift
-    # ------------------------------------------------------------------
-    p_mesh = bpy.data.objects["HZ_Particles"].data
-    drift_y = rel_time * (0.28 + 0.14 * mids)
+
+def _update_particles(
+    ctx: RenderSceneContext,
+    audio_idx: int,
+    rel_time: float,
+    highs: float,
+    onset: float,
+) -> None:
+    """Apply smooth monotonic cumulative drift so particles never snap backward or cover HUD."""
+    start_idx = max(0, min(len(ctx.cumulative_mids) - 1, int(round(ctx.start_sec * ctx.feat_fps))))
+    cur_idx = max(0, min(len(ctx.cumulative_mids) - 1, audio_idx))
+    mids_integral = float(ctx.cumulative_mids[cur_idx] - ctx.cumulative_mids[start_idx]) / float(
+        ctx.feat_fps
+    )
+
+    drift_y = rel_time * 0.28 + max(0.0, mids_integral) * 0.22
     drift_x = rel_time * 0.11
-    new_xyz = particle_base_xyz.copy()
-    # Wrap smoothly inside depth frustum with subtle horizontal swirl.
-    new_xyz[:, 0] = (
-        (new_xyz[:, 0] + drift_x + 0.22 * np.sin(rel_time * 1.2 + new_xyz[:, 1]) + 9.5) % 19.0
+
+    new_xyz = ctx.particle_base_xyz.copy()
+    bg_mask = ~ctx.particle_is_foreground
+    fg_mask = ctx.particle_is_foreground
+
+    # Background & midground particles float freely upward behind the HUD glass.
+    new_xyz[bg_mask, 0] = (
+        (new_xyz[bg_mask, 0] + drift_x + 0.20 * np.sin(rel_time * 1.1 + new_xyz[bg_mask, 1]) + 9.5)
+        % 19.0
     ) - 9.5
-    new_xyz[:, 1] = ((new_xyz[:, 1] + drift_y + 5.5) % 11.0) - 5.5
+    new_xyz[bg_mask, 1] = ((new_xyz[bg_mask, 1] + drift_y + 5.5) % 11.0) - 5.5
+
+    # Foreground perimeter bokeh drifts gently horizontally along edges, never obscuring HUD text.
+    new_xyz[fg_mask, 0] = ((new_xyz[fg_mask, 0] + drift_x * 1.2 + 9.0) % 18.0) - 9.0
+    new_xyz[fg_mask, 1] = new_xyz[fg_mask, 1] + 0.12 * np.sin(
+        rel_time * 0.9 + new_xyz[fg_mask, 0] * 0.4
+    )
+
+    p_mesh = bpy.data.objects["HZ_Particles"].data
     p_mesh.vertices.foreach_set("co", new_xyz.ravel())
     p_mesh.update()
 
-    bpy.data.materials["HZ_Mat_Particles"].node_tree.nodes["HZ_ParticlesEmission"].inputs[
-        "Strength"
-    ].default_value = 2.0 + 1.8 * highs + 1.2 * onset
+    _set_mat_input(
+        "HZ_Mat_Particles", "HZ_ParticlesEmission", "Strength", 2.0 + 1.8 * highs + 1.2 * onset
+    )
 
-    # ------------------------------------------------------------------
-    # 8. Live 60fps Progress Bar & Per-Second Timecode Swap
-    # ------------------------------------------------------------------
-    pu0, pv, pu1, _ = PROGRESS_RAIL
+
+def update_scene_for_time(ctx: RenderSceneContext, track_time: float) -> None:
+    """Update all scene layers, Geometry Nodes attributes, progress bar, and compositor."""
+    num_frames = int(ctx.features["num_frames"])
+    audio_idx = max(0, min(num_frames - 1, int(round(track_time * ctx.feat_fps))))
+    rel_time = max(0.0, track_time - ctx.start_sec)
+
+    bands = np.asarray(ctx.features["fft_bands"][audio_idx], dtype=np.float32)
+    peaks = np.asarray(ctx.features["fft_peaks"][audio_idx], dtype=np.float32)
+    sub_bass = float(ctx.features["sub_bass"][audio_idx])
+    bass = float(ctx.features["bass"][audio_idx])
+    mids = float(ctx.features["mids"][audio_idx])
+    highs = float(ctx.features["highs"][audio_idx])
+    onset = float(ctx.features["onset_strength"][audio_idx])
+    loudness = float(ctx.features["loudness"][audio_idx])
+
+    # Camera stays 0px locked to Z=0 HUD plane; unified micro-shake runs post-HUD in Compositor.
+    cam = bpy.data.objects["HZ_Camera"]
+    cam.location = Vector((0.0, 0.0, CAM_DIST))
+    cam.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+
+    # Backdrop zoom & luminance pulse + cover backlight pulse
+    bg_scale = 1.0 + 0.032 * sub_bass + 0.015 * onset
+    bpy.data.objects["HZ_Backdrop"].scale = Vector((bg_scale, bg_scale, 1.0))
+    _set_mat_input(
+        "HZ_Mat_Backdrop",
+        "HZ_BackdropEmission",
+        "Strength",
+        0.58 + 0.20 * bass + 0.12 * mids + 0.10 * onset,
+    )
+    _set_mat_input(
+        "HZ_Mat_Backdrop",
+        "HZ_BackdropNoiseMap",
+        "Location",
+        (rel_time * 0.08, rel_time * 0.045, 0.0),
+    )
+    _set_mat_input("HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", 0.12 + 0.18 * loudness)
+
+    bpy.data.objects["HZ_CoverArt"].scale = Vector((1.0, 1.0, 1.0))
+    _set_mat_input("HZ_Mat_CoverArt", "HZ_CoverEmission", "Strength", 1.00 + 0.12 * onset)
+    _set_mat_input(
+        "HZ_Mat_CoverGlow", "HZ_CoverGlowEmission", "Strength", 1.1 + 1.8 * sub_bass + 1.0 * onset
+    )
+
+    _update_spectrum_ribbons(ctx, bands, peaks, mids, highs, onset, rel_time)
+    _update_mini_eq_and_halo(ctx, bands, peaks, sub_bass, onset, rel_time)
+    _update_particles(ctx, audio_idx, rel_time, highs, onset)
+
+    # Live 60fps progress bar & per-second timecode overlay
+    pu0, pv, pu1, _ = ctx.progress_rail
     px0, py_rail, _ = uv_to_world(pu0, pv, 0.035)
     px1, _, _ = uv_to_world(pu1, pv, 0.035)
-    prog = max(0.005, min(1.0, track_time / max(duration_sec, 0.001)))
+    prog = max(0.005, min(1.0, track_time / max(ctx.duration_sec, 0.001)))
     fill_w = (px1 - px0) * prog
-
     bpy.data.objects["HZ_ProgressFill"].scale = Vector((fill_w, 1.0, 1.0))
     bpy.data.objects["HZ_ProgressHead"].location = Vector((px0 + fill_w, py_rail, 0.042))
 
-    # ------------------------------------------------------------------
-    # 9. Compositor Optical Reactivity + Unified Camera Micro-Shake & Breathing Zoom
-    # ------------------------------------------------------------------
-    comp_ng = scene.compositing_node_group
-    base_bloom = float(cfg.get("bloom_intensity", 0.34))
-    comp_ng.nodes["HZ_Comp_Bloom"].inputs["Strength"].default_value = (
-        base_bloom * 0.58 + 0.14 * onset + 0.07 * sub_bass
+    # Compositor optical reactivity (bloom_intensity=0 cleanly disables bloom & streaks)
+    comp_ng = ctx.scene.compositing_node_group
+    bloom_base = float(ctx.cfg.get("bloom_intensity", 0.34))
+    bloom_scale = bloom_base / 0.34 if bloom_base > 0.0 else 0.0
+    comp_ng.nodes["HZ_Comp_Bloom"].inputs["Strength"].default_value = bloom_scale * (
+        0.20 + 0.14 * onset + 0.07 * sub_bass
     )
-    comp_ng.nodes["HZ_Comp_Streaks"].inputs["Strength"].default_value = 0.06 + 0.10 * onset
+    comp_ng.nodes["HZ_Comp_Streaks"].inputs["Strength"].default_value = bloom_scale * (
+        0.06 + 0.10 * onset
+    )
+    comp_ng.nodes["HZ_Comp_PostGlow"].inputs["Strength"].default_value = (
+        0.05 * min(1.0, bloom_scale) if bloom_base > 0.0 else 0.0
+    )
 
-    shake_scale = float(cfg.get("bass_shake", 0.45))
+    shake_scale = float(ctx.cfg.get("bass_shake", 0.45))
     punch = max(0.0, onset - 0.20) * shake_scale
-    px_scale = float(cfg["width"]) / 1920.0
+    px_scale = float(ctx.cfg["width"]) / 1920.0
     xform = comp_ng.nodes["HZ_Comp_CameraShake"]
     xform.inputs["X"].default_value = punch * 6.5 * px_scale * math.sin(rel_time * 47.0 + 0.4)
     xform.inputs["Y"].default_value = punch * 4.5 * px_scale * math.cos(rel_time * 39.0 + 1.1)
     xform.inputs["Angle"].default_value = punch * 0.0028 * math.sin(rel_time * 31.0)
     xform.inputs["Scale"].default_value = 1.010 + 0.009 * sub_bass + 0.004 * onset
 
-    base_ca = float(cfg.get("chromatic_aberration", 0.012))
+    base_ca = float(ctx.cfg.get("chromatic_aberration", 0.012))
     comp_ng.nodes["HZ_Comp_LensDist"].inputs["Dispersion"].default_value = (
         base_ca * 0.25 + base_ca * 0.72 * onset + base_ca * 0.18 * sub_bass
     )
 
     sec_key = int(math.floor(track_time))
-    if sec_key in tc_images:
-        comp_ng.nodes["HZ_Comp_Timecode"].image = tc_images[sec_key]
-    elif tc_images:
-        nearest = min(tc_images.keys(), key=lambda k: abs(k - sec_key))
-        comp_ng.nodes["HZ_Comp_Timecode"].image = tc_images[nearest]
+    if sec_key in ctx.tc_images:
+        comp_ng.nodes["HZ_Comp_Timecode"].image = ctx.tc_images[sec_key]
+    elif ctx.tc_images:
+        nearest = min(ctx.tc_images.keys(), key=lambda k: abs(k - sec_key))
+        comp_ng.nodes["HZ_Comp_Timecode"].image = ctx.tc_images[nearest]
 
 
 def run_render_job(job_path: Path) -> None:
+    bpy.context.preferences.filepaths.save_version = 0
     job = json.loads(job_path.read_text(encoding="utf-8"))
     features = json.loads(Path(job["audio_features_json"]).read_text(encoding="utf-8"))
     cfg = job["config"]
-    mode = job["mode"]  # "single_frame" or "clip"
+    mode = job["mode"]
 
     scene = bpy.context.scene
     tc_images = apply_static_assets_and_theme(scene, job)
+    boxes = _load_layout_boxes(job)
 
-    # Snapshot initial 3D particle positions for deterministic drift across frames.
     p_mesh = bpy.data.objects["HZ_Particles"].data
     p_buf = np.empty(len(p_mesh.vertices) * 3, dtype=np.float32)
     p_mesh.vertices.foreach_get("co", p_buf)
     particle_base_xyz = p_buf.reshape((-1, 3)).copy()
+    particle_is_fg = particle_base_xyz[:, 2] > 0.5
+
+    mids_arr = np.asarray(features["mids"], dtype=np.float64)
+    cumulative_mids = np.cumsum(mids_arr)
+
+    ctx = RenderSceneContext(
+        scene=scene,
+        features=features,
+        cfg=cfg,
+        mini_eq_box=boxes["mini_eq_box"],
+        spectrum_box=boxes["spectrum_box"],
+        progress_rail=boxes["progress_bar"],
+        tc_images=tc_images,
+        particle_base_xyz=particle_base_xyz,
+        particle_is_foreground=particle_is_fg,
+        cumulative_mids=cumulative_mids,
+        start_sec=float(job["start_sec"]),
+        duration_sec=float(features["metadata"]["duration_sec"]),
+        feat_fps=int(features["fps"]),
+    )
 
     fps = int(cfg["fps"])
-    feat_fps = int(features["fps"])
-    duration_sec = float(features["metadata"]["duration_sec"])
-    start_sec = float(job["start_sec"])
     clip_duration = float(job["duration_sec"])
-
     save_scene_path = job.get("save_scene_blend")
 
     if mode == "single_frame":
-        target_time = float(job.get("frame_time_sec", start_sec + clip_duration * 0.5))
-        audio_idx = int(round(target_time * feat_fps))
-        update_scene_for_frame(
-            scene=scene,
-            audio_idx=audio_idx,
-            rel_time=max(0.0, target_time - start_sec),
-            track_time=target_time,
-            duration_sec=duration_sec,
-            features=features,
-            cfg=cfg,
-            tc_images=tc_images,
-            particle_base_xyz=particle_base_xyz,
-        )
+        target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
+        update_scene_for_time(ctx, target_time)
         if save_scene_path:
             Path(save_scene_path).parent.mkdir(parents=True, exist_ok=True)
             bpy.ops.wm.save_as_mainfile(filepath=str(Path(save_scene_path).resolve()))
-
         out_png = Path(job["output_path"])
         out_png.parent.mkdir(parents=True, exist_ok=True)
         scene.render.filepath = str(out_png.resolve())
@@ -464,50 +508,19 @@ def run_render_job(job_path: Path) -> None:
         frames_dir = Path(job["output_dir"])
         frames_dir.mkdir(parents=True, exist_ok=True)
         total_frames = max(1, int(round(clip_duration * fps)))
-        skip_existing = bool(job.get("skip_existing", False))
-
-        # Save an inspectable mid-climax scene.blend once for Blender Escape Hatch verification.
         if save_scene_path:
-            mid_t = start_sec + clip_duration * 0.5
-            update_scene_for_frame(
-                scene=scene,
-                audio_idx=int(round(mid_t * feat_fps)),
-                rel_time=clip_duration * 0.5,
-                track_time=mid_t,
-                duration_sec=duration_sec,
-                features=features,
-                cfg=cfg,
-                tc_images=tc_images,
-                particle_base_xyz=particle_base_xyz,
-            )
+            update_scene_for_time(ctx, ctx.start_sec + clip_duration * 0.5)
             Path(save_scene_path).parent.mkdir(parents=True, exist_ok=True)
             bpy.ops.wm.save_as_mainfile(filepath=str(Path(save_scene_path).resolve()))
-
         for frame_i in range(total_frames):
             frame_png = frames_dir / f"frame_{frame_i + 1:05d}.png"
-            if skip_existing and frame_png.is_file() and frame_png.stat().st_size > 1024:
-                continue
-            rel_t = frame_i / float(fps)
-            track_t = start_sec + rel_t
-            audio_idx = int(round(track_t * feat_fps))
-            update_scene_for_frame(
-                scene=scene,
-                audio_idx=audio_idx,
-                rel_time=rel_t,
-                track_time=track_t,
-                duration_sec=duration_sec,
-                features=features,
-                cfg=cfg,
-                tc_images=tc_images,
-                particle_base_xyz=particle_base_xyz,
-            )
+            update_scene_for_time(ctx, ctx.start_sec + frame_i / float(fps))
             scene.frame_set(frame_i + 1)
             scene.render.filepath = str(frame_png.resolve())
             bpy.ops.render.render(write_still=True)
     else:
         raise ValueError(f"Unsupported render mode: {mode!r}")
 
-    # Emit runtime GPU confirmation after actual EEVEE render completes.
     diag = {
         "blender_version": bpy.app.version_string,
         "gpu_backend": str(gpu.platform.backend_type_get()),

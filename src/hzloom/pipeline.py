@@ -1,60 +1,23 @@
-"""End-to-end Milestone 1 preview pipeline: Audio -> HUD -> Blender 5.x GPU -> FFmpeg NVENC."""
+"""End-to-end Milestone 1 TruePreview pipeline: Audio -> HUD -> Blender 5.x GPU -> FFmpeg NVENC."""
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
 import time
 from pathlib import Path
 
-from pydantic import BaseModel
-
 from hzloom.audio import analyze_audio
-from hzloom.ffmpeg_encoder import encode_frames_nvenc, validate_mp4_spec
+from hzloom.ffmpeg_encoder import (
+    encode_frames_nvenc,
+    validate_mp4_spec,
+    verify_mp4_decoded_frames,
+)
 from hzloom.hud import build_cyber_hud_assets
-from hzloom.models import GpuProbeResult, MediaProbeResult, PreviewRenderConfig
-from hzloom.renderer import render_frame_sequence, render_single_frame, verify_frame_not_blank
-
-
-class PrototypeRunResult(BaseModel):
-    """Structured output manifest for a complete HzLoom preview render run."""
-
-    output_dir: str
-    audio_features_json: str
-    scene_blend: str
-    preview_frame_png: str
-    preview_mp4: str
-    gpu: GpuProbeResult
-    media: MediaProbeResult
-    climax_start_sec: float
-    climax_end_sec: float
-    bpm: float
-    timings_sec: dict[str, float]
-
-
-def verify_mp4_decoded_frame(mp4_path: Path, expected_size: tuple[int, int]) -> dict[str, float]:
-    """Extract a frame from the encoded MP4 via ffmpeg and verify it is not black or corrupt."""
-    with tempfile.TemporaryDirectory(prefix="hzloom_mp4_check_") as tmpdir:
-        check_png = Path(tmpdir) / "decoded.png"
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
-            "-ss",
-            "0.4",
-            "-i",
-            str(mp4_path),
-            "-frames:v",
-            "1",
-            str(check_png),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not check_png.is_file():
-            raise RuntimeError(
-                f"Failed to decode check frame from {mp4_path}: {proc.stderr or proc.stdout}"
-            )
-        return verify_frame_not_blank(check_png, expected_size)
+from hzloom.models import PreviewRenderConfig, TruePreviewResult
+from hzloom.renderer import (
+    load_template_manifest,
+    render_frame_sequence,
+    render_single_frame,
+)
 
 
 def run_preview_pipeline(
@@ -62,16 +25,17 @@ def run_preview_pipeline(
     audio_path: str | Path,
     output_dir: str | Path,
     config: PreviewRenderConfig | None = None,
-    skip_existing_frames: bool = False,
     rebuild_template: bool = False,
     blender_path: str | None = None,
-) -> PrototypeRunResult:
-    """Run the full local audio -> Blender 5.x GPU -> FFmpeg NVENC preview pipeline."""
+) -> TruePreviewResult:
+    """Run the full local audio -> Blender 5.x GPU -> FFmpeg NVENC TruePreview pipeline."""
     cfg = (config or PreviewRenderConfig()).model_copy(deep=True)
     audio_file = Path(audio_path)
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     timings: dict[str, float] = {}
+
+    manifest = load_template_manifest(cfg.template_id)
 
     # 1. Fast frame-aligned FFT audio analysis & climax detection
     t0 = time.perf_counter()
@@ -87,7 +51,17 @@ def run_preview_pipeline(
     timings["audio_analysis"] = round(time.perf_counter() - t0, 3)
 
     start_sec = cfg.start_sec if cfg.start_sec is not None else features.climax.start_sec
-    effective_dur = min(cfg.duration_sec, max(0.25, features.metadata.duration_sec - start_sec))
+    if start_sec >= features.metadata.duration_sec:
+        raise ValueError(
+            f"Preview start_sec ({start_sec:.2f}s) must be less than track duration "
+            f"({features.metadata.duration_sec:.2f}s)"
+        )
+    remaining_sec = features.metadata.duration_sec - start_sec
+    effective_dur = min(cfg.duration_sec, remaining_sec)
+    if effective_dur < 0.2:
+        raise ValueError(
+            f"Remaining audio after start_sec ({remaining_sec:.2f}s) is too short to preview"
+        )
     cfg.start_sec = round(start_sec, 3)
     cfg.duration_sec = round(effective_dur, 3)
 
@@ -98,6 +72,7 @@ def run_preview_pipeline(
         metadata=features.metadata,
         bpm=features.bpm,
         config=cfg,
+        layout=manifest.layout,
     )
     timings["hud_generation"] = round(time.perf_counter() - t1, 3)
 
@@ -113,7 +88,7 @@ def run_preview_pipeline(
 
     scene_blend = out_root / "scene.blend"
     preview_png = out_root / "preview_frame.png"
-    _, gpu_single = render_single_frame(
+    render_single_frame(
         features=features,
         audio_features_json=feat_json,
         hud_assets=hud_assets,
@@ -136,7 +111,6 @@ def run_preview_pipeline(
         frames_dir=frames_dir,
         config=cfg,
         save_scene_blend=None,
-        skip_existing=skip_existing_frames,
         rebuild_template=False,
         blender_path=blender_path,
     )
@@ -160,17 +134,21 @@ def run_preview_pipeline(
         expected_fps=cfg.fps,
         expected_duration_sec=effective_dur,
     )
-    verify_mp4_decoded_frame(preview_mp4, (cfg.width, cfg.height))
+    verify_mp4_decoded_frames(
+        preview_mp4,
+        expected_size=(cfg.width, cfg.height),
+        duration_sec=effective_dur,
+    )
     timings["nvenc_encode_and_verify"] = round(time.perf_counter() - t4, 3)
     timings["total"] = round(sum(timings.values()), 3)
 
-    result = PrototypeRunResult(
+    result = TruePreviewResult(
         output_dir=str(out_root.resolve()),
         audio_features_json=str(feat_json.resolve()),
         scene_blend=str(scene_blend.resolve()),
         preview_frame_png=str(preview_png.resolve()),
         preview_mp4=str(preview_mp4.resolve()),
-        gpu=gpu_clip or gpu_single,
+        gpu=gpu_clip,
         media=media_probe,
         climax_start_sec=round(start_sec, 3),
         climax_end_sec=round(start_sec + effective_dur, 3),

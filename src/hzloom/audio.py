@@ -61,9 +61,6 @@ def _probe_audio_stream(audio_path: Path) -> tuple[float, int, int, bool]:
 
 
 def _extract_tag_text(tags: object, keys: tuple[str, ...]) -> str | None:
-    if not isinstance(tags, dict):
-        # Mutagen tag containers support mapping-style access via .get / __contains__.
-        pass
     for key in keys:
         try:
             value = tags.get(key)  # type: ignore[attr-defined]
@@ -266,8 +263,9 @@ def _detect_climax_window(
     cumsum = np.concatenate([[0.0], np.cumsum(composite)])
     window_means = (cumsum[win_frames:] - cumsum[:-win_frames]) / float(win_frames)
 
-    margin = int(0.08 * num_frames) if duration_sec >= 24.0 else 0
-    lo = min(margin, max(0, window_means.shape[0] - 1))
+    raw_margin = int(0.08 * num_frames) if duration_sec >= 24.0 else 0
+    margin = min(raw_margin, max(0, (window_means.shape[0] - 1) // 3))
+    lo = margin
     hi = max(lo + 1, window_means.shape[0] - margin)
     search_slice = window_means[lo:hi]
 

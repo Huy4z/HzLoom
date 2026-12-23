@@ -24,6 +24,15 @@ def _write_short_beat_wav(path: Path, sr: int = 44100, duration_sec: float = 4.0
 
 
 @pytest.mark.gpu
+def test_end_to_end_pipeline_rejects_start_beyond_track_duration(tmp_path: Path) -> None:
+    audio_path = tmp_path / "Short Artist - Bounds.wav"
+    _write_short_beat_wav(audio_path, duration_sec=2.0)
+    cfg = PreviewRenderConfig(width=640, height=360, fps=24, start_sec=5.0, duration_sec=1.0)
+    with pytest.raises(ValueError, match="start_sec"):
+        run_preview_pipeline(audio_path=audio_path, output_dir=tmp_path / "bad", config=cfg)
+
+
+@pytest.mark.gpu
 def test_end_to_end_real_gpu_pipeline_produces_verified_single_frame_and_bt709_mp4(
     tmp_path: Path,
 ) -> None:

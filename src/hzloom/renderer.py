@@ -1,4 +1,4 @@
-"""Blender 5.x template builder and headless NVIDIA GPU render runner."""
+"""Blender 5.x template loader, builder, and headless NVIDIA GPU render runner."""
 
 from __future__ import annotations
 
@@ -11,21 +11,23 @@ import numpy as np
 from PIL import Image
 
 from hzloom.blender_env import (
-    SOFTWARE_RENDERER_MARKERS,
-    BlenderGpuError,
     build_nvidia_gpu_env,
     find_blender_executable,
-    validate_gpu_probe,
+    parse_gpu_probe_stdout,
 )
 from hzloom.hud import CyberHudAssets
-from hzloom.models import AudioFeatures, GpuProbeResult, PreviewRenderConfig
+from hzloom.models import (
+    AudioFeatures,
+    GpuProbeResult,
+    PreviewRenderConfig,
+    TemplateManifest,
+)
 
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
 
 
 def get_templates_root() -> Path:
     """Resolve repository templates/ directory."""
-    # src/hzloom/renderer.py -> repo root is 3 levels up
     repo_root = Path(__file__).resolve().parents[2]
     templates_dir = repo_root / "templates"
     if templates_dir.is_dir():
@@ -34,6 +36,14 @@ def get_templates_root() -> Path:
     if cwd_templates.is_dir():
         return cwd_templates
     raise FileNotFoundError("Could not locate HzLoom templates/ directory")
+
+
+def load_template_manifest(template_id: str = "cyber-hud") -> TemplateManifest:
+    """Load and validate `templates/<template_id>/manifest.json`."""
+    manifest_path = get_templates_root() / template_id / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Template manifest not found: {manifest_path}")
+    return TemplateManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
 
 
 def ensure_master_template(
@@ -58,6 +68,8 @@ def ensure_master_template(
         resolved_blender,
         "--background",
         "--factory-startup",
+        "--python-exit-code",
+        "1",
         "--python",
         str(build_script),
         "--",
@@ -71,39 +83,6 @@ def ensure_master_template(
             f"{proc.stderr or proc.stdout}"
         )
     return master_blend
-
-
-def _parse_render_gpu_diag(stdout: str, blender_path: str) -> GpuProbeResult:
-    payload: dict[str, str] | None = None
-    for line in stdout.splitlines():
-        if GPU_DIAG_MARKER in line:
-            raw = line.split(GPU_DIAG_MARKER, maxsplit=1)[1].strip()
-            payload = json.loads(raw)
-            break
-    if payload is None:
-        raise BlenderGpuError(
-            f"Render did not report GPU diagnostic marker.\nSTDOUT:\n{stdout[-1500:]}"
-        )
-
-    renderer_lower = payload["gpu_renderer"].lower()
-    vendor_lower = payload["gpu_vendor"].lower()
-    is_sw = any(m in renderer_lower for m in SOFTWARE_RENDERER_MARKERS)
-    is_nv = (
-        ("nvidia" in renderer_lower or "nvidia" in vendor_lower)
-        and not is_sw
-        and "amd" not in renderer_lower
-        and "radeon" not in renderer_lower
-    )
-    result = GpuProbeResult(
-        blender_path=blender_path,
-        blender_version=payload["blender_version"],
-        gpu_backend=payload["gpu_backend"],
-        gpu_renderer=payload["gpu_renderer"],
-        gpu_vendor=payload["gpu_vendor"],
-        is_nvidia_discrete=is_nv,
-        is_software_fallback=is_sw,
-    )
-    return validate_gpu_probe(result)
 
 
 def verify_frame_not_blank(
@@ -129,6 +108,33 @@ def verify_frame_not_blank(
         "mean_luma": round(mean_luma, 2),
         "std_rgb": round(std_all, 2),
         "max_rgb": round(max_val, 1),
+    }
+
+
+def _build_base_job_payload(
+    *,
+    mode: str,
+    features: AudioFeatures,
+    audio_features_json: Path,
+    hud_assets: CyberHudAssets,
+    config: PreviewRenderConfig,
+    manifest: TemplateManifest,
+    save_scene_blend: Path | None,
+) -> dict[str, Any]:
+    start_sec = config.start_sec if config.start_sec is not None else features.climax.start_sec
+    return {
+        "mode": mode,
+        "audio_features_json": str(audio_features_json.resolve()),
+        "backplate_png": str(hud_assets.backplate_png.resolve()),
+        "foreground_png": str(hud_assets.foreground_png.resolve()),
+        "cover_png": str(hud_assets.cover_png.resolve()),
+        "background_png": str(hud_assets.background_png.resolve()),
+        "timecode_pngs": {str(k): str(v.resolve()) for k, v in hud_assets.timecode_pngs.items()},
+        "config": config.model_dump(),
+        "layout": manifest.layout.model_dump(),
+        "start_sec": start_sec,
+        "duration_sec": config.duration_sec,
+        "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
     }
 
 
@@ -158,6 +164,8 @@ def _run_blender_job(
         resolved_blender,
         "--background",
         str(master_blend),
+        "--python-exit-code",
+        "1",
         "--gpu-backend",
         gpu_backend,
         "--python",
@@ -174,7 +182,7 @@ def _run_blender_job(
             f"Blender render failed (rc={proc.returncode}):\n"
             f"STDERR:\n{proc.stderr[-2500:]}\nSTDOUT:\n{proc.stdout[-2500:]}"
         )
-    return _parse_render_gpu_diag(proc.stdout, resolved_blender)
+    return parse_gpu_probe_stdout(proc.stdout, resolved_blender, marker=GPU_DIAG_MARKER)
 
 
 def render_single_frame(
@@ -190,25 +198,22 @@ def render_single_frame(
     blender_path: str | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Render a single preview PNG via Blender 5.x RTX 4060 EEVEE."""
-    start_sec = config.start_sec if config.start_sec is not None else features.climax.start_sec
-    target_t = (
+    manifest = load_template_manifest(config.template_id)
+    job_payload = _build_base_job_payload(
+        mode="single_frame",
+        features=features,
+        audio_features_json=audio_features_json,
+        hud_assets=hud_assets,
+        config=config,
+        manifest=manifest,
+        save_scene_blend=save_scene_blend,
+    )
+    start_sec = float(job_payload["start_sec"])
+    job_payload["frame_time_sec"] = (
         frame_time_sec if frame_time_sec is not None else start_sec + config.duration_sec * 0.45
     )
-    job_payload: dict[str, Any] = {
-        "mode": "single_frame",
-        "audio_features_json": str(audio_features_json.resolve()),
-        "backplate_png": str(hud_assets.backplate_png.resolve()),
-        "foreground_png": str(hud_assets.foreground_png.resolve()),
-        "cover_png": str(hud_assets.cover_png.resolve()),
-        "background_png": str(hud_assets.background_png.resolve()),
-        "timecode_pngs": {str(k): str(v.resolve()) for k, v in hud_assets.timecode_pngs.items()},
-        "config": config.model_dump(),
-        "start_sec": start_sec,
-        "duration_sec": config.duration_sec,
-        "frame_time_sec": target_t,
-        "output_path": str(output_png.resolve()),
-        "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
-    }
+    job_payload["output_path"] = str(output_png.resolve())
+
     job_path = output_png.parent / "render_job_single.json"
     gpu_result = _run_blender_job(
         template_id=config.template_id,
@@ -230,27 +235,22 @@ def render_frame_sequence(
     frames_dir: Path,
     config: PreviewRenderConfig,
     save_scene_blend: Path | None = None,
-    skip_existing: bool = False,
     rebuild_template: bool = False,
     blender_path: str | None = None,
 ) -> tuple[list[Path], GpuProbeResult]:
     """Render a multi-frame PNG sequence via Blender 5.x RTX 4060 EEVEE."""
-    start_sec = config.start_sec if config.start_sec is not None else features.climax.start_sec
-    job_payload: dict[str, Any] = {
-        "mode": "clip",
-        "audio_features_json": str(audio_features_json.resolve()),
-        "backplate_png": str(hud_assets.backplate_png.resolve()),
-        "foreground_png": str(hud_assets.foreground_png.resolve()),
-        "cover_png": str(hud_assets.cover_png.resolve()),
-        "background_png": str(hud_assets.background_png.resolve()),
-        "timecode_pngs": {str(k): str(v.resolve()) for k, v in hud_assets.timecode_pngs.items()},
-        "config": config.model_dump(),
-        "start_sec": start_sec,
-        "duration_sec": config.duration_sec,
-        "output_dir": str(frames_dir.resolve()),
-        "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
-        "skip_existing": skip_existing,
-    }
+    manifest = load_template_manifest(config.template_id)
+    job_payload = _build_base_job_payload(
+        mode="clip",
+        features=features,
+        audio_features_json=audio_features_json,
+        hud_assets=hud_assets,
+        config=config,
+        manifest=manifest,
+        save_scene_blend=save_scene_blend,
+    )
+    job_payload["output_dir"] = str(frames_dir.resolve())
+
     job_path = frames_dir.parent / "render_job_clip.json"
     gpu_result = _run_blender_job(
         template_id=config.template_id,
@@ -267,7 +267,6 @@ def render_frame_sequence(
     if missing:
         raise RuntimeError(f"Missing {len(missing)} rendered frames, first missing: {missing[0]}")
 
-    # Spot-check first, middle, and last frame for blank/black/corrupt output.
     for sample_frame in (frames[0], frames[len(frames) // 2], frames[-1]):
         verify_frame_not_blank(sample_frame, (config.width, config.height))
     return frames, gpu_result

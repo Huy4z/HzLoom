@@ -2,9 +2,59 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
+
+HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
+class NormalizedRect(BaseModel):
+    """Resolution-independent top-left normalized bounding box in [0, 1]."""
+
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    w: float = Field(gt=0.0, le=1.0)
+    h: float = Field(gt=0.0, le=1.0)
+
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        """Return (u0, v0, u1, v1) normalized coordinates."""
+        return (self.x, self.y, self.x + self.w, self.y + self.h)
+
+
+class TemplateLayout(BaseModel):
+    """Standardized component layout rectangles loaded from a TemplatePack manifest."""
+
+    hud_panel: NormalizedRect
+    cover_box: NormalizedRect
+    mini_eq_box: NormalizedRect
+    spectrum_box: NormalizedRect
+    progress_bar: NormalizedRect
+
+
+class TemplateDefaults(BaseModel):
+    """Default visual tuning parameters from a TemplatePack manifest."""
+
+    accent_color: HexColor = "#FF0A28"
+    secondary_color: HexColor = "#38E4FF"
+    bloom_intensity: float = Field(default=0.34, ge=0.0, le=2.0)
+    chromatic_aberration: float = Field(default=0.012, ge=0.0, le=0.08)
+    bass_shake: float = Field(default=0.45, ge=0.0, le=2.0)
+
+
+class TemplateManifest(BaseModel):
+    """Metadata and layout contract for a Blender TemplatePack (`manifest.json`)."""
+
+    template_id: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    description: str = ""
+    aspect_ratio: str = "16:9"
+    default_resolution: tuple[int, int] = (1920, 1080)
+    default_fps: int = 60
+    layout: TemplateLayout
+    defaults: TemplateDefaults = Field(default_factory=TemplateDefaults)
 
 
 class TrackMetadata(BaseModel):
@@ -65,7 +115,7 @@ class AudioFeatures(BaseModel):
     onset_strength: list[float]
     fft_bands: list[list[float]]
     fft_peaks: list[list[float]]
-    cover_palette: list[str] = Field(default_factory=lambda: ["#FF2244", "#38E4FF", "#101420"])
+    cover_palette: list[HexColor] = Field(default_factory=lambda: ["#FF0A28", "#38E4FF", "#101420"])
     stems: AudioStemsExtension = Field(default_factory=AudioStemsExtension)
 
     @model_validator(mode="after")
@@ -126,7 +176,7 @@ class MediaProbeResult(BaseModel):
 
 
 class PreviewRenderConfig(BaseModel):
-    """Configuration for rendering single-frame or short audio-synced previews."""
+    """Configuration for rendering single-frame or short audio-synced TruePreview outputs."""
 
     template_id: str = "cyber-hud"
     width: int = Field(default=1920, ge=320, le=3840)
@@ -137,10 +187,26 @@ class PreviewRenderConfig(BaseModel):
     eevee_samples: int = Field(default=16, ge=1, le=128)
     cover_path: str | None = None
     background_path: str | None = None
-    accent_color: str = "#FF2244"
-    secondary_color: str = "#38E4FF"
-    bloom_intensity: float = Field(default=0.55, ge=0.0, le=2.0)
+    accent_color: HexColor = "#FF0A28"
+    secondary_color: HexColor = "#38E4FF"
+    bloom_intensity: float = Field(default=0.34, ge=0.0, le=2.0)
     chromatic_aberration: float = Field(default=0.012, ge=0.0, le=0.08)
     bass_shake: float = Field(default=0.45, ge=0.0, le=2.0)
     genre_label: str | None = None
     hud_tag: str = "HZLOOM // BLENDER 5.x GPU ENGINE"
+
+
+class TruePreviewResult(BaseModel):
+    """Structured output manifest for a complete HzLoom TruePreview run."""
+
+    output_dir: str
+    audio_features_json: str
+    scene_blend: str
+    preview_frame_png: str
+    preview_mp4: str
+    gpu: GpuProbeResult
+    media: MediaProbeResult
+    climax_start_sec: float
+    climax_end_sec: float
+    bpm: float
+    timings_sec: dict[str, float]

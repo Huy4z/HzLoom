@@ -39,15 +39,25 @@ def build_nvidia_gpu_env(base_env: Mapping[str, str] | None = None) -> dict[str,
     return env
 
 
+def _require_executable(candidate: str, source_label: str) -> str:
+    path = Path(candidate).expanduser()
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path.resolve())
+    raise BlenderGpuError(
+        f"Configured Blender executable ({source_label}) is not valid: {candidate}"
+    )
+
+
 def find_blender_executable(explicit_path: str | None = None) -> str:
-    """Locate a Blender 5.x binary via explicit arg, env var, PATH, or user-local install."""
-    candidates: list[str] = []
-    if explicit_path:
-        candidates.append(explicit_path)
+    """Locate Blender 5.x; fail immediately if an explicit override or env path is invalid."""
+    if explicit_path is not None:
+        return _require_executable(explicit_path, "--blender")
+
     env_blender = os.environ.get("HZLOOM_BLENDER_BIN")
     if env_blender:
-        candidates.append(env_blender)
+        return _require_executable(env_blender, "HZLOOM_BLENDER_BIN")
 
+    candidates: list[str] = []
     local_bin = Path.home() / ".local" / "bin" / "blender"
     if local_bin.exists():
         candidates.append(str(local_bin))
@@ -80,6 +90,47 @@ def validate_gpu_probe(result: GpuProbeResult) -> GpuProbeResult:
             f"renderer={result.gpu_renderer!r})"
         )
     return result
+
+
+def parse_gpu_probe_stdout(
+    stdout: str,
+    blender_path: str,
+    *,
+    marker: str = PROBE_MARKER,
+) -> GpuProbeResult:
+    """Parse and validate a Blender headless GPU diagnostic payload from stdout."""
+    payload: dict[str, str] | None = None
+    for line in stdout.splitlines():
+        if marker in line:
+            raw_json = line.split(marker, maxsplit=1)[1].strip()
+            payload = json.loads(raw_json)
+            break
+
+    if payload is None:
+        raise BlenderGpuError(
+            f"Blender did not emit GPU diagnostic payload ({marker}).\nSTDOUT:\n{stdout[-1500:]}"
+        )
+
+    renderer_lower = payload["gpu_renderer"].lower()
+    vendor_lower = payload["gpu_vendor"].lower()
+    is_software = any(m in renderer_lower for m in SOFTWARE_RENDERER_MARKERS)
+    is_nvidia = (
+        ("nvidia" in renderer_lower or "nvidia" in vendor_lower)
+        and not is_software
+        and "amd" not in renderer_lower
+        and "radeon" not in renderer_lower
+    )
+
+    result = GpuProbeResult(
+        blender_path=blender_path,
+        blender_version=payload["blender_version"],
+        gpu_backend=payload["gpu_backend"],
+        gpu_renderer=payload["gpu_renderer"],
+        gpu_vendor=payload["gpu_vendor"],
+        is_nvidia_discrete=is_nvidia,
+        is_software_fallback=is_software,
+    )
+    return validate_gpu_probe(result)
 
 
 def probe_blender_gpu(
@@ -115,6 +166,8 @@ def probe_blender_gpu(
             resolved_blender,
             "--background",
             "--factory-startup",
+            "--python-exit-code",
+            "1",
             "--gpu-backend",
             gpu_backend,
             "--python-expr",
@@ -134,35 +187,4 @@ def probe_blender_gpu(
                 f"{proc.stderr or proc.stdout}"
             )
 
-        payload: dict[str, str] | None = None
-        for line in proc.stdout.splitlines():
-            if PROBE_MARKER in line:
-                raw_json = line.split(PROBE_MARKER, maxsplit=1)[1].strip()
-                payload = json.loads(raw_json)
-                break
-
-        if payload is None:
-            raise BlenderGpuError(
-                f"Blender GPU probe did not emit diagnostic payload.\nSTDOUT:\n{proc.stdout}"
-            )
-
-    renderer_lower = payload["gpu_renderer"].lower()
-    vendor_lower = payload["gpu_vendor"].lower()
-    is_software = any(marker in renderer_lower for marker in SOFTWARE_RENDERER_MARKERS)
-    is_nvidia = (
-        ("nvidia" in renderer_lower or "nvidia" in vendor_lower)
-        and not is_software
-        and "amd" not in renderer_lower
-        and "radeon" not in renderer_lower
-    )
-
-    result = GpuProbeResult(
-        blender_path=resolved_blender,
-        blender_version=payload["blender_version"],
-        gpu_backend=payload["gpu_backend"],
-        gpu_renderer=payload["gpu_renderer"],
-        gpu_vendor=payload["gpu_vendor"],
-        is_nvidia_discrete=is_nvidia,
-        is_software_fallback=is_software,
-    )
-    return validate_gpu_probe(result)
+    return parse_gpu_probe_stdout(proc.stdout, resolved_blender, marker=PROBE_MARKER)

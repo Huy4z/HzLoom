@@ -33,10 +33,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_prev.add_argument("--samples", type=int, default=16, help="EEVEE TAA render samples")
     p_prev.add_argument("--cover", default=None, help="Optional cover image path")
     p_prev.add_argument("--background", default=None, help="Optional background image path")
-    p_prev.add_argument("--accent", default="#FF2244", help="Accent hex color")
+    p_prev.add_argument("--accent", default="#FF0A28", help="Accent hex color")
     p_prev.add_argument("--secondary", default="#38E4FF", help="Secondary hex color")
+    p_prev.add_argument("--bloom", type=float, default=0.34, help="Optical bloom intensity")
     p_prev.add_argument("--genre", default=None, help="Optional override genre label")
-    p_prev.add_argument("--resume", action="store_true", help="Skip already rendered PNG frames")
     p_prev.add_argument("--rebuild-template", action="store_true", help="Rebuild master.blend")
     p_prev.add_argument("--blender", default=None, help="Explicit path to blender executable")
 
@@ -62,13 +62,13 @@ def main(argv: list[str] | None = None) -> int:
             background_path=args.background,
             accent_color=args.accent,
             secondary_color=args.secondary,
+            bloom_intensity=args.bloom,
             genre_label=args.genre,
         )
         run_res = run_preview_pipeline(
             audio_path=Path(args.audio),
             output_dir=Path(args.output_dir),
             config=cfg,
-            skip_existing_frames=args.resume,
             rebuild_template=args.rebuild_template,
             blender_path=args.blender,
         )

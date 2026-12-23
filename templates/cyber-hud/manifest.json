@@ -14,9 +14,9 @@
     "progress_bar": { "x": 0.415, "y": 0.806, "w": 0.530, "h": 0.006 }
   },
   "defaults": {
-    "accent_color": "#FF2244",
+    "accent_color": "#FF0A28",
     "secondary_color": "#38E4FF",
-    "bloom_intensity": 0.55,
+    "bloom_intensity": 0.34,
     "chromatic_aberration": 0.012,
     "bass_shake": 0.45
   }
