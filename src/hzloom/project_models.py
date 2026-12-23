@@ -153,6 +153,41 @@ class EscapeHatchState(BaseModel):
     is_custom_edited: bool = False
 
 
+RenderPresetId = Literal["1080p60", "1080p30", "2k60", "2k30", "4k60", "4k30"]
+RenderJobStatus = Literal[
+    "idle",
+    "queued",
+    "rendering_frames",
+    "encoding",
+    "completed",
+    "cancelled",
+    "failed",
+]
+
+
+class RenderState(BaseModel):
+    """Full-track MP4 render job state, frame progress, and resume metadata."""
+
+    job_id: str | None = None
+    status: RenderJobStatus = "idle"
+    preset: RenderPresetId = "1080p60"
+    width: int = Field(default=1920, ge=320, le=3840)
+    height: int = Field(default=1080, ge=180, le=2160)
+    fps: int = Field(default=60, ge=15, le=120)
+    total_frames: int = Field(default=0, ge=0)
+    completed_frames: int = Field(default=0, ge=0)
+    skipped_frames: int = Field(default=0, ge=0)
+    progress_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    stage_message: str = ""
+    error: str | None = None
+    output_relpath: str | None = None
+    output_url: str | None = None
+    frames_dir_relpath: str | None = None
+    resumed: bool = False
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
 class SongProject(BaseModel):
     """Root aggregate representing a single music visualization project (`SongProject`)."""
 
@@ -175,6 +210,7 @@ class SongProject(BaseModel):
     ai_kickstart: AiKickstartState = Field(default_factory=AiKickstartState)
     pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
     escape_hatch: EscapeHatchState = Field(default_factory=EscapeHatchState)
+    render_state: RenderState = Field(default_factory=RenderState)
     notes_relpath: str = "notes.md"
 
 

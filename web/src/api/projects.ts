@@ -270,6 +270,71 @@ export interface EscapeHatchState {
   is_custom_edited: boolean;
 }
 
+export type RenderPresetId = "1080p60" | "1080p30" | "2k60" | "2k30" | "4k60" | "4k30";
+export type RenderJobStatus =
+  | "idle"
+  | "queued"
+  | "rendering_frames"
+  | "encoding"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export interface RenderState {
+  job_id: string | null;
+  status: RenderJobStatus;
+  preset: RenderPresetId;
+  width: number;
+  height: number;
+  fps: number;
+  total_frames: number;
+  completed_frames: number;
+  skipped_frames: number;
+  progress_pct: number;
+  stage_message: string;
+  error: string | null;
+  output_relpath: string | null;
+  output_url: string | null;
+  frames_dir_relpath: string | null;
+  resumed: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface FullRenderInput {
+  preset?: RenderPresetId;
+  width?: number;
+  height?: number;
+  fps?: number;
+  resume?: boolean;
+  encode_only?: boolean;
+}
+
+export interface RenderJobResponse {
+  project_id: string;
+  render_state: RenderState;
+  steps: ProjectPipelineSteps;
+  pipeline_logs: PipelineLogEntry[];
+}
+
+export type RerunStepName = "analyze" | "ai_kickstart" | "preview" | "render" | "encode";
+
+export interface StepRerunInput {
+  preset?: RenderPresetId;
+  width?: number;
+  height?: number;
+  fps?: number;
+  resume?: boolean;
+}
+
+export interface StepRerunResponse {
+  step: RerunStepName;
+  status: string;
+  message: string;
+  render_job?: RenderJobResponse | null;
+  project?: SongProject | null;
+}
+
 export interface ProjectAssetUrls {
   audio: string | null;
   cover: string | null;
@@ -297,6 +362,7 @@ export interface SongProject {
   ai_kickstart?: AiKickstartState;
   pipeline_logs?: PipelineLogEntry[];
   escape_hatch?: EscapeHatchState;
+  render_state?: RenderState;
   notes_relpath: string;
   effective_background_relpath: string | null;
   uses_default_music_icon: boolean;
@@ -362,6 +428,14 @@ export interface ProjectApiClient {
   kickstartProject?: (projectId: string) => Promise<SongProject>;
   getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
   saveNotes?: (projectId: string, content: string) => Promise<PublishingNotesResponse>;
+  startFullRender?: (projectId: string, input?: FullRenderInput) => Promise<RenderJobResponse>;
+  getRenderStatus?: (projectId: string) => Promise<RenderJobResponse>;
+  cancelFullRender?: (projectId: string) => Promise<RenderJobResponse>;
+  rerunStep?: (
+    projectId: string,
+    step: RerunStepName,
+    input?: StepRerunInput,
+  ) => Promise<StepRerunResponse>;
 }
 
 export function formatApiErrorDetail(detail: unknown): string | null {
@@ -551,6 +625,42 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         body: JSON.stringify({ content }),
       });
       return parseJsonOrThrow<PublishingNotesResponse>(res);
+    },
+
+    async startFullRender(projectId, input) {
+      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/render`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input ?? {}),
+      });
+      return parseJsonOrThrow<RenderJobResponse>(res);
+    },
+
+    async getRenderStatus(projectId) {
+      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/render`));
+      return parseJsonOrThrow<RenderJobResponse>(res);
+    },
+
+    async cancelFullRender(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/render/cancel`),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<RenderJobResponse>(res);
+    },
+
+    async rerunStep(projectId, step, input) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/steps/${encodeURIComponent(step)}/rerun`,
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<StepRerunResponse>(res);
     },
   };
 }
