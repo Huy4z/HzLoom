@@ -1,0 +1,23 @@
+{
+  "template_id": "cyber-hud",
+  "version": "1.0.0",
+  "name": "Cyber HUD Visualizer",
+  "description": "Reference Style 01: Frosted cyber HUD panel, multi-layer HDR spectrum, outer 3D radial halo, vertical mini-EQ, and AgX optical post-processing.",
+  "aspect_ratio": "16:9",
+  "default_resolution": [1920, 1080],
+  "default_fps": 60,
+  "layout": {
+    "hud_panel": { "x": 0.392, "y": 0.112, "w": 0.576, "h": 0.780 },
+    "cover_box": { "x": 0.028, "y": 0.395, "w": 0.253125, "h": 0.450 },
+    "mini_eq_box": { "x": 0.296, "y": 0.505, "w": 0.078, "h": 0.340 },
+    "spectrum_box": { "x": 0.415, "y": 0.435, "w": 0.530, "h": 0.343 },
+    "progress_bar": { "x": 0.415, "y": 0.806, "w": 0.530, "h": 0.006 }
+  },
+  "defaults": {
+    "accent_color": "#FF2244",
+    "secondary_color": "#38E4FF",
+    "bloom_intensity": 0.55,
+    "chromatic_aberration": 0.012,
+    "bass_shake": 0.45
+  }
+}
