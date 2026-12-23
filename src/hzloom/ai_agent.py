@@ -15,12 +15,13 @@ from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.models import ClimaxWindow
 from hzloom.project_models import (
     AiKickstartState,
+    AiTuneStatus,
     PipelineLogEntry,
     SongProject,
     utc_now,
 )
 from hzloom.template_registry import TemplatePack, discover_templates
-from hzloom.visual_components import VisualComponents, resolve_visual_components
+from hzloom.visual_components import VisualComponents, _deep_merge_dict, resolve_visual_components
 
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
@@ -433,4 +434,232 @@ def run_ai_kickstart(
             model=config.model,
             log_level="warning",
             log_message=f"AI 起手输出校验拦截（{exc}），已安全回退至确定性默认配置。",
+        )
+
+
+class AiTunePatchPayload(BaseModel):
+    """Strict incremental patch schema for natural language parameter tuning (Issue #18)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template_id: str | None = Field(default=None, min_length=1, max_length=64)
+    visual_components: dict[str, Any] = Field(default_factory=dict)
+    track: AiTrackSuggestion | None = None
+    explanation: str = Field(default="", max_length=600)
+
+
+@dataclass(frozen=True)
+class AiTuneOutcome:
+    """Validated result of natural language parameter tuning."""
+
+    status: AiTuneStatus
+    applied: bool
+    message: str
+    patch: dict[str, Any]
+    changed_fields: list[str]
+    template_id: str | None = None
+    visual_components: VisualComponents | None = None
+    track_title: str | None = None
+    track_artist: str | None = None
+    track_genre: str | None = None
+    log_entry: PipelineLogEntry | None = None
+
+
+def _collect_changed_fields(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    prefix: str = "",
+) -> list[str]:
+    changed: list[str] = []
+    for key, after_val in after.items():
+        path = f"{prefix}.{key}" if prefix else key
+        before_val = before.get(key)
+        if isinstance(before_val, dict) and isinstance(after_val, dict):
+            changed.extend(_collect_changed_fields(before_val, after_val, path))
+        elif before_val != after_val:
+            changed.append(path)
+    return changed
+
+
+def _build_tune_prompts(
+    project: SongProject,
+    instruction: str,
+    packs: dict[str, TemplatePack],
+) -> tuple[str, str]:
+    system_prompt = (
+        "You are HzLoom 2.0 Natural Language Parameter Tuning Agent.\n"
+        "You receive the current SongProject parameters and a user tuning instruction.\n"
+        "Return ONLY a valid JSON object containing an incremental patch (omit unchanged fields):\n"
+        "{\n"
+        '  "template_id": "<optional, one of available_templates>",\n'
+        '  "visual_components": {\n'
+        '    "background": {"mode": "artwork"|"blurred_cover", '
+        '"blur_strength": 0..1, "bass_zoom_strength": 0..2},\n'
+        '    "cover": {"shape": "square"|"circle"|"hidden", '
+        '"rect": {"x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1}, '
+        '"show_border": bool, "glow_enabled": bool},\n'
+        '    "spectrum": {"style": "bars"|"waveform"|"radial"|"particles", '
+        '"rect": {"x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1}, '
+        '"primary_color": "#RRGGBB", "secondary_color": "#RRGGBB", '
+        '"sensitivity": 0.2..2.5},\n'
+        '    "text_overlay": {"style": "hud"|"artistic"|"hidden", '
+        '"rect": {"x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1}, '
+        '"primary_color": "#RRGGBB", "show_progress": bool},\n'
+        '    "effects": {"bloom_intensity": 0..2, "floating_particles": bool, '
+        '"bass_shake": 0..2, "chromatic_aberration": 0..0.08}\n'
+        "  },\n"
+        '  "track": {"title": "optional", "artist": "optional", "genre": "optional"},\n'
+        '  "explanation": "concise Chinese summary of the applied parameter changes"\n'
+        "}\n"
+        "STRICT RULES:\n"
+        "- Never invent unknown fields.\n"
+        "- Every rect must satisfy x >= 0, y >= 0, w > 0, h > 0, x + w <= 1.0, y + h <= 1.0.\n"
+        "- All colors must be #RRGGBB hex strings.\n"
+    )
+    user_payload = {
+        "instruction": instruction,
+        "current_project": {
+            "template_id": project.template_id,
+            "visual_components": project.visual_components.model_dump(),
+            "track": {
+                "title": project.track.title or project.name,
+                "artist": project.track.artist,
+                "genre": project.track.genre,
+            },
+        },
+        "available_templates": sorted(packs.keys()),
+    }
+    return system_prompt, json.dumps(user_payload, ensure_ascii=False)
+
+
+def run_ai_tune(
+    project: SongProject,
+    instruction: str,
+    *,
+    settings_store: FilesystemLlmSettingsStore,
+    gateway: LlmGateway,
+    templates_root: str | Path | None = None,
+) -> AiTuneOutcome:
+    """Run natural language parameter tuning with strict Pydantic validation."""
+    config = settings_store.load_config()
+    api_key = settings_store.load_api_key()
+    if not config.base_url or not config.model or not api_key:
+        return AiTuneOutcome(
+            status="unconfigured",
+            applied=False,
+            message=(
+                "未配置 LLM 接口或 API Key，暂无法使用自然语言调参；"
+                "常规手动编辑与预览功能不受影响。"
+            ),
+            patch={},
+            changed_fields=[],
+        )
+
+    discovered = discover_templates(templates_root)
+    packs: dict[str, TemplatePack] = {p.manifest.template_id: p for p in discovered}
+
+    system_prompt, user_prompt = _build_tune_prompts(project, instruction, packs)
+    try:
+        raw_reply = gateway.chat_completion(
+            config,
+            api_key,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+    except (LlmGatewayError, Exception) as exc:
+        return AiTuneOutcome(
+            status="error",
+            applied=False,
+            message=f"LLM 接口调用失败，原曲目工程配置未被修改：{exc}",
+            patch={},
+            changed_fields=[],
+        )
+
+    try:
+        parsed_json = json.loads(_strip_json_fences(raw_reply))
+        if not isinstance(parsed_json, dict):
+            raise ValueError("模型输出必须是 JSON 对象")
+        payload = AiTunePatchPayload.model_validate(parsed_json)
+
+        next_template_id = project.template_id
+        base_components = project.visual_components.model_dump()
+        if payload.template_id is not None:
+            if payload.template_id not in packs:
+                raise ValueError(
+                    f"未知模板 template_id={payload.template_id!r}，"
+                    f"可用模板：{sorted(packs.keys())}"
+                )
+            next_template_id = payload.template_id
+            if next_template_id != project.template_id:
+                base_components = (
+                    packs[next_template_id].manifest.resolved_default_components().model_dump()
+                )
+
+        if payload.visual_components:
+            merged_dict = _deep_merge_dict(base_components, payload.visual_components)
+        else:
+            merged_dict = base_components
+
+        validated_components = VisualComponents.model_validate(merged_dict)
+        changed_fields = _collect_changed_fields(
+            project.visual_components.model_dump(),
+            validated_components.model_dump(),
+        )
+        if next_template_id != project.template_id:
+            changed_fields.insert(0, "template_id")
+
+        next_title = project.track.title
+        next_artist = project.track.artist
+        next_genre = project.track.genre
+        if payload.track is not None:
+            if payload.track.title is not None and payload.track.title.strip() != next_title:
+                next_title = payload.track.title.strip()
+                changed_fields.append("track.title")
+            if payload.track.artist is not None and payload.track.artist.strip() != next_artist:
+                next_artist = payload.track.artist.strip()
+                changed_fields.append("track.artist")
+            if payload.track.genre is not None and payload.track.genre.strip() != next_genre:
+                next_genre = payload.track.genre.strip() or "Electronic"
+                changed_fields.append("track.genre")
+
+        if not changed_fields:
+            raise ValueError("模型未返回任何有效的参数变更")
+
+        applied_patch: dict[str, Any] = {}
+        if payload.template_id is not None:
+            applied_patch["template_id"] = payload.template_id
+        if payload.visual_components:
+            applied_patch["visual_components"] = payload.visual_components
+        if payload.track is not None:
+            applied_patch["track"] = payload.track.model_dump(exclude_none=True)
+
+        explanation = (
+            payload.explanation.strip()
+            or f"已应用 {len(changed_fields)} 项参数调整：{', '.join(changed_fields[:4])}。"
+        )
+        log_entry = PipelineLogEntry(
+            step="ai_tune",
+            level="info",
+            message=f"AI 调参已应用（{len(changed_fields)} 项变更）：{explanation}",
+        )
+        return AiTuneOutcome(
+            status="applied",
+            applied=True,
+            message=explanation,
+            patch=applied_patch,
+            changed_fields=changed_fields,
+            template_id=next_template_id,
+            visual_components=validated_components,
+            track_title=next_title,
+            track_artist=next_artist,
+            track_genre=next_genre,
+            log_entry=log_entry,
+        )
+    except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+        return AiTuneOutcome(
+            status="rejected",
+            applied=False,
+            message=f"AI 输出未通过强校验，已拦截且未修改原工程配置：{exc}",
+            patch={},
+            changed_fields=[],
         )

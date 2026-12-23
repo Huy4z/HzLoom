@@ -32,6 +32,9 @@ from hzloom.preview_service import (
     PreviewService,
 )
 from hzloom.project_models import (
+    AiTuneRequest,
+    AiTuneResponse,
+    AiTuneUndoResponse,
     CreateProjectRequest,
     ProjectDetailResponse,
     ProjectListResponse,
@@ -317,6 +320,14 @@ def create_app(
     @app.post("/api/projects/{project_id}/ai-kickstart", response_model=ProjectDetailResponse)
     def kickstart_project(project_id: str) -> ProjectDetailResponse:
         return ProjectDetailResponse.from_project(service.kickstart_project(project_id))
+
+    @app.post("/api/projects/{project_id}/ai-tune", response_model=AiTuneResponse)
+    def tune_project(project_id: str, payload: AiTuneRequest) -> AiTuneResponse:
+        return service.tune_project(project_id, payload.instruction)
+
+    @app.post("/api/projects/{project_id}/ai-tune/undo", response_model=AiTuneUndoResponse)
+    def undo_ai_tune(project_id: str) -> AiTuneUndoResponse:
+        return service.undo_ai_tune(project_id)
 
     @app.get("/api/projects/{project_id}/notes", response_model=PublishingNotesResponse)
     def get_project_notes(project_id: str) -> PublishingNotesResponse:

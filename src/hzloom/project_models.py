@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -153,6 +153,33 @@ class EscapeHatchState(BaseModel):
     is_custom_edited: bool = False
 
 
+class AiTuneSnapshot(BaseModel):
+    """Pre-tune project parameter snapshot enabling one-click undo of the last AI tune."""
+
+    template_id: str
+    visual_components: VisualComponents
+    track: ProjectTrackInfo
+    instruction: str = Field(default="", max_length=2000)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+AiTuneStatus = Literal["applied", "rejected", "unconfigured", "error"]
+
+
+class AiTuneRequest(BaseModel):
+    """Natural language parameter tuning instruction for the sidebar AI Agent."""
+
+    instruction: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("instruction")
+    @classmethod
+    def _strip_instruction(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("调参指令不能为空")
+        return cleaned
+
+
 class SongProject(BaseModel):
     """Root aggregate representing a single music visualization project (`SongProject`)."""
 
@@ -175,6 +202,7 @@ class SongProject(BaseModel):
     ai_kickstart: AiKickstartState = Field(default_factory=AiKickstartState)
     pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
     escape_hatch: EscapeHatchState = Field(default_factory=EscapeHatchState)
+    last_ai_tune_snapshot: AiTuneSnapshot | None = None
     notes_relpath: str = "notes.md"
 
 
@@ -243,6 +271,7 @@ class ProjectDetailResponse(SongProject):
     uses_default_music_icon: bool = True
     needs_cover_reminder: bool = False
     cover_reminder_message: str | None = None
+    can_undo_ai_tune: bool = False
     asset_urls: ProjectAssetUrls = Field(default_factory=ProjectAssetUrls)
 
     @classmethod
@@ -271,6 +300,7 @@ class ProjectDetailResponse(SongProject):
             uses_default_music_icon=project.assets.uses_default_music_icon,
             needs_cover_reminder=needs_reminder,
             cover_reminder_message=COVER_REMINDER_MESSAGE if needs_reminder else None,
+            can_undo_ai_tune=project.last_ai_tune_snapshot is not None,
             asset_urls=urls,
         )
 
@@ -300,3 +330,25 @@ class TemplateListResponse(BaseModel):
     """List of available TemplatePacks for the Web workbench."""
 
     items: list[TemplateSummaryResponse]
+
+
+class AiTuneResponse(BaseModel):
+    """Structured result of a natural language AI parameter tuning request."""
+
+    status: AiTuneStatus
+    applied: bool
+    message: str
+    patch: dict[str, Any] = Field(default_factory=dict)
+    changed_fields: list[str] = Field(default_factory=list)
+    can_undo: bool = False
+    suggest_preview: bool = False
+    project: ProjectDetailResponse
+
+
+class AiTuneUndoResponse(BaseModel):
+    """Result of reverting the most recent AI parameter tuning operation."""
+
+    reverted: bool
+    message: str
+    can_undo: bool = False
+    project: ProjectDetailResponse

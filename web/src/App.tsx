@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createHttpProjectApiClient,
+  type AiTuneResponse,
+  type AiTuneUndoResponse,
   type ClipPreviewInput,
   type FramePreviewInput,
   type LlmConfigPublicView,
@@ -308,6 +310,50 @@ export function App({ api }: AppProps) {
     [client, runProjectMutation],
   );
 
+  const handleTuneProject = useCallback(
+    async (projectId: string, instruction: string): Promise<AiTuneResponse | null> => {
+      if (!client.tuneProject) return null;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.tuneProject(projectId, instruction);
+        if (res.applied) {
+          setActiveProject(res.project);
+          await refreshProjects();
+        }
+        return res;
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, refreshProjects],
+  );
+
+  const handleUndoAiTune = useCallback(
+    async (projectId: string): Promise<AiTuneUndoResponse | null> => {
+      if (!client.undoAiTune) return null;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.undoAiTune(projectId);
+        if (res.reverted) {
+          setActiveProject(res.project);
+          await refreshProjects();
+        }
+        return res;
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, refreshProjects],
+  );
+
   const handleSaveNotes = useCallback(
     async (projectId: string, content: string): Promise<boolean> => {
       if (!client.saveNotes) return false;
@@ -457,6 +503,11 @@ export function App({ api }: AppProps) {
             onUpdateProject={handleUpdateProject}
             onReanalyze={handleReanalyze}
             onKickstart={client.kickstartProject ? handleKickstart : undefined}
+            onTuneProject={client.tuneProject ? handleTuneProject : undefined}
+            onUndoAiTune={client.undoAiTune ? handleUndoAiTune : undefined}
+            onOpenLlmSettings={
+              client.updateLlmConfig ? () => setShowLlmSettings(true) : undefined
+            }
             onSaveNotes={client.saveNotes ? handleSaveNotes : undefined}
             onDeleteProject={handleDeleteProject}
             onRenderFramePreview={handleRenderFramePreview}

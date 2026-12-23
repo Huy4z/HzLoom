@@ -4,6 +4,8 @@ import {
   AUDIO_ACCEPT,
   DEFAULT_VISUAL_COMPONENTS,
   IMAGE_ACCEPT,
+  type AiTuneResponse,
+  type AiTuneUndoResponse,
   type ClipPreviewInput,
   type FramePreviewInput,
   type NormalizedRect,
@@ -21,6 +23,7 @@ import {
   formatProjectStatus,
   formatTimecode,
 } from "../utils/format";
+import { AiTuneSidebar } from "./AiTuneSidebar";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
 import { LayoutCanvas2D, type LayoutLayerKey } from "./LayoutCanvas2D";
@@ -38,6 +41,9 @@ interface ProjectWorkspaceProps {
   onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<boolean>;
   onReanalyze: (projectId: string) => Promise<boolean>;
   onKickstart?: (projectId: string) => Promise<boolean>;
+  onTuneProject?: (projectId: string, instruction: string) => Promise<AiTuneResponse | null>;
+  onUndoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse | null>;
+  onOpenLlmSettings?: () => void;
   onSaveNotes?: (projectId: string, content: string) => Promise<boolean>;
   onDeleteProject: (projectId: string) => Promise<boolean>;
   onRenderFramePreview: (
@@ -60,6 +66,9 @@ export function ProjectWorkspace({
   onUpdateProject,
   onReanalyze,
   onKickstart,
+  onTuneProject,
+  onUndoAiTune,
+  onOpenLlmSettings,
   onSaveNotes,
   onDeleteProject,
   onRenderFramePreview,
@@ -492,6 +501,21 @@ export function ProjectWorkspace({
           onSave={() => void handleSaveVisualComponents()}
         />
       </section>
+
+      {onTuneProject && (
+        <AiTuneSidebar
+          projectId={project.project_id}
+          llmConfigured={llmConfigured}
+          canUndo={Boolean(project.can_undo_ai_tune)}
+          canPreview={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          busy={busy || renderingKind !== null}
+          onTune={onTuneProject}
+          onUndo={onUndoAiTune}
+          onRenderFrame={handleRenderFrame}
+          onRenderClip={handleRenderClip}
+          onOpenLlmSettings={onOpenLlmSettings}
+        />
+      )}
 
       <TruePreviewPanel
         canPreview={Boolean(project.assets.audio_relpath && project.audio_overview)}
