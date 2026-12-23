@@ -13,11 +13,21 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures
+from hzloom.preview_service import (
+    ClipPreviewRequest,
+    FramePreviewRequest,
+    PreviewArtifactResponse,
+    PreviewRenderError,
+    PreviewRunner,
+    PreviewService,
+)
 from hzloom.project_models import (
     CreateProjectRequest,
     ProjectDetailResponse,
     ProjectListResponse,
     ProjectStatus,
+    TemplateListResponse,
+    TemplateSummaryResponse,
     UpdateProjectRequest,
 )
 from hzloom.project_service import (
@@ -34,6 +44,7 @@ from hzloom.project_store import (
     ProjectNotFoundError,
     ProjectStore,
 )
+from hzloom.template_registry import discover_templates
 
 
 def _default_projects_dir() -> Path:
@@ -54,10 +65,12 @@ def create_app(
     *,
     store: ProjectStore | None = None,
     analyzer: AudioAnalyzer | None = None,
+    preview_runner: PreviewRunner | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
     service = ProjectService(store=resolved_store, analyzer=analyzer)
+    preview_service = PreviewService(store=resolved_store, runner=preview_runner)
 
     app = FastAPI(
         title="HzLoom 2.0 API",
@@ -94,9 +107,36 @@ def create_app(
             content={"detail": str(exc)},
         )
 
+    @app.exception_handler(PreviewRenderError)
+    async def _handle_preview_error(_request: Request, exc: PreviewRenderError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": str(exc)},
+        )
+
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/templates", response_model=TemplateListResponse)
+    def list_templates() -> TemplateListResponse:
+        packs = discover_templates()
+        return TemplateListResponse(
+            items=[
+                TemplateSummaryResponse(
+                    template_id=pack.manifest.template_id,
+                    version=pack.manifest.version,
+                    name=pack.manifest.name,
+                    description=pack.manifest.description,
+                    style_tags=list(pack.manifest.style_tags),
+                    aspect_ratio=pack.manifest.aspect_ratio,
+                    default_resolution=pack.manifest.default_resolution,
+                    default_fps=pack.manifest.default_fps,
+                    default_components=pack.manifest.resolved_default_components(),
+                )
+                for pack in packs
+            ]
+        )
 
     @app.post(
         "/api/projects",
@@ -177,6 +217,44 @@ def create_app(
     @app.get("/api/projects/{project_id}/files/{asset_kind}")
     def get_asset_file(project_id: str, asset_kind: AssetKind) -> FileResponse:
         path, media_type = service.resolve_asset_file(project_id, asset_kind)
+        return FileResponse(
+            path=path,
+            media_type=media_type,
+            filename=path.name,
+            content_disposition_type="inline",
+        )
+
+    @app.post(
+        "/api/projects/{project_id}/preview/frame",
+        response_model=PreviewArtifactResponse,
+    )
+    async def render_frame_preview(
+        project_id: str,
+        payload: FramePreviewRequest | None = None,
+    ) -> PreviewArtifactResponse:
+        return await run_in_threadpool(
+            preview_service.render_frame_preview,
+            project_id,
+            payload,
+        )
+
+    @app.post(
+        "/api/projects/{project_id}/preview/clip",
+        response_model=PreviewArtifactResponse,
+    )
+    async def render_clip_preview(
+        project_id: str,
+        payload: ClipPreviewRequest | None = None,
+    ) -> PreviewArtifactResponse:
+        return await run_in_threadpool(
+            preview_service.render_clip_preview,
+            project_id,
+            payload,
+        )
+
+    @app.get("/api/projects/{project_id}/previews/{filename}")
+    def get_preview_file(project_id: str, filename: str) -> FileResponse:
+        path, media_type = preview_service.resolve_preview_file(project_id, filename)
         return FileResponse(
             path=path,
             media_type=media_type,

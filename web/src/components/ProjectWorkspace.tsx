@@ -2,10 +2,17 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 
 import {
   AUDIO_ACCEPT,
+  DEFAULT_VISUAL_COMPONENTS,
   IMAGE_ACCEPT,
+  type ClipPreviewInput,
+  type FramePreviewInput,
+  type NormalizedRect,
+  type PreviewArtifactResponse,
   type SongProject,
+  type TemplateSummary,
   type UpdateProjectPatch,
   type UploadAssetsInput,
+  type VisualComponents,
 } from "../api/projects";
 import {
   formatBackgroundSource,
@@ -15,24 +22,39 @@ import {
   formatTimecode,
 } from "../utils/format";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
-import { EnergyTimeline } from "./EnergyTimeline";
+import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
+import { LayoutCanvas2D, type LayoutLayerKey } from "./LayoutCanvas2D";
+import { TruePreviewPanel } from "./TruePreviewPanel";
+import { VisualComponentsPanel } from "./VisualComponentsPanel";
 
 interface ProjectWorkspaceProps {
   project: SongProject;
+  templates: TemplateSummary[];
   busy: boolean;
   onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<boolean>;
   onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<boolean>;
   onReanalyze: (projectId: string) => Promise<boolean>;
   onDeleteProject: (projectId: string) => Promise<boolean>;
+  onRenderFramePreview: (
+    projectId: string,
+    input: FramePreviewInput,
+  ) => Promise<PreviewArtifactResponse | null>;
+  onRenderClipPreview: (
+    projectId: string,
+    input: ClipPreviewInput,
+  ) => Promise<PreviewArtifactResponse | null>;
 }
 
 export function ProjectWorkspace({
   project,
+  templates,
   busy,
   onUploadAssets,
   onUpdateProject,
   onReanalyze,
   onDeleteProject,
+  onRenderFramePreview,
+  onRenderClipPreview,
 }: ProjectWorkspaceProps) {
   const [title, setTitle] = useState(project.track.title || project.name);
   const [artist, setArtist] = useState(project.track.artist);
@@ -40,13 +62,121 @@ export function ProjectWorkspace({
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
+  const [templateId, setTemplateId] = useState(project.template_id);
+  const [components, setComponents] = useState<VisualComponents>(
+    project.visual_components ?? DEFAULT_VISUAL_COMPONENTS,
+  );
+  const [componentsDirty, setComponentsDirty] = useState(false);
+  const [componentsSavedNotice, setComponentsSavedNotice] = useState(false);
+
+  const [previewWindow, setPreviewWindow] = useState<PreviewWindowSelection>({
+    startSec: project.audio_overview?.climax.start_sec ?? 0,
+    durationSec: Math.min(8, Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5))),
+  });
+  const [renderingKind, setRenderingKind] = useState<"frame" | "clip" | null>(null);
+  const [frameArtifact, setFrameArtifact] = useState<PreviewArtifactResponse | null>(null);
+  const [clipArtifact, setClipArtifact] = useState<PreviewArtifactResponse | null>(null);
+
   useEffect(() => {
     setTitle(project.track.title || project.name);
     setArtist(project.track.artist);
     setGenre(project.track.genre || "Electronic");
     setSavedNotice(false);
     setConfirmingDelete(false);
-  }, [project.project_id, project.version, project.name, project.track]);
+    setTemplateId(project.template_id);
+    setComponents(project.visual_components ?? DEFAULT_VISUAL_COMPONENTS);
+    setComponentsDirty(false);
+    setPreviewWindow({
+      startSec: project.audio_overview?.climax.start_sec ?? 0,
+      durationSec: Math.min(
+        8,
+        Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5)),
+      ),
+    });
+  }, [
+    project.project_id,
+    project.version,
+    project.name,
+    project.track,
+    project.template_id,
+    project.visual_components,
+    project.audio_overview,
+  ]);
+
+  useEffect(() => {
+    setFrameArtifact(null);
+    setClipArtifact(null);
+    setComponentsSavedNotice(false);
+  }, [project.project_id]);
+
+  function handleSelectTemplate(nextTemplateId: string) {
+    setTemplateId(nextTemplateId);
+    const matched = templates.find((t) => t.template_id === nextTemplateId);
+    if (matched) {
+      setComponents(matched.default_components);
+    }
+    setComponentsDirty(true);
+    setComponentsSavedNotice(false);
+  }
+
+  function handleChangeComponents(next: VisualComponents) {
+    setComponents(next);
+    setComponentsDirty(true);
+    setComponentsSavedNotice(false);
+  }
+
+  function handleChangeRect(layer: LayoutLayerKey, rect: NormalizedRect) {
+    setComponents((prev) => ({
+      ...prev,
+      [layer]: {
+        ...prev[layer],
+        rect,
+      },
+    }));
+    setComponentsDirty(true);
+    setComponentsSavedNotice(false);
+  }
+
+  async function handleSaveVisualComponents() {
+    const ok = await onUpdateProject(project.project_id, {
+      template_id: templateId,
+      visual_components: components,
+    });
+    if (ok) {
+      setComponentsDirty(false);
+      setComponentsSavedNotice(true);
+    }
+  }
+
+  async function handleRenderFrame() {
+    setRenderingKind("frame");
+    try {
+      const frameTime = previewWindow.startSec + previewWindow.durationSec * 0.45;
+      const result = await onRenderFramePreview(project.project_id, {
+        frame_time_sec: Math.round(frameTime * 1000) / 1000,
+      });
+      if (result) {
+        setFrameArtifact(result);
+      }
+    } finally {
+      setRenderingKind(null);
+    }
+  }
+
+  async function handleRenderClip() {
+    setRenderingKind("clip");
+    try {
+      const result = await onRenderClipPreview(project.project_id, {
+        start_sec: previewWindow.startSec,
+        duration_sec: previewWindow.durationSec,
+      });
+      if (result) {
+        setClipArtifact(result);
+      }
+    } finally {
+      setRenderingKind(null);
+    }
+  }
 
   async function handleFileSelection(
     event: ChangeEvent<HTMLInputElement>,
@@ -319,7 +449,11 @@ export function ProjectWorkspace({
               </div>
             </div>
 
-            <EnergyTimeline overview={overview} />
+            <EnergyTimeline
+              overview={overview}
+              selectedWindow={previewWindow}
+              onSelectWindow={setPreviewWindow}
+            />
           </>
         ) : (
           <div className="empty-hint">
@@ -327,6 +461,43 @@ export function ProjectWorkspace({
           </div>
         )}
       </section>
+
+      <section className="card">
+        <LayoutCanvas2D
+          components={components}
+          backgroundUrl={project.asset_urls.effective_background}
+          coverUrl={project.asset_urls.cover}
+          trackTitle={title}
+          disabled={busy}
+          onChangeRect={handleChangeRect}
+        />
+        <VisualComponentsPanel
+          templates={templates}
+          templateId={templateId}
+          components={components}
+          busy={busy}
+          dirty={componentsDirty}
+          savedNotice={componentsSavedNotice}
+          onSelectTemplate={handleSelectTemplate}
+          onChangeComponents={handleChangeComponents}
+          onSave={() => void handleSaveVisualComponents()}
+        />
+      </section>
+
+      <TruePreviewPanel
+        canPreview={Boolean(project.assets.audio_relpath && project.audio_overview)}
+        busy={busy || renderingKind !== null}
+        renderingKind={renderingKind}
+        selectedStartSec={previewWindow.startSec}
+        selectedDurationSec={previewWindow.durationSec}
+        frameArtifact={frameArtifact}
+        clipArtifact={clipArtifact}
+        onChangeDurationSec={(durationSec) =>
+          setPreviewWindow((prev) => ({ ...prev, durationSec }))
+        }
+        onRenderFrame={() => void handleRenderFrame()}
+        onRenderClip={() => void handleRenderClip()}
+      />
 
       <form className="card" onSubmit={handleSaveMetadata}>
         <div className="card__header">

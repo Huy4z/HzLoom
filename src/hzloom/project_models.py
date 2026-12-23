@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from hzloom.models import ClimaxWindow, HexColor
+from hzloom.visual_components import VisualComponents
 
 ProjectStatus = Literal[
     "draft",
@@ -124,6 +125,7 @@ class SongProject(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
     archived: bool = False
     template_id: str = "cyber-hud"
+    visual_components: VisualComponents = Field(default_factory=VisualComponents)
     track: ProjectTrackInfo = Field(default_factory=ProjectTrackInfo)
     assets: ProjectAssets = Field(default_factory=ProjectAssets)
     audio_overview: AudioOverview | None = None
@@ -167,6 +169,8 @@ class UpdateProjectRequest(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     template_id: str | None = Field(default=None, min_length=1, max_length=64)
+    visual_components: VisualComponents | None = None
+    reset_components_to_template: bool = False
     track: TrackUpdatePatch | None = None
 
     @field_validator("name", "template_id")
@@ -233,3 +237,23 @@ class ProjectListResponse(BaseModel):
 
     items: list[ProjectDetailResponse]
     total: int = Field(ge=0)
+
+
+class TemplateSummaryResponse(BaseModel):
+    """Public metadata for a discoverable Blender TemplatePack."""
+
+    template_id: str
+    version: str
+    name: str
+    description: str
+    style_tags: list[str]
+    aspect_ratio: str
+    default_resolution: tuple[int, int]
+    default_fps: int
+    default_components: VisualComponents
+
+
+class TemplateListResponse(BaseModel):
+    """List of available TemplatePacks for the Web workbench."""
+
+    items: list[TemplateSummaryResponse]
