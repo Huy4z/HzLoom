@@ -11,6 +11,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from hzloom.escape_hatch_service import (
+    BlenderLauncher,
+    EscapeHatchConflictError,
+    EscapeHatchExportRequest,
+    EscapeHatchOpenResponse,
+    EscapeHatchReassembleRequest,
+    EscapeHatchRunner,
+    EscapeHatchService,
+    EscapeHatchStatusResponse,
+)
 from hzloom.llm_gateway import (
     LlmConfig,
     LlmConfigPublicView,
@@ -99,6 +109,8 @@ def create_app(
     analyzer: AudioAnalyzer | None = None,
     preview_runner: PreviewRunner | None = None,
     render_runner: FullRenderRunner | None = None,
+    escape_hatch_runner: EscapeHatchRunner | None = None,
+    blender_launcher: BlenderLauncher | None = None,
     llm_settings_store: FilesystemLlmSettingsStore | None = None,
     llm_gateway: LlmGateway | None = None,
     templates_root: str | Path | None = None,
@@ -116,6 +128,11 @@ def create_app(
     )
     preview_service = PreviewService(store=resolved_store, runner=preview_runner)
     render_service = RenderService(store=resolved_store, runner=render_runner)
+    escape_hatch_service = EscapeHatchService(
+        store=resolved_store,
+        runner=escape_hatch_runner,
+        launcher=blender_launcher,
+    )
 
     app = FastAPI(
         title="HzLoom 2.0 API",
@@ -160,7 +177,8 @@ def create_app(
         )
 
     @app.exception_handler(RenderConflictError)
-    async def _handle_render_conflict(_request: Request, exc: RenderConflictError) -> JSONResponse:
+    @app.exception_handler(EscapeHatchConflictError)
+    async def _handle_render_conflict(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"detail": str(exc)},
@@ -441,6 +459,49 @@ def create_app(
             media_type=media_type,
             filename=path.name,
             content_disposition_type="inline",
+        )
+
+    @app.get(
+        "/api/projects/{project_id}/escape-hatch",
+        response_model=EscapeHatchStatusResponse,
+    )
+    def get_escape_hatch_status(project_id: str) -> EscapeHatchStatusResponse:
+        return escape_hatch_service.get_status(project_id)
+
+    @app.post(
+        "/api/projects/{project_id}/escape-hatch/export",
+        response_model=EscapeHatchStatusResponse,
+    )
+    async def export_escape_hatch_scene(
+        project_id: str,
+        payload: EscapeHatchExportRequest | None = None,
+    ) -> EscapeHatchStatusResponse:
+        req = payload or EscapeHatchExportRequest()
+        return await run_in_threadpool(
+            escape_hatch_service.export_scene,
+            project_id,
+            force_reassemble=req.force_reassemble,
+        )
+
+    @app.post(
+        "/api/projects/{project_id}/escape-hatch/open",
+        response_model=EscapeHatchOpenResponse,
+    )
+    def open_escape_hatch_scene(project_id: str) -> EscapeHatchOpenResponse:
+        return escape_hatch_service.open_in_blender(project_id)
+
+    @app.post(
+        "/api/projects/{project_id}/escape-hatch/reassemble",
+        response_model=EscapeHatchStatusResponse,
+    )
+    async def reassemble_escape_hatch_scene(
+        project_id: str,
+        payload: EscapeHatchReassembleRequest,
+    ) -> EscapeHatchStatusResponse:
+        return await run_in_threadpool(
+            escape_hatch_service.reassemble_scene,
+            project_id,
+            confirm=payload.confirm,
         )
 
     @app.post("/api/projects/{project_id}/ai-kickstart", response_model=ProjectDetailResponse)

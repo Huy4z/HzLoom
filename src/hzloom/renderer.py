@@ -40,6 +40,7 @@ __all__ = [
     "GPU_DIAG_MARKER",
     "discover_templates",
     "ensure_master_template",
+    "export_scene_blend",
     "get_templates_root",
     "load_template_manifest",
     "load_template_pack",
@@ -174,6 +175,7 @@ def _run_blender_job(
     pack: TemplatePack,
     job_payload: dict[str, Any],
     job_json_path: Path,
+    custom_scene_blend: Path | None = None,
     gpu_backend: str = "opengl",
     blender_path: str | None = None,
     rebuild_template: bool = False,
@@ -181,12 +183,18 @@ def _run_blender_job(
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
 ) -> GpuProbeResult:
-    master_blend = ensure_master_template(
-        template_id=pack.manifest.template_id,
-        rebuild=rebuild_template,
-        blender_path=blender_path,
-        templates_root=pack.root_dir.parent,
-    )
+    if custom_scene_blend is not None:
+        if not custom_scene_blend.is_file():
+            raise FileNotFoundError(f"Custom scene.blend not found: {custom_scene_blend}")
+        target_blend = custom_scene_blend.resolve()
+        job_payload["custom_scene_mode"] = True
+    else:
+        target_blend = ensure_master_template(
+            template_id=pack.manifest.template_id,
+            rebuild=rebuild_template,
+            blender_path=blender_path,
+            templates_root=pack.root_dir.parent,
+        )
     render_script = pack.render_script_path
     if not render_script.is_file():
         raise FileNotFoundError(f"Template render driver not found: {render_script}")
@@ -199,7 +207,7 @@ def _run_blender_job(
     cmd = [
         resolved_blender,
         "--background",
-        str(master_blend),
+        str(target_blend),
         "--python-exit-code",
         "1",
         "--gpu-backend",
@@ -263,6 +271,53 @@ def _run_blender_job(
     return parse_gpu_probe_stdout(full_stdout, resolved_blender, marker=GPU_DIAG_MARKER)
 
 
+def export_scene_blend(
+    *,
+    features: AudioFeatures,
+    audio_features_json: Path,
+    hud_assets: CyberHudAssets,
+    output_blend: Path,
+    config: PreviewRenderConfig,
+    components: VisualComponents | Mapping[str, Any] | None = None,
+    preview_time_sec: float | None = None,
+    rebuild_template: bool = False,
+    blender_path: str | None = None,
+    templates_root: str | Path | None = None,
+) -> tuple[Path, GpuProbeResult]:
+    """Assemble and save a standalone scene.blend for manual BlenderEscapeHatch editing."""
+    pack = load_template_pack(config.template_id, templates_root=templates_root)
+    resolved_components = resolve_visual_components(
+        pack.manifest, overrides=components, preview_config=config
+    )
+    job_payload = _build_base_job_payload(
+        mode="export_scene",
+        features=features,
+        audio_features_json=audio_features_json,
+        hud_assets=hud_assets,
+        config=config,
+        pack=pack,
+        components=resolved_components,
+        save_scene_blend=output_blend,
+    )
+    start_sec = float(job_payload["start_sec"])
+    job_payload["frame_time_sec"] = (
+        preview_time_sec if preview_time_sec is not None else start_sec + config.duration_sec * 0.45
+    )
+
+    job_path = output_blend.parent / "escape_hatch" / "export_scene_job.json"
+    gpu_result = _run_blender_job(
+        pack=pack,
+        job_payload=job_payload,
+        job_json_path=job_path,
+        blender_path=blender_path,
+        rebuild_template=rebuild_template,
+        timeout_sec=120,
+    )
+    if not output_blend.is_file():
+        raise RuntimeError(f"Failed to export standalone scene.blend: {output_blend}")
+    return output_blend, gpu_result
+
+
 def render_single_frame(
     *,
     features: AudioFeatures,
@@ -273,6 +328,7 @@ def render_single_frame(
     components: VisualComponents | Mapping[str, Any] | None = None,
     frame_time_sec: float | None = None,
     save_scene_blend: Path | None = None,
+    custom_scene_blend: Path | None = None,
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
@@ -303,6 +359,7 @@ def render_single_frame(
         pack=pack,
         job_payload=job_payload,
         job_json_path=job_path,
+        custom_scene_blend=custom_scene_blend,
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=120,
@@ -320,6 +377,7 @@ def render_frame_sequence(
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
     save_scene_blend: Path | None = None,
+    custom_scene_blend: Path | None = None,
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
@@ -350,6 +408,7 @@ def render_frame_sequence(
         pack=pack,
         job_payload=job_payload,
         job_json_path=job_path,
+        custom_scene_blend=custom_scene_blend,
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=3600,

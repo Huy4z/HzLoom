@@ -151,6 +151,14 @@ class EscapeHatchState(BaseModel):
 
     scene_blend_relpath: str | None = None
     is_custom_edited: bool = False
+    exported_sha256: str | None = None
+    exported_mtime_ns: int | None = None
+    exported_size_bytes: int | None = None
+    exported_at: datetime | None = None
+    last_detected_sha256: str | None = None
+    last_detected_mtime_ns: int | None = None
+    last_detected_at: datetime | None = None
+    use_custom_scene_for_render: bool = False
 
 
 RenderPresetId = Literal["1080p60", "1080p30", "2k60", "2k30", "4k60", "4k30"]

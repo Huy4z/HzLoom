@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from hzloom.escape_hatch_service import EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures, PreviewRenderConfig
@@ -39,6 +40,7 @@ class FramePreviewRequest(BaseModel):
     width: int = Field(default=1280, ge=320, le=3840)
     height: int = Field(default=720, ge=180, le=2160)
     force: bool = False
+    use_custom_scene: bool | None = None
 
 
 class ClipPreviewRequest(BaseModel):
@@ -50,6 +52,7 @@ class ClipPreviewRequest(BaseModel):
     height: int = Field(default=720, ge=180, le=2160)
     fps: int = Field(default=30, ge=15, le=60)
     force: bool = False
+    use_custom_scene: bool | None = None
 
 
 class PreviewArtifactResponse(BaseModel):
@@ -129,6 +132,7 @@ class BlenderPreviewRunner:
         frame_time_sec: float,
         width: int,
         height: int,
+        custom_scene_blend: Path | None = None,
     ) -> None:
         del project_id, audio_path
         pack = load_template_pack(template_id)
@@ -165,6 +169,7 @@ class BlenderPreviewRunner:
                 config=cfg,
                 components=components,
                 frame_time_sec=frame_time_sec,
+                custom_scene_blend=custom_scene_blend,
             )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -185,6 +190,7 @@ class BlenderPreviewRunner:
         width: int,
         height: int,
         fps: int,
+        custom_scene_blend: Path | None = None,
     ) -> None:
         del project_id
         pack = load_template_pack(template_id)
@@ -221,6 +227,7 @@ class BlenderPreviewRunner:
                 frames_dir=frames_dir,
                 config=cfg,
                 components=components,
+                custom_scene_blend=custom_scene_blend,
             )
             encode_frames_nvenc(
                 frames_dir=frames_dir,
@@ -320,12 +327,32 @@ class PreviewService:
             latest.model_copy(update={"status": next_status, "steps": next_steps})
         )
 
+    def _resolve_custom_scene(
+        self, project_id: str, use_custom_scene: bool | None
+    ) -> tuple[SongProject, Path | None]:
+        project, blend_path = EscapeHatchService(self._store).sync_custom_edit_state(project_id)
+        if use_custom_scene is True:
+            if blend_path is None or not blend_path.is_file():
+                raise MediaValidationError("尚未导出 scene.blend，无法基于手改工程渲染预览")
+            return project, blend_path
+        if use_custom_scene is False:
+            return project, None
+        if (
+            project.escape_hatch.is_custom_edited
+            and project.escape_hatch.use_custom_scene_for_render
+            and blend_path is not None
+            and blend_path.is_file()
+        ):
+            return project, blend_path
+        return project, None
+
     def render_frame_preview(
         self,
         project_id: str,
         req: FramePreviewRequest | None = None,
     ) -> PreviewArtifactResponse:
         request = req or FramePreviewRequest()
+        _, custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
         project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
 
         duration = (
@@ -352,6 +379,7 @@ class PreviewService:
                 "frame_time_sec": frame_time,
                 "width": request.width,
                 "height": request.height,
+                "custom_scene_blend": _file_fingerprint(custom_scene_blend),
             },
         )
         filename = f"frame_{cache_key}.png"
@@ -374,6 +402,9 @@ class PreviewService:
         t0 = time.perf_counter()
         try:
             output_png.parent.mkdir(parents=True, exist_ok=True)
+            extra_kwargs: dict[str, object] = {}
+            if custom_scene_blend is not None:
+                extra_kwargs["custom_scene_blend"] = custom_scene_blend
             self._runner.render_frame(
                 project_id=project_id,
                 template_id=project.template_id,
@@ -386,6 +417,7 @@ class PreviewService:
                 frame_time_sec=frame_time,
                 width=request.width,
                 height=request.height,
+                **extra_kwargs,
             )
         except Exception as exc:
             raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
@@ -410,6 +442,7 @@ class PreviewService:
         req: ClipPreviewRequest | None = None,
     ) -> PreviewArtifactResponse:
         request = req or ClipPreviewRequest()
+        _, custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
         project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
 
         duration = (
@@ -443,6 +476,7 @@ class PreviewService:
                 "width": request.width,
                 "height": request.height,
                 "fps": request.fps,
+                "custom_scene_blend": _file_fingerprint(custom_scene_blend),
             },
         )
         filename = f"clip_{cache_key}.mp4"
@@ -467,6 +501,9 @@ class PreviewService:
         t0 = time.perf_counter()
         try:
             output_mp4.parent.mkdir(parents=True, exist_ok=True)
+            extra_kwargs: dict[str, object] = {}
+            if custom_scene_blend is not None:
+                extra_kwargs["custom_scene_blend"] = custom_scene_blend
             self._runner.render_clip(
                 project_id=project_id,
                 template_id=project.template_id,
@@ -481,6 +518,7 @@ class PreviewService:
                 width=request.width,
                 height=request.height,
                 fps=request.fps,
+                **extra_kwargs,
             )
         except Exception as exc:
             raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc

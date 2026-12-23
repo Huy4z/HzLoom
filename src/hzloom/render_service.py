@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from hzloom.escape_hatch_service import EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures, PreviewRenderConfig
@@ -80,6 +81,7 @@ class FullRenderRequest(BaseModel):
     fps: int | None = Field(default=None, ge=15, le=120)
     resume: bool = True
     encode_only: bool = False
+    use_custom_scene: bool | None = None
 
 
 class RenderJobResponse(BaseModel):
@@ -167,6 +169,7 @@ class BlenderFullRenderRunner:
         resume: bool,
         cancel_event: threading.Event,
         on_progress: Callable[[int, int, int], None],
+        custom_scene_blend: Path | None = None,
     ) -> tuple[int, int]:
         del project_id, audio_path
         pack = load_template_pack(template_id)
@@ -212,6 +215,7 @@ class BlenderFullRenderRunner:
                 frames_dir=frames_dir,
                 config=cfg,
                 components=components,
+                custom_scene_blend=custom_scene_blend,
                 resume=resume,
                 cancel_event=cancel_event,
                 on_progress=_capture_progress,
@@ -337,12 +341,32 @@ class RenderService:
             pipeline_logs=project.pipeline_logs,
         )
 
+    def _resolve_custom_scene(
+        self, project_id: str, use_custom_scene: bool | None
+    ) -> Path | None:
+        project, blend_path = EscapeHatchService(self._store).sync_custom_edit_state(project_id)
+        if use_custom_scene is True:
+            if blend_path is None or not blend_path.is_file():
+                raise MediaValidationError("尚未导出 scene.blend，无法基于手改工程渲染 MP4")
+            return blend_path
+        if use_custom_scene is False:
+            return None
+        if (
+            project.escape_hatch.is_custom_edited
+            and project.escape_hatch.use_custom_scene_for_render
+            and blend_path is not None
+            and blend_path.is_file()
+        ):
+            return blend_path
+        return None
+
     def start_render(
         self,
         project_id: str,
         req: FullRenderRequest | None = None,
     ) -> RenderJobResponse:
         request = req or FullRenderRequest()
+        custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
         project, audio_path, features_path, cover_path, bg_path, duration_sec = (
             self._resolve_render_inputs(project_id)
         )
@@ -403,6 +427,8 @@ class RenderService:
             )
 
             mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
+            if custom_scene_blend is not None and not request.encode_only:
+                mode_label += "（基于手改 scene.blend）"
             saved = self._store.save(
                 project.model_copy(
                     update={
@@ -442,6 +468,7 @@ class RenderService:
                     "duration_sec": duration_sec,
                     "resume": request.resume,
                     "encode_only": request.encode_only,
+                    "custom_scene_blend": custom_scene_blend,
                     "cancel_event": cancel_event,
                 },
                 daemon=True,
@@ -475,6 +502,7 @@ class RenderService:
         duration_sec: float,
         resume: bool,
         encode_only: bool,
+        custom_scene_blend: Path | None,
         cancel_event: threading.Event,
     ) -> None:
         current = state
@@ -512,6 +540,9 @@ class RenderService:
                         last_saved_frame = completed
                         self._append_log_and_update(project_id, render_state=current)
 
+                extra_kwargs: dict[str, object] = {}
+                if custom_scene_blend is not None:
+                    extra_kwargs["custom_scene_blend"] = custom_scene_blend
                 completed, skipped = self._runner.render_frames(
                     project_id=project_id,
                     template_id=template_id,
@@ -528,6 +559,7 @@ class RenderService:
                     resume=resume,
                     cancel_event=cancel_event,
                     on_progress=_on_progress,
+                    **extra_kwargs,
                 )
                 current = current.model_copy(
                     update={

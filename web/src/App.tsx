@@ -5,6 +5,7 @@ import {
   type AiTuneResponse,
   type AiTuneUndoResponse,
   type ClipPreviewInput,
+  type EscapeHatchStatusResponse,
   type FramePreviewInput,
   type FullRenderInput,
   type LlmConfigPublicView,
@@ -53,6 +54,10 @@ export function App({ api }: AppProps) {
   const [llmConfig, setLlmConfig] = useState<LlmConfigPublicView | null>(null);
   const [showLlmSettings, setShowLlmSettings] = useState<boolean>(false);
   const [activeNotes, setActiveNotes] = useState<string>("");
+  const [escapeHatchStatus, setEscapeHatchStatus] = useState<EscapeHatchStatusResponse | null>(
+    null,
+  );
+  const [escapeHatchNotice, setEscapeHatchNotice] = useState<string | null>(null);
 
   const selectSeqRef = useRef(0);
 
@@ -132,6 +137,98 @@ export function App({ api }: AppProps) {
       cancelled = true;
     };
   }, [client, activeProject?.project_id, activeProject?.version]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pid = activeProject?.project_id;
+    if (!pid || !client.getEscapeHatchStatus) {
+      setEscapeHatchStatus(null);
+      setEscapeHatchNotice(null);
+      return;
+    }
+    void client
+      .getEscapeHatchStatus(pid)
+      .then((res) => {
+        if (!cancelled) setEscapeHatchStatus(res);
+      })
+      .catch(() => {
+        if (!cancelled) setEscapeHatchStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, activeProject?.project_id, activeProject?.version]);
+
+  const handleRefreshEscapeHatch = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!client.getEscapeHatchStatus) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.getEscapeHatchStatus(projectId);
+        setEscapeHatchStatus(res);
+        setEscapeHatchNotice(res.message);
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleExportEscapeHatch = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!client.exportEscapeHatchScene) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.exportEscapeHatchScene(projectId);
+        setEscapeHatchStatus(res);
+        setEscapeHatchNotice(res.message);
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleOpenEscapeHatch = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!client.openEscapeHatchScene) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.openEscapeHatchScene(projectId);
+        setEscapeHatchNotice(res.message);
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleReassembleEscapeHatch = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!client.reassembleEscapeHatchScene) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.reassembleEscapeHatchScene(projectId, true);
+        setEscapeHatchStatus(res);
+        setEscapeHatchNotice(res.message);
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
 
   const runProjectMutation = useCallback(
     async (task: () => Promise<SongProject>): Promise<boolean> => {
@@ -609,6 +706,18 @@ export function App({ api }: AppProps) {
             onStartFullRender={client.startFullRender ? handleStartFullRender : undefined}
             onCancelFullRender={client.cancelFullRender ? handleCancelFullRender : undefined}
             onRerunStep={client.rerunStep ? handleRerunStep : undefined}
+            escapeHatchStatus={escapeHatchStatus}
+            escapeHatchNotice={escapeHatchNotice}
+            onRefreshEscapeHatch={
+              client.getEscapeHatchStatus ? handleRefreshEscapeHatch : undefined
+            }
+            onExportEscapeHatch={
+              client.exportEscapeHatchScene ? handleExportEscapeHatch : undefined
+            }
+            onOpenEscapeHatch={client.openEscapeHatchScene ? handleOpenEscapeHatch : undefined}
+            onReassembleEscapeHatch={
+              client.reassembleEscapeHatchScene ? handleReassembleEscapeHatch : undefined
+            }
           />
         )}
       </main>

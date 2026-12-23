@@ -7,6 +7,7 @@ import {
   type AiTuneResponse,
   type AiTuneUndoResponse,
   type ClipPreviewInput,
+  type EscapeHatchStatusResponse,
   type FramePreviewInput,
   type FullRenderInput,
   type NormalizedRect,
@@ -29,6 +30,7 @@ import {
 import { AiTuneSidebar } from "./AiTuneSidebar";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
+import { EscapeHatchPanel } from "./EscapeHatchPanel";
 import { LayoutCanvas2D, type LayoutLayerKey } from "./LayoutCanvas2D";
 import { PublishingNotesPanel } from "./PublishingNotesPanel";
 import { RenderPipelinePanel } from "./RenderPipelinePanel";
@@ -65,6 +67,12 @@ interface ProjectWorkspaceProps {
     step: RerunStepName,
     input?: StepRerunInput,
   ) => Promise<void>;
+  escapeHatchStatus?: EscapeHatchStatusResponse | null;
+  escapeHatchNotice?: string | null;
+  onRefreshEscapeHatch?: (projectId: string) => Promise<void>;
+  onExportEscapeHatch?: (projectId: string) => Promise<void>;
+  onOpenEscapeHatch?: (projectId: string) => Promise<void>;
+  onReassembleEscapeHatch?: (projectId: string) => Promise<void>;
 }
 
 export function ProjectWorkspace({
@@ -87,6 +95,12 @@ export function ProjectWorkspace({
   onStartFullRender,
   onCancelFullRender,
   onRerunStep,
+  escapeHatchStatus,
+  escapeHatchNotice,
+  onRefreshEscapeHatch,
+  onExportEscapeHatch,
+  onOpenEscapeHatch,
+  onReassembleEscapeHatch,
 }: ProjectWorkspaceProps) {
   const [title, setTitle] = useState(project.track.title || project.name);
   const [artist, setArtist] = useState(project.track.artist);
@@ -545,6 +559,51 @@ export function ProjectWorkspace({
         onRenderFrame={() => void handleRenderFrame()}
         onRenderClip={() => void handleRenderClip()}
       />
+
+      {(onExportEscapeHatch || onRefreshEscapeHatch) && (
+        <EscapeHatchPanel
+          canExport={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          busy={busy || renderingKind !== null}
+          status={escapeHatchStatus ?? null}
+          notice={escapeHatchNotice}
+          onRefresh={() =>
+            onRefreshEscapeHatch ? onRefreshEscapeHatch(project.project_id) : Promise.resolve()
+          }
+          onExport={() =>
+            onExportEscapeHatch ? onExportEscapeHatch(project.project_id) : Promise.resolve()
+          }
+          onOpenBlender={() =>
+            onOpenEscapeHatch ? onOpenEscapeHatch(project.project_id) : Promise.resolve()
+          }
+          onReassemble={() =>
+            onReassembleEscapeHatch
+              ? onReassembleEscapeHatch(project.project_id)
+              : Promise.resolve()
+          }
+          onRenderCustomFrame={async () => {
+            setRenderingKind("frame");
+            try {
+              const frameTime = previewWindow.startSec + previewWindow.durationSec * 0.45;
+              const result = await onRenderFramePreview(project.project_id, {
+                frame_time_sec: Math.round(frameTime * 1000) / 1000,
+                use_custom_scene: true,
+              });
+              if (result) setFrameArtifact(result);
+            } finally {
+              setRenderingKind(null);
+            }
+          }}
+          onRenderCustomMp4={() =>
+            onStartFullRender
+              ? onStartFullRender(project.project_id, {
+                  preset: project.render_state?.preset ?? "1080p60",
+                  resume: true,
+                  use_custom_scene: true,
+                })
+              : Promise.resolve()
+          }
+        />
+      )}
 
       {(onStartFullRender || onCancelFullRender || onRerunStep) && (
         <RenderPipelinePanel
