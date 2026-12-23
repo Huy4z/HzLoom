@@ -1458,8 +1458,24 @@ def run_render_job(job_path: Path) -> None:
         job["components"] = _default_components_from_legacy_job(job)
 
     scene = bpy.context.scene
-    tc_images, bg_base_strength, bg_base_wash = apply_static_assets_and_theme(scene, job)
+    custom_scene_mode = bool(job.get("custom_scene_mode", False))
     contract = job.get("scene_contract", {})
+    if custom_scene_mode:
+        scene.render.resolution_x = int(cfg["width"])
+        scene.render.resolution_y = int(cfg["height"])
+        scene.render.fps = int(cfg["fps"])
+        scene.eevee.taa_render_samples = int(cfg.get("eevee_samples", 16))
+        scene.render.image_settings.compression = 15
+        backdrop_name = contract.get("backdrop", "HZ_Backdrop")
+        bg_base_strength = _get_mat_input_obj(
+            backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", 0.65
+        )
+        bg_base_wash = _get_mat_input_obj(
+            backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropWashMix", "Factor", 0.14
+        )
+        tc_images = {int(k): load_image_srgb(v) for k, v in job.get("timecode_pngs", {}).items()}
+    else:
+        tc_images, bg_base_strength, bg_base_wash = apply_static_assets_and_theme(scene, job)
     layout = job["layout"]
     components = job["components"]
 
@@ -1584,7 +1600,12 @@ def run_render_job(job_path: Path) -> None:
     clip_duration = float(job["duration_sec"])
     save_scene_path = job.get("save_scene_blend")
 
-    if mode == "single_frame":
+    if mode == "export_scene":
+        target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
+        if not save_scene_path:
+            raise ValueError("export_scene mode requires save_scene_blend path")
+        _save_scene_preserving_baselines(save_scene_path, target_time)
+    elif mode == "single_frame":
         target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
         if save_scene_path:
             _save_scene_preserving_baselines(save_scene_path, target_time)

@@ -126,6 +126,7 @@ export interface FramePreviewInput {
   width?: number;
   height?: number;
   force?: boolean;
+  use_custom_scene?: boolean;
 }
 
 export interface ClipPreviewInput {
@@ -135,6 +136,7 @@ export interface ClipPreviewInput {
   height?: number;
   fps?: number;
   force?: boolean;
+  use_custom_scene?: boolean;
 }
 
 export interface PreviewArtifactResponse {
@@ -268,6 +270,32 @@ export interface PublishingNotesResponse {
 export interface EscapeHatchState {
   scene_blend_relpath: string | null;
   is_custom_edited: boolean;
+  exported_sha256?: string | null;
+  exported_at?: string | null;
+  last_detected_sha256?: string | null;
+  last_detected_at?: string | null;
+  use_custom_scene_for_render?: boolean;
+}
+
+export interface EscapeHatchStatusResponse {
+  project_id: string;
+  exists: boolean;
+  scene_blend_relpath: string | null;
+  scene_blend_abspath: string | null;
+  is_custom_edited: boolean;
+  use_custom_scene_for_render: boolean;
+  exported_sha256: string | null;
+  exported_at: string | null;
+  last_detected_sha256: string | null;
+  last_detected_at: string | null;
+  message: string;
+}
+
+export interface EscapeHatchOpenResponse {
+  project_id: string;
+  opened: boolean;
+  scene_blend_abspath: string;
+  message: string;
 }
 
 export type RenderPresetId = "1080p60" | "1080p30" | "2k60" | "2k30" | "4k60" | "4k30";
@@ -308,6 +336,7 @@ export interface FullRenderInput {
   fps?: number;
   resume?: boolean;
   encode_only?: boolean;
+  use_custom_scene?: boolean;
 }
 
 export interface RenderJobResponse {
@@ -459,6 +488,13 @@ export interface ProjectApiClient {
     step: RerunStepName,
     input?: StepRerunInput,
   ) => Promise<StepRerunResponse>;
+  getEscapeHatchStatus?: (projectId: string) => Promise<EscapeHatchStatusResponse>;
+  exportEscapeHatchScene?: (projectId: string) => Promise<EscapeHatchStatusResponse>;
+  openEscapeHatchScene?: (projectId: string) => Promise<EscapeHatchOpenResponse>;
+  reassembleEscapeHatchScene?: (
+    projectId: string,
+    confirm: boolean,
+  ) => Promise<EscapeHatchStatusResponse>;
 }
 
 export function formatApiErrorDetail(detail: unknown): string | null {
@@ -704,6 +740,45 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         },
       );
       return parseJsonOrThrow<StepRerunResponse>(res);
+    },
+
+    async getEscapeHatchStatus(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch`),
+      );
+      return parseJsonOrThrow<EscapeHatchStatusResponse>(res);
+    },
+
+    async exportEscapeHatchScene(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch/export`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force_reassemble: false }),
+        },
+      );
+      return parseJsonOrThrow<EscapeHatchStatusResponse>(res);
+    },
+
+    async openEscapeHatchScene(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch/open`),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<EscapeHatchOpenResponse>(res);
+    },
+
+    async reassembleEscapeHatchScene(projectId, confirm) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch/reassemble`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm }),
+        },
+      );
+      return parseJsonOrThrow<EscapeHatchStatusResponse>(res);
     },
   };
 }
