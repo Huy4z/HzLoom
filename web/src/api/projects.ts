@@ -205,8 +205,64 @@ export interface AudioOverview {
 export interface ProjectPipelineSteps {
   upload: StepStatus;
   analyze: StepStatus;
+  ai_kickstart?: StepStatus;
   preview: StepStatus;
   render: StepStatus;
+}
+
+export interface PipelineLogEntry {
+  timestamp: string;
+  step: string;
+  level: "info" | "warning" | "error";
+  message: string;
+}
+
+export interface AiKickstartState {
+  status: "not_run" | "applied" | "fallback" | "skipped";
+  source: "none" | "llm" | "deterministic_fallback";
+  rationale: string;
+  model: string | null;
+  warning: string | null;
+  updated_at: string | null;
+}
+
+export interface LlmConfigPublicView {
+  configured: boolean;
+  base_url: string;
+  model: string;
+  auto_kickstart: boolean;
+  timeout_sec: number;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+}
+
+export interface UpdateLlmConfigInput {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  auto_kickstart?: boolean;
+  timeout_sec?: number;
+}
+
+export interface LlmTestInput {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  timeout_sec?: number;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  message: string;
+}
+
+export interface PublishingNotesResponse {
+  content: string;
+  notes_relpath: string;
+  updated_at: string | null;
 }
 
 export interface EscapeHatchState {
@@ -231,12 +287,15 @@ export interface SongProject {
   updated_at: string;
   archived: boolean;
   template_id: string;
-  visual_components?: VisualComponents;
+  visual_components?: VisualComponents | null;
+  recommended_preview_window?: ClimaxWindow | null;
   track: ProjectTrackInfo;
   assets: ProjectAssets;
   audio_overview: AudioOverview | null;
   audio_features_relpath: string | null;
   steps: ProjectPipelineSteps;
+  ai_kickstart?: AiKickstartState;
+  pipeline_logs?: PipelineLogEntry[];
   escape_hatch?: EscapeHatchState;
   notes_relpath: string;
   effective_background_relpath: string | null;
@@ -297,6 +356,12 @@ export interface ProjectApiClient {
     projectId: string,
     input?: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse>;
+  getLlmConfig?: () => Promise<LlmConfigPublicView>;
+  updateLlmConfig?: (patch: UpdateLlmConfigInput) => Promise<LlmConfigPublicView>;
+  testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
+  kickstartProject?: (projectId: string) => Promise<SongProject>;
+  getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
+  saveNotes?: (projectId: string, content: string) => Promise<PublishingNotesResponse>;
 }
 
 export function formatApiErrorDetail(detail: unknown): string | null {
@@ -441,6 +506,51 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         },
       );
       return parseJsonOrThrow<PreviewArtifactResponse>(res);
+    },
+
+    async getLlmConfig() {
+      const res = await fetch(url("/api/llm/config"));
+      return parseJsonOrThrow<LlmConfigPublicView>(res);
+    },
+
+    async updateLlmConfig(patch) {
+      const res = await fetch(url("/api/llm/config"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      return parseJsonOrThrow<LlmConfigPublicView>(res);
+    },
+
+    async testLlmConnection(input) {
+      const res = await fetch(url("/api/llm/test"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input ?? {}),
+      });
+      return parseJsonOrThrow<LlmTestResult>(res);
+    },
+
+    async kickstartProject(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-kickstart`),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<SongProject>(res);
+    },
+
+    async getNotes(projectId) {
+      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/notes`));
+      return parseJsonOrThrow<PublishingNotesResponse>(res);
+    },
+
+    async saveNotes(projectId, content) {
+      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/notes`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      return parseJsonOrThrow<PublishingNotesResponse>(res);
     },
   };
 }

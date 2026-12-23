@@ -485,4 +485,160 @@ describe("HzLoom Web Workbench", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/Audio analysis failed/);
     expect(await screen.findByRole("button", { name: /重新分析音频/i })).toBeInTheDocument();
   });
+
+  it("configures custom OpenAI-Compatible model, tests connectivity, runs AI kickstart, and edits PublishingNotes", async () => {
+    const user = userEvent.setup();
+    const analyzed = buildAnalyzedNoCoverProject();
+    const kickstarted: SongProject = {
+      ...analyzed,
+      version: 3,
+      template_id: "anime-ambient",
+      ai_kickstart: {
+        status: "applied",
+        source: "llm",
+        rationale: "夜景氛围曲风推荐插画氛围光效模板。",
+        model: "deepseek-chat",
+        warning: null,
+        updated_at: "2026-12-23T09:10:00Z",
+      },
+      pipeline_logs: [
+        {
+          timestamp: "2026-12-23T09:10:00Z",
+          step: "ai_kickstart",
+          level: "info",
+          message: "AI 起手完成：已选用模板 插画氛围光效。",
+        },
+      ],
+    };
+
+    const updateLlmConfig = vi.fn().mockResolvedValue({
+      configured: true,
+      base_url: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      auto_kickstart: true,
+      timeout_sec: 30,
+      has_api_key: true,
+      api_key_masked: "sk-...9876",
+    });
+    const testLlmConnection = vi.fn().mockResolvedValue({
+      ok: true,
+      model: "deepseek-chat",
+      latency_ms: 48,
+      message: "连接成功（模型返回：OK）",
+    });
+    const kickstartProject = vi.fn().mockResolvedValue(kickstarted);
+    const saveNotes = vi.fn().mockResolvedValue({
+      content: "自定义 B 站标题与简介",
+      notes_relpath: "notes.md",
+      updated_at: "2026-12-23T09:12:00Z",
+    });
+
+    const api = createStubApi({
+      listProjects: vi.fn().mockResolvedValue({ items: [analyzed], total: 1 }),
+      getLlmConfig: vi.fn().mockResolvedValue({
+        configured: false,
+        base_url: "",
+        model: "",
+        auto_kickstart: false,
+        timeout_sec: 30,
+        has_api_key: false,
+        api_key_masked: null,
+      }),
+      updateLlmConfig,
+      testLlmConnection,
+      kickstartProject,
+      getNotes: vi
+        .fn()
+        .mockResolvedValueOnce({ content: "", notes_relpath: "notes.md", updated_at: null })
+        .mockResolvedValue({
+          content: "# 宣发灵感笔记\n- 【音乐可视化】A Place Of Our Own",
+          notes_relpath: "notes.md",
+          updated_at: "2026-12-23T09:10:00Z",
+        }),
+      saveNotes,
+    });
+
+    render(<App api={api} />);
+
+    expect(await screen.findByText(/AI 未配置（纯手动模式 100% 可用）/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /AI 模型设置/i }));
+    await user.type(screen.getByLabelText(/LLM Base URL/i), "https://api.deepseek.com/v1");
+    await user.type(screen.getByLabelText(/LLM 模型名称/i), "deepseek-chat");
+    await user.type(screen.getByLabelText(/LLM API Key/i), "sk-secret-9876");
+    await user.click(screen.getByRole("button", { name: /保存模型配置/i }));
+
+    await waitFor(() => {
+      expect(updateLlmConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          base_url: "https://api.deepseek.com/v1",
+          model: "deepseek-chat",
+          api_key: "sk-secret-9876",
+        }),
+      );
+    });
+    expect(await screen.findByText(/AI 模型已连接：deepseek-chat/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /测试连通性/i }));
+    expect(await screen.findByText(/连通性正常/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /运行 AI 智能起手/i }));
+    await waitFor(() => {
+      expect(kickstartProject).toHaveBeenCalledWith(analyzed.project_id);
+    });
+    expect(await screen.findByText(/当前模板：anime-ambient/i)).toBeInTheDocument();
+    expect(screen.getByText(/夜景氛围曲风推荐插画氛围光效模板/i)).toBeInTheDocument();
+
+    const notesBox = screen.getByLabelText(/宣发灵感笔记内容/i);
+    await user.clear(notesBox);
+    await user.type(notesBox, "自定义 B 站标题与简介");
+    await user.click(screen.getByRole("button", { name: /保存灵感笔记/i }));
+
+    await waitFor(() => {
+      expect(saveNotes).toHaveBeenCalledWith(analyzed.project_id, "自定义 B 站标题与简介");
+    });
+
+    // Can collapse/ignore PublishingNotes without blocking anything
+    await user.click(screen.getByRole("button", { name: /忽略 \/ 收起/i }));
+    expect(screen.queryByLabelText(/宣发灵感笔记内容/i)).not.toBeInTheDocument();
+  });
+
+  it("stays 100% manually usable when LLM key is unconfigured or LLM config fails", async () => {
+    const user = userEvent.setup();
+    const analyzed = buildAnalyzedNoCoverProject();
+    const updated: SongProject = {
+      ...analyzed,
+      version: 3,
+      name: "Manual Override Title",
+      track: {
+        ...analyzed.track,
+        title: "Manual Override Title",
+        metadata_source: "manual",
+      },
+    };
+    const updateProject = vi.fn().mockResolvedValue(updated);
+
+    const api = createStubApi({
+      listProjects: vi.fn().mockResolvedValue({ items: [analyzed], total: 1 }),
+      getLlmConfig: vi.fn().mockRejectedValue(new Error("LLM config unavailable")),
+      updateProject,
+    });
+
+    render(<App api={api} />);
+
+    const titleInput = await screen.findByLabelText(/曲目名称/i);
+    expect(screen.getByText(/AI 未配置（纯手动模式 100% 可用）/i)).toBeInTheDocument();
+    await user.clear(titleInput);
+    await user.type(titleInput, "Manual Override Title");
+    await user.click(screen.getByRole("button", { name: /保存曲目信息/i }));
+
+    await waitFor(() => {
+      expect(updateProject).toHaveBeenCalledWith(
+        analyzed.project_id,
+        expect.objectContaining({
+          track: expect.objectContaining({ title: "Manual Override Title" }),
+        }),
+      );
+    });
+  });
 });
