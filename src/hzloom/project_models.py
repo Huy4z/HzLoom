@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from hzloom.models import ClimaxWindow, HexColor
+from hzloom.visual_components import VisualComponents
 
 ProjectStatus = Literal[
     "draft",
@@ -101,8 +102,48 @@ class ProjectPipelineSteps(BaseModel):
 
     upload: StepStatus = "pending"
     analyze: StepStatus = "pending"
+    ai_kickstart: StepStatus = "pending"
     preview: StepStatus = "pending"
     render: StepStatus = "pending"
+
+
+LogLevel = Literal["info", "warning", "error"]
+AiKickstartStatus = Literal["not_run", "applied", "fallback", "skipped"]
+AiKickstartSource = Literal["none", "llm", "deterministic_fallback"]
+
+
+class PipelineLogEntry(BaseModel):
+    """Structured pipeline execution log entry surfaced in the workbench."""
+
+    timestamp: datetime = Field(default_factory=utc_now)
+    step: str = Field(min_length=1, max_length=64)
+    level: LogLevel = "info"
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class AiKickstartState(BaseModel):
+    """Outcome metadata for the optional AI kickstart step."""
+
+    status: AiKickstartStatus = "not_run"
+    source: AiKickstartSource = "none"
+    rationale: str = ""
+    model: str | None = None
+    warning: str | None = None
+    updated_at: datetime | None = None
+
+
+class PublishingNotesResponse(BaseModel):
+    """Free-form PublishingNotes (`notes.md`) response with zero rigid validation."""
+
+    content: str = ""
+    notes_relpath: str = "notes.md"
+    updated_at: datetime | None = None
+
+
+class UpdatePublishingNotesRequest(BaseModel):
+    """Free-form PublishingNotes update payload (empty text is valid)."""
+
+    content: str = Field(default="", max_length=100_000)
 
 
 class EscapeHatchState(BaseModel):
@@ -124,11 +165,15 @@ class SongProject(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
     archived: bool = False
     template_id: str = "cyber-hud"
+    visual_components: VisualComponents | None = None
+    recommended_preview_window: ClimaxWindow | None = None
     track: ProjectTrackInfo = Field(default_factory=ProjectTrackInfo)
     assets: ProjectAssets = Field(default_factory=ProjectAssets)
     audio_overview: AudioOverview | None = None
     audio_features_relpath: str | None = None
     steps: ProjectPipelineSteps = Field(default_factory=ProjectPipelineSteps)
+    ai_kickstart: AiKickstartState = Field(default_factory=AiKickstartState)
+    pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
     escape_hatch: EscapeHatchState = Field(default_factory=EscapeHatchState)
     notes_relpath: str = "notes.md"
 

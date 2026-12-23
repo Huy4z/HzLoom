@@ -10,7 +10,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from hzloom.ai_agent import run_ai_kickstart
 from hzloom.audio import analyze_audio, extract_cover_palette
+from hzloom.llm_gateway import LlmGateway, OpenAICompatibleGateway
+from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_assets import (
     MediaValidationError,
     apply_original_filename_metadata,
@@ -24,8 +27,10 @@ from hzloom.models import AudioFeatures
 from hzloom.project_models import (
     AudioOverview,
     CreateProjectRequest,
+    PipelineLogEntry,
     ProjectStatus,
     ProjectTrackInfo,
+    PublishingNotesResponse,
     SongProject,
     UpdateProjectRequest,
     utc_now,
@@ -94,9 +99,15 @@ class ProjectService:
         store: ProjectStore,
         *,
         analyzer: AudioAnalyzer | None = None,
+        llm_settings_store: FilesystemLlmSettingsStore | None = None,
+        llm_gateway: LlmGateway | None = None,
+        templates_root: str | Path | None = None,
     ) -> None:
         self._store = store
         self._analyzer: AudioAnalyzer = analyzer or analyze_audio
+        self._llm_settings_store = llm_settings_store
+        self._llm_gateway: LlmGateway = llm_gateway or OpenAICompatibleGateway()
+        self._templates_root = templates_root
 
     def _stage_asset_replacement(
         self,
@@ -415,7 +426,7 @@ class ProjectService:
         done_steps = latest.steps.model_copy(
             update={"upload": "completed", "analyze": "completed"}
         )
-        return self._store.save(
+        saved = self._store.save(
             latest.model_copy(
                 update={
                     "archived": False,
@@ -424,9 +435,80 @@ class ProjectService:
                     "track": track_info,
                     "audio_overview": overview,
                     "audio_features_relpath": features_relpath,
+                    "recommended_preview_window": overview.climax.model_copy(deep=True),
                     "steps": done_steps,
                 }
             )
+        )
+        if self._llm_settings_store is not None:
+            public_cfg = self._llm_settings_store.get_public_view()
+            if public_cfg.auto_kickstart and public_cfg.configured:
+                return self.kickstart_project(project_id)
+        return saved
+
+    def kickstart_project(self, project_id: str) -> SongProject:
+        """Run optional AI kickstart with strict Pydantic validation and deterministic fallback."""
+        project = self._store.get(project_id)
+        if project.audio_overview is None:
+            raise MediaValidationError("Run audio analysis before triggering AI kickstart")
+        if self._llm_settings_store is None:
+            raise MediaValidationError("LLM settings store is not configured")
+
+        outcome = run_ai_kickstart(
+            project,
+            settings_store=self._llm_settings_store,
+            gateway=self._llm_gateway,
+            templates_root=self._templates_root,
+        )
+        notes_relpath = self._store.save_notes(project_id, outcome.notes_markdown)
+
+        latest = self._store.get(project_id)
+        next_track = latest.track.model_copy(
+            update={
+                "title": outcome.track_title,
+                "artist": outcome.track_artist,
+                "genre": outcome.track_genre,
+            }
+        )
+        next_name = latest.name
+        if latest.name == "Untitled Track" and outcome.track_title:
+            next_name = outcome.track_title
+
+        next_steps = latest.steps.model_copy(update={"ai_kickstart": "completed"})
+        next_logs: list[PipelineLogEntry] = [*latest.pipeline_logs, outcome.log_entry][-50:]
+
+        return self._store.save(
+            latest.model_copy(
+                update={
+                    "name": next_name,
+                    "template_id": outcome.template_id,
+                    "visual_components": outcome.visual_components,
+                    "recommended_preview_window": outcome.recommended_preview_window,
+                    "track": next_track,
+                    "steps": next_steps,
+                    "ai_kickstart": outcome.state,
+                    "pipeline_logs": next_logs,
+                    "notes_relpath": notes_relpath,
+                }
+            )
+        )
+
+    def get_notes(self, project_id: str) -> PublishingNotesResponse:
+        project = self._store.get(project_id)
+        content = self._store.load_notes(project_id)
+        return PublishingNotesResponse(
+            content=content,
+            notes_relpath=project.notes_relpath,
+            updated_at=project.updated_at if content else None,
+        )
+
+    def save_notes(self, project_id: str, content: str) -> PublishingNotesResponse:
+        project = self._store.get(project_id)
+        relpath = self._store.save_notes(project_id, content)
+        return PublishingNotesResponse(
+            content=content,
+            notes_relpath=relpath,
+            updated_at=utc_now() if content or project.notes_relpath else None,
         )
 
     def get_audio_features(self, project_id: str) -> AudioFeatures:

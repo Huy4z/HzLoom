@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",
+    "httpx>=0.28.0",
     "librosa>=0.10.2",
     "mutagen>=1.47.0",
     "numpy>=2.0.0",
