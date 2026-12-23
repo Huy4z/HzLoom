@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from hzloom.ai_agent import run_ai_kickstart
+from hzloom.ai_agent import run_ai_kickstart, run_ai_tune
 from hzloom.audio import analyze_audio, extract_cover_palette
 from hzloom.llm_gateway import LlmGateway, OpenAICompatibleGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
@@ -25,9 +25,13 @@ from hzloom.media_assets import (
 )
 from hzloom.models import AudioFeatures
 from hzloom.project_models import (
+    AiTuneResponse,
+    AiTuneSnapshot,
+    AiTuneUndoResponse,
     AudioOverview,
     CreateProjectRequest,
     PipelineLogEntry,
+    ProjectDetailResponse,
     ProjectStatus,
     ProjectTrackInfo,
     PublishingNotesResponse,
@@ -524,6 +528,126 @@ class ProjectService:
             content=content,
             notes_relpath=relpath,
             updated_at=utc_now() if content or project.notes_relpath else None,
+        )
+
+    def tune_project(self, project_id: str, instruction: str) -> AiTuneResponse:
+        """Apply a strictly validated natural language parameter patch to a SongProject."""
+        project = self._store.get(project_id)
+        if self._llm_settings_store is None:
+            return AiTuneResponse(
+                status="unconfigured",
+                applied=False,
+                message="未配置 LLM 设置存储，暂无法使用自然语言调参。",
+                can_undo=project.last_ai_tune_snapshot is not None,
+                suggest_preview=False,
+                project=ProjectDetailResponse.from_project(project),
+            )
+
+        outcome = run_ai_tune(
+            project,
+            instruction,
+            settings_store=self._llm_settings_store,
+            gateway=self._llm_gateway,
+            templates_root=self._templates_root,
+        )
+        if not outcome.applied or outcome.visual_components is None:
+            return AiTuneResponse(
+                status=outcome.status,
+                applied=False,
+                message=outcome.message,
+                patch={},
+                changed_fields=[],
+                can_undo=project.last_ai_tune_snapshot is not None,
+                suggest_preview=False,
+                project=ProjectDetailResponse.from_project(project),
+            )
+
+        latest = self._store.get(project_id)
+        snapshot = AiTuneSnapshot(
+            template_id=latest.template_id,
+            visual_components=latest.visual_components.model_copy(deep=True),
+            track=latest.track.model_copy(deep=True),
+            instruction=instruction,
+        )
+        next_track = latest.track.model_copy(
+            update={
+                "title": (
+                    outcome.track_title
+                    if outcome.track_title is not None
+                    else latest.track.title
+                ),
+                "artist": (
+                    outcome.track_artist
+                    if outcome.track_artist is not None
+                    else latest.track.artist
+                ),
+                "genre": (
+                    outcome.track_genre
+                    if outcome.track_genre is not None
+                    else latest.track.genre
+                ),
+            }
+        )
+        next_logs = (
+            [*latest.pipeline_logs, outcome.log_entry][-50:]
+            if outcome.log_entry is not None
+            else latest.pipeline_logs
+        )
+        saved = self._store.save(
+            latest.model_copy(
+                update={
+                    "template_id": outcome.template_id or latest.template_id,
+                    "visual_components": outcome.visual_components,
+                    "track": next_track,
+                    "last_ai_tune_snapshot": snapshot,
+                    "pipeline_logs": next_logs,
+                }
+            )
+        )
+        return AiTuneResponse(
+            status="applied",
+            applied=True,
+            message=outcome.message,
+            patch=outcome.patch,
+            changed_fields=outcome.changed_fields,
+            can_undo=True,
+            suggest_preview=True,
+            project=ProjectDetailResponse.from_project(saved),
+        )
+
+    def undo_ai_tune(self, project_id: str) -> AiTuneUndoResponse:
+        """Revert the most recent AI parameter tuning operation on a SongProject."""
+        project = self._store.get(project_id)
+        snapshot = project.last_ai_tune_snapshot
+        if snapshot is None:
+            return AiTuneUndoResponse(
+                reverted=False,
+                message="当前没有可撤回的 AI 调参记录。",
+                can_undo=False,
+                project=ProjectDetailResponse.from_project(project),
+            )
+
+        log_entry = PipelineLogEntry(
+            step="ai_tune",
+            level="info",
+            message="已一键撤回最近一次 AI 自然语言调参，恢复至先前参数配置。",
+        )
+        saved = self._store.save(
+            project.model_copy(
+                update={
+                    "template_id": snapshot.template_id,
+                    "visual_components": snapshot.visual_components,
+                    "track": snapshot.track,
+                    "last_ai_tune_snapshot": None,
+                    "pipeline_logs": [*project.pipeline_logs, log_entry][-50:],
+                }
+            )
+        )
+        return AiTuneUndoResponse(
+            reverted=True,
+            message="已撤回最近一次 AI 调参，组件面板与 2D 布局已恢复。",
+            can_undo=False,
+            project=ProjectDetailResponse.from_project(saved),
         )
 
     def get_audio_features(self, project_id: str) -> AudioFeatures:
