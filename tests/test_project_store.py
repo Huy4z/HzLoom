@@ -148,6 +148,39 @@ class ProjectStoreContractTests:
             store.get("arch-me")
         assert [p.project_id for p in store.list_projects(include_archived=True)] == ["keep-me"]
 
+    def test_status_archived_filter_returns_archived_projects_directly(
+        self, store: ProjectStore
+    ) -> None:
+        store.create(SongProject(project_id="live-one", name="Live"))
+        store.create(SongProject(project_id="arch-one", name="Archived"))
+        store.archive("arch-one")
+
+        archived_items = store.list_projects(status="archived")
+        assert [p.project_id for p in archived_items] == ["arch-one"]
+        assert store.count_projects(status="archived") == 1
+
+    def test_unknown_and_invalid_project_ids_raise_contract_errors(
+        self, store: ProjectStore
+    ) -> None:
+        with pytest.raises(ProjectNotFoundError):
+            store.archive("missing-id")
+        with pytest.raises(ProjectNotFoundError):
+            store.delete("missing-id")
+        with pytest.raises(ProjectNotFoundError):
+            store.save_asset_bytes("missing-id", "inputs/audio.wav", b"data")
+        with pytest.raises(ProjectNotFoundError):
+            store.resolve_asset_path("missing-id", "inputs/audio.wav")
+        with pytest.raises(ProjectNotFoundError):
+            store.save_audio_features("missing-id", _sample_audio_features())
+        with pytest.raises(ProjectNotFoundError):
+            store.load_audio_features("missing-id")
+
+        for bad_id in ("../escape", "/abs", "bad/id", ""):
+            with pytest.raises(InvalidProjectPathError):
+                store.get(bad_id)
+            with pytest.raises(InvalidProjectPathError):
+                store.delete(bad_id)
+
     def test_save_resolve_and_remove_project_assets_with_path_isolation(
         self, store: ProjectStore
     ) -> None:

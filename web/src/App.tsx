@@ -11,6 +11,8 @@ import { CreateProjectForm } from "./components/CreateProjectForm";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 
+const PAGE_SIZE = 50;
+
 interface AppProps {
   api?: ProjectApiClient;
 }
@@ -26,6 +28,7 @@ export function App({ api }: AppProps) {
   const client = useMemo(() => api ?? createHttpProjectApiClient(), [api]);
 
   const [projects, setProjects] = useState<SongProject[]>([]);
+  const [totalProjects, setTotalProjects] = useState<number>(0);
   const [activeProject, setActiveProject] = useState<SongProject | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(true);
   const [loadingList, setLoadingList] = useState<boolean>(true);
@@ -34,11 +37,15 @@ export function App({ api }: AppProps) {
 
   const selectSeqRef = useRef(0);
 
-  const refreshProjects = useCallback(async () => {
-    const res = await client.listProjects();
-    setProjects(res.items);
-    return res.items;
-  }, [client]);
+  const refreshProjects = useCallback(
+    async (limit = Math.max(PAGE_SIZE, projects.length)) => {
+      const res = await client.listProjects({ limit, offset: 0 });
+      setProjects(res.items);
+      setTotalProjects(res.total);
+      return res.items;
+    },
+    [client, projects.length],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -46,9 +53,10 @@ export function App({ api }: AppProps) {
       setLoadingList(true);
       setError(null);
       try {
-        const res = await client.listProjects();
+        const res = await client.listProjects({ limit: PAGE_SIZE, offset: 0 });
         if (cancelled) return;
         setProjects(res.items);
+        setTotalProjects(res.total);
         if (res.items.length > 0) {
           setActiveProject(res.items[0]);
           setIsCreating(false);
@@ -71,6 +79,25 @@ export function App({ api }: AppProps) {
       cancelled = true;
     };
   }, [client]);
+
+  const runProjectMutation = useCallback(
+    async (task: () => Promise<SongProject>): Promise<boolean> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const updated = await task();
+        setActiveProject(updated);
+        await refreshProjects();
+        return true;
+      } catch (err) {
+        setError(errorMessage(err));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refreshProjects],
+  );
 
   const handleSelectProject = useCallback(
     async (projectId: string) => {
@@ -98,6 +125,24 @@ export function App({ api }: AppProps) {
     [client],
   );
 
+  const handleLoadMore = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await client.listProjects({ limit: PAGE_SIZE, offset: projects.length });
+      setTotalProjects(res.total);
+      setProjects((prev) => {
+        const seen = new Set(prev.map((p) => p.project_id));
+        const extra = res.items.filter((p) => !seen.has(p.project_id));
+        return [...prev, ...extra];
+      });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [client, projects.length]);
+
   const handleCreateAndUpload = useCallback(
     async (input: {
       name?: string;
@@ -122,9 +167,14 @@ export function App({ api }: AppProps) {
       } catch (err) {
         setError(errorMessage(err));
         if (created) {
-          setActiveProject(created);
-          setIsCreating(false);
           try {
+            const latest = await client.getProject(created.project_id);
+            if (latest.assets.audio_relpath) {
+              setActiveProject(latest);
+              setIsCreating(false);
+            } else {
+              await client.deleteProject(created.project_id);
+            }
             await refreshProjects();
           } catch {
             // keep original upload/analysis error visible
@@ -138,58 +188,24 @@ export function App({ api }: AppProps) {
   );
 
   const handleUploadAssets = useCallback(
-    async (projectId: string, input: UploadAssetsInput) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const updated = await client.uploadAssets(projectId, input);
-        setActiveProject(updated);
-        await refreshProjects();
-      } catch (err) {
-        setError(errorMessage(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client, refreshProjects],
+    (projectId: string, input: UploadAssetsInput) =>
+      runProjectMutation(() => client.uploadAssets(projectId, input)),
+    [client, runProjectMutation],
   );
 
   const handleUpdateProject = useCallback(
-    async (projectId: string, patch: UpdateProjectPatch) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const updated = await client.updateProject(projectId, patch);
-        setActiveProject(updated);
-        await refreshProjects();
-      } catch (err) {
-        setError(errorMessage(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client, refreshProjects],
+    (projectId: string, patch: UpdateProjectPatch) =>
+      runProjectMutation(() => client.updateProject(projectId, patch)),
+    [client, runProjectMutation],
   );
 
   const handleReanalyze = useCallback(
-    async (projectId: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        const analyzed = await client.analyzeProject(projectId);
-        setActiveProject(analyzed);
-        await refreshProjects();
-      } catch (err) {
-        setError(errorMessage(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client, refreshProjects],
+    (projectId: string) => runProjectMutation(() => client.analyzeProject(projectId)),
+    [client, runProjectMutation],
   );
 
   const handleDeleteProject = useCallback(
-    async (projectId: string) => {
+    async (projectId: string): Promise<boolean> => {
       setBusy(true);
       setError(null);
       try {
@@ -202,8 +218,10 @@ export function App({ api }: AppProps) {
           setActiveProject(null);
           setIsCreating(true);
         }
+        return true;
       } catch (err) {
         setError(errorMessage(err));
+        return false;
       } finally {
         setBusy(false);
       }
@@ -215,15 +233,21 @@ export function App({ api }: AppProps) {
     <div className="workbench-shell">
       <ProjectSidebar
         projects={projects}
+        totalCount={totalProjects}
         activeProjectId={activeProject?.project_id ?? null}
         isCreating={isCreating}
         loadingList={loadingList}
+        busy={busy}
         onSelectNew={() => {
+          selectSeqRef.current += 1;
           setError(null);
           setIsCreating(true);
         }}
         onSelectProject={(id) => {
           void handleSelectProject(id);
+        }}
+        onLoadMore={() => {
+          void handleLoadMore();
         }}
       />
 

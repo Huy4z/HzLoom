@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from hzloom.models import ClimaxWindow, HexColor
 
@@ -145,6 +145,14 @@ class CreateProjectRequest(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     template_id: str = Field(default="cyber-hud", min_length=1, max_length=64)
 
+    @field_validator("template_id")
+    @classmethod
+    def _strip_template_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("template_id must not be blank")
+        return cleaned
+
 
 class TrackUpdatePatch(BaseModel):
     """Partial update for editable track metadata fields."""
@@ -160,6 +168,16 @@ class UpdateProjectRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     template_id: str | None = Field(default=None, min_length=1, max_length=64)
     track: TrackUpdatePatch | None = None
+
+    @field_validator("name", "template_id")
+    @classmethod
+    def _reject_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be blank")
+        return cleaned
 
 
 class ProjectAssetUrls(BaseModel):

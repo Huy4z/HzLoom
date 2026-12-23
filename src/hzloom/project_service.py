@@ -30,7 +30,7 @@ from hzloom.project_models import (
     UpdateProjectRequest,
     utc_now,
 )
-from hzloom.project_store import ProjectNotFoundError, ProjectStore
+from hzloom.project_store import ProjectStore
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
@@ -40,6 +40,10 @@ AudioAnalyzer = Callable[..., AudioFeatures]
 
 class AudioAnalysisError(RuntimeError):
     """Raised when audio probing or FFT analysis fails for an uploaded file."""
+
+
+class AssetNotFoundError(LookupError):
+    """Raised when a requested project asset or analysis artifact does not exist."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,21 @@ class ProjectService:
         self._store = store
         self._analyzer: AudioAnalyzer = analyzer or analyze_audio
 
+    def _stage_asset_replacement(
+        self,
+        project_id: str,
+        *,
+        new_relpath: str,
+        old_relpath: str | None,
+        data: bytes,
+        stale_relpaths: list[str],
+    ) -> Path:
+        """Write replacement asset first and defer old-path removal until metadata saves."""
+        saved_path = self._store.save_asset_bytes(project_id, new_relpath, data)
+        if old_relpath and old_relpath != new_relpath:
+            stale_relpaths.append(old_relpath)
+        return saved_path
+
     def create_project(self, payload: CreateProjectRequest | None = None) -> SongProject:
         req = payload or CreateProjectRequest()
         name = (req.name or "").strip() or "Untitled Track"
@@ -131,9 +150,7 @@ class ProjectService:
         project = self._store.get(project_id)
         updates: dict[str, object] = {}
         if patch.name is not None:
-            cleaned = patch.name.strip()
-            if cleaned:
-                updates["name"] = cleaned
+            updates["name"] = patch.name
         if patch.template_id is not None:
             updates["template_id"] = patch.template_id
         if patch.track is not None:
@@ -182,28 +199,40 @@ class ProjectService:
         assets = project.assets.model_copy(deep=True)
         steps = project.steps.model_copy(deep=True)
         track = project.track.model_copy(deep=True)
+        stale_relpaths: list[str] = []
         saved_audio_path: Path | None = None
         cover_changed = False
 
         if audio is not None and validated_audio is not None:
             clean_audio_name, audio_ext = validated_audio
             new_audio_relpath = f"inputs/audio{audio_ext}"
-            if assets.audio_relpath and assets.audio_relpath != new_audio_relpath:
-                self._store.remove_asset(project_id, assets.audio_relpath)
-            saved_audio_path = self._store.save_asset_bytes(
-                project_id, new_audio_relpath, audio.data
+            saved_audio_path = self._stage_asset_replacement(
+                project_id,
+                new_relpath=new_audio_relpath,
+                old_relpath=assets.audio_relpath,
+                data=audio.data,
+                stale_relpaths=stale_relpaths,
             )
             assets.audio_filename = clean_audio_name
             assets.audio_relpath = new_audio_relpath
-            track.source_filename = clean_audio_name
+            track = ProjectTrackInfo(source_filename=clean_audio_name)
             steps.upload = "completed"
+            steps.analyze = "pending"
+            steps.preview = "pending"
+            steps.render = "pending"
+            if project.audio_features_relpath:
+                stale_relpaths.append(project.audio_features_relpath)
 
         if cover is not None and validated_cover is not None:
             clean_cover_name, cover_ext = validated_cover
             new_cover_relpath = f"inputs/cover{cover_ext}"
-            if assets.cover_relpath and assets.cover_relpath != new_cover_relpath:
-                self._store.remove_asset(project_id, assets.cover_relpath)
-            self._store.save_asset_bytes(project_id, new_cover_relpath, cover.data)
+            self._stage_asset_replacement(
+                project_id,
+                new_relpath=new_cover_relpath,
+                old_relpath=assets.cover_relpath,
+                data=cover.data,
+                stale_relpaths=stale_relpaths,
+            )
             assets.cover_filename = clean_cover_name
             assets.cover_relpath = new_cover_relpath
             assets.cover_source = "uploaded"
@@ -213,9 +242,13 @@ class ProjectService:
             if embedded is not None:
                 emb_bytes, emb_ext = embedded
                 new_cover_relpath = f"inputs/cover{emb_ext}"
-                if assets.cover_relpath and assets.cover_relpath != new_cover_relpath:
-                    self._store.remove_asset(project_id, assets.cover_relpath)
-                self._store.save_asset_bytes(project_id, new_cover_relpath, emb_bytes)
+                self._stage_asset_replacement(
+                    project_id,
+                    new_relpath=new_cover_relpath,
+                    old_relpath=assets.cover_relpath,
+                    data=emb_bytes,
+                    stale_relpaths=stale_relpaths,
+                )
                 assets.cover_filename = f"embedded_cover{emb_ext}"
                 assets.cover_relpath = new_cover_relpath
                 assets.cover_source = "embedded"
@@ -223,7 +256,7 @@ class ProjectService:
                 cover_changed = True
             else:
                 if assets.cover_relpath:
-                    self._store.remove_asset(project_id, assets.cover_relpath)
+                    stale_relpaths.append(assets.cover_relpath)
                 assets.cover_filename = None
                 assets.cover_relpath = None
                 assets.cover_source = "none"
@@ -233,25 +266,27 @@ class ProjectService:
         if background is not None and validated_bg is not None:
             clean_bg_name, bg_ext = validated_bg
             new_bg_relpath = f"inputs/background{bg_ext}"
-            if assets.background_relpath and assets.background_relpath != new_bg_relpath:
-                self._store.remove_asset(project_id, assets.background_relpath)
-            self._store.save_asset_bytes(project_id, new_bg_relpath, background.data)
+            self._stage_asset_replacement(
+                project_id,
+                new_relpath=new_bg_relpath,
+                old_relpath=assets.background_relpath,
+                data=background.data,
+                stale_relpaths=stale_relpaths,
+            )
             assets.background_filename = clean_bg_name
             assets.background_relpath = new_bg_relpath
             assets.background_source = "uploaded"
         elif assets.background_source != "uploaded":
-            if assets.cover_relpath:
-                assets.background_source = "cover_reuse"
-            else:
-                assets.background_source = "none"
+            assets.background_source = "cover_reuse" if assets.cover_relpath else "none"
 
         next_status: ProjectStatus = project.status
         next_overview = project.audio_overview
+        next_features_relpath = project.audio_features_relpath
         if audio is not None:
             next_status = "assets_uploaded"
-            steps.analyze = "pending"
             next_overview = None
-        elif next_status == "draft" and assets.audio_relpath is not None:
+            next_features_relpath = None
+        elif next_status in ("draft", "archived") and assets.audio_relpath is not None:
             next_status = "assets_uploaded"
 
         # If cover updated on an already-analyzed project, refresh cover_palette immediately.
@@ -273,14 +308,19 @@ class ProjectService:
         saved = self._store.save(
             project.model_copy(
                 update={
+                    "archived": False,
                     "assets": assets,
                     "steps": steps,
                     "track": track,
                     "status": next_status,
                     "audio_overview": next_overview,
+                    "audio_features_relpath": next_features_relpath,
                 }
             )
         )
+
+        for stale in stale_relpaths:
+            self._store.remove_asset(project_id, stale)
 
         if auto_analyze and audio is not None and saved.assets.audio_relpath is not None:
             return self.analyze_project(project_id)
@@ -299,11 +339,10 @@ class ProjectService:
         if not project.assets.audio_relpath:
             raise MediaValidationError("Upload an audio file before running audio analysis")
 
-        audio_path = self._store.resolve_asset_path(project_id, project.assets.audio_relpath)
+        audio_relpath = project.assets.audio_relpath
+        audio_path = self._store.resolve_asset_path(project_id, audio_relpath)
         if not audio_path.is_file():
-            raise MediaValidationError(
-                f"Stored audio file is missing: {project.assets.audio_relpath}"
-            )
+            raise MediaValidationError(f"Stored audio file is missing: {audio_relpath}")
 
         cover_path: Path | None = None
         if project.assets.cover_relpath:
@@ -320,38 +359,66 @@ class ProjectService:
                 cover_path=cover_path,
             )
         except Exception as exc:
-            failed_steps = project.steps.model_copy(update={"analyze": "failed"})
-            self._store.save(project.model_copy(update={"steps": failed_steps}))
+            latest_on_err = self._store.get(project_id)
+            failed_steps = latest_on_err.steps.model_copy(update={"analyze": "failed"})
+            self._store.save(latest_on_err.model_copy(update={"steps": failed_steps}))
             raise AudioAnalysisError(f"Audio analysis failed: {exc}") from exc
 
-        original_name = project.assets.audio_filename or audio_path.name
+        # Reload latest snapshot so concurrent cover/background/metadata updates are preserved.
+        latest = self._store.get(project_id)
+        original_name = latest.assets.audio_filename or audio_path.name
         features = apply_original_filename_metadata(raw_features, audio_path, original_name)
+
+        # Refresh palette if cover changed while analysis was in flight.
+        if (
+            latest.assets.cover_relpath
+            and latest.assets.cover_relpath != project.assets.cover_relpath
+        ):
+            fresh_cover = self._store.resolve_asset_path(project_id, latest.assets.cover_relpath)
+            if fresh_cover.is_file():
+                features = features.model_copy(
+                    update={"cover_palette": extract_cover_palette(fresh_cover)}
+                )
 
         features_relpath = self._store.save_audio_features(project_id, features)
         overview = _build_audio_overview(features)
         meta = features.metadata
-        track_info = ProjectTrackInfo(
-            title=meta.title,
-            artist=meta.artist,
-            genre=meta.genre,
-            duration_sec=meta.duration_sec,
-            sample_rate=meta.sample_rate,
-            channels=meta.channels,
-            has_embedded_cover=meta.has_embedded_cover
-            or project.assets.cover_source == "embedded",
-            source_filename=meta.source_filename,
-            metadata_source=meta.metadata_source,
-        )
-        next_name = project.name
-        if project.name == "Untitled Track" and meta.title:
-            next_name = meta.title
+        has_extractable_embedded_cover = latest.assets.cover_source == "embedded"
 
-        done_steps = project.steps.model_copy(
+        if latest.track.metadata_source == "manual":
+            track_info = latest.track.model_copy(
+                update={
+                    "duration_sec": meta.duration_sec,
+                    "sample_rate": meta.sample_rate,
+                    "channels": meta.channels,
+                    "has_embedded_cover": has_extractable_embedded_cover,
+                    "source_filename": meta.source_filename,
+                }
+            )
+        else:
+            track_info = ProjectTrackInfo(
+                title=meta.title,
+                artist=meta.artist,
+                genre=meta.genre,
+                duration_sec=meta.duration_sec,
+                sample_rate=meta.sample_rate,
+                channels=meta.channels,
+                has_embedded_cover=has_extractable_embedded_cover,
+                source_filename=meta.source_filename,
+                metadata_source=meta.metadata_source,
+            )
+
+        next_name = latest.name
+        if latest.name == "Untitled Track" and track_info.title:
+            next_name = track_info.title
+
+        done_steps = latest.steps.model_copy(
             update={"upload": "completed", "analyze": "completed"}
         )
         return self._store.save(
-            project.model_copy(
+            latest.model_copy(
                 update={
+                    "archived": False,
                     "name": next_name,
                     "status": "analyzed",
                     "track": track_info,
@@ -363,10 +430,12 @@ class ProjectService:
         )
 
     def get_audio_features(self, project_id: str) -> AudioFeatures:
-        self._store.get(project_id)
+        project = self._store.get(project_id)
+        if not project.audio_features_relpath:
+            raise AssetNotFoundError(f"Audio features not yet analyzed for project: {project_id}")
         features = self._store.load_audio_features(project_id)
         if features is None:
-            raise ProjectNotFoundError(f"Audio features not yet analyzed for project: {project_id}")
+            raise AssetNotFoundError(f"Audio features missing for project: {project_id}")
         return features
 
     def resolve_asset_file(self, project_id: str, asset_kind: AssetKind) -> tuple[Path, str]:
@@ -379,10 +448,10 @@ class ProjectService:
         }
         relpath = relpath_map[asset_kind]
         if not relpath:
-            raise ProjectNotFoundError(f"Asset {asset_kind!r} not found for project: {project_id}")
+            raise AssetNotFoundError(f"Asset {asset_kind!r} not found for project: {project_id}")
         path = self._store.resolve_asset_path(project_id, relpath)
         if not path.is_file():
-            raise ProjectNotFoundError(f"Asset file missing on disk: {relpath}")
+            raise AssetNotFoundError(f"Asset file missing on disk: {relpath}")
         return path, guess_media_type(path)
 
     def archive_project(self, project_id: str) -> SongProject:

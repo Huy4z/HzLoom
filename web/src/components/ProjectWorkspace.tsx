@@ -1,6 +1,12 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 
-import type { SongProject, UpdateProjectPatch, UploadAssetsInput } from "../api/projects";
+import {
+  AUDIO_ACCEPT,
+  IMAGE_ACCEPT,
+  type SongProject,
+  type UpdateProjectPatch,
+  type UploadAssetsInput,
+} from "../api/projects";
 import {
   formatBackgroundSource,
   formatCoverSource,
@@ -14,10 +20,10 @@ import { EnergyTimeline } from "./EnergyTimeline";
 interface ProjectWorkspaceProps {
   project: SongProject;
   busy: boolean;
-  onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<void>;
-  onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<void>;
-  onReanalyze: (projectId: string) => Promise<void>;
-  onDeleteProject: (projectId: string) => Promise<void>;
+  onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<boolean>;
+  onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<boolean>;
+  onReanalyze: (projectId: string) => Promise<boolean>;
+  onDeleteProject: (projectId: string) => Promise<boolean>;
 }
 
 export function ProjectWorkspace({
@@ -32,72 +38,98 @@ export function ProjectWorkspace({
   const [artist, setArtist] = useState(project.track.artist);
   const [genre, setGenre] = useState(project.track.genre || "Electronic");
   const [savedNotice, setSavedNotice] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
     setTitle(project.track.title || project.name);
     setArtist(project.track.artist);
     setGenre(project.track.genre || "Electronic");
     setSavedNotice(false);
+    setConfirmingDelete(false);
   }, [project.project_id, project.version, project.name, project.track]);
 
-  async function handleQuickCoverChange(event: ChangeEvent<HTMLInputElement>) {
+  async function handleFileSelection(
+    event: ChangeEvent<HTMLInputElement>,
+    buildPayload: (file: File) => UploadAssetsInput,
+  ) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    await onUploadAssets(project.project_id, { cover: file, autoAnalyze: false });
-  }
-
-  async function handleQuickBackgroundChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    await onUploadAssets(project.project_id, { background: file, autoAnalyze: false });
-  }
-
-  async function handleReplaceAudioChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    await onUploadAssets(project.project_id, { audio: file, autoAnalyze: true });
+    await onUploadAssets(project.project_id, buildPayload(file));
   }
 
   async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onUpdateProject(project.project_id, {
-      name: title.trim() || project.name,
+    const cleanedTitle = title.trim();
+    const shouldSyncProjectName =
+      Boolean(cleanedTitle) &&
+      (project.name === "Untitled Track" || project.name === project.track.title);
+    const patch: UpdateProjectPatch = {
+      ...(shouldSyncProjectName ? { name: cleanedTitle } : {}),
       track: {
-        title: title.trim(),
+        title: cleanedTitle,
         artist: artist.trim(),
         genre: genre.trim() || "Electronic",
       },
-    });
-    setSavedNotice(true);
+    };
+    const ok = await onUpdateProject(project.project_id, patch);
+    setSavedNotice(ok);
   }
 
   const overview = project.audio_overview;
+  const headingName =
+    project.name && project.name !== "Untitled Track"
+      ? project.name
+      : project.track.title || project.name;
 
   return (
     <>
       <section className="card">
         <div className="card__header">
           <div>
-            <h2 className="card__title">{project.track.title || project.name}</h2>
+            <h2 className="card__title">{headingName}</h2>
             <p className="card__subtitle">
-              工程 ID：<code>{project.project_id}</code> · 目录：
-              <code>projects/{project.project_id}/</code>
+              工程 ID：<code>{project.project_id}</code>
+              {project.track.title && project.track.title !== headingName && (
+                <>
+                  {" "}
+                  · 识别曲名：<span>{project.track.title}</span>
+                </>
+              )}
             </p>
           </div>
           <div className="actions-row">
             <span className="pill pill--ok">{formatProjectStatus(project.status)}</span>
             <span className="pill">{formatMetadataSource(project.track.metadata_source)}</span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--danger"
-              onClick={() => onDeleteProject(project.project_id)}
-              disabled={busy}
-            >
-              删除工程
-            </button>
+            {confirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--danger"
+                  onClick={() => void onDeleteProject(project.project_id)}
+                  disabled={busy}
+                >
+                  确认删除
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={busy}
+                >
+                  取消
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--ghost btn--danger"
+                onClick={() => setConfirmingDelete(true)}
+                disabled={busy}
+              >
+                删除工程
+              </button>
+            )}
           </div>
         </div>
 
@@ -107,13 +139,15 @@ export function ProjectWorkspace({
               {project.cover_reminder_message ||
                 "未检测到音频内嵌封面，渲染将默认使用简约音乐图标占位；建议上传封面图。"}
             </span>
-            <label className="upload-trigger">
+            <label className={`upload-trigger ${busy ? "btn--disabled" : ""}`}>
               <span>立即补充封面图</span>
               <input
                 type="file"
                 aria-label="立即补充封面图"
-                accept=".png,.jpg,.jpeg,.webp,image/*"
-                onChange={handleQuickCoverChange}
+                accept={IMAGE_ACCEPT}
+                onChange={(e) =>
+                  void handleFileSelection(e, (file) => ({ cover: file, autoAnalyze: false }))
+                }
                 disabled={busy}
               />
             </label>
@@ -123,7 +157,7 @@ export function ProjectWorkspace({
         <div className="assets-stage">
           <div className="cover-preview">
             {project.asset_urls.cover ? (
-              <img src={project.asset_urls.cover} alt={`${project.name} 专辑封面`} />
+              <img src={project.asset_urls.cover} alt={`${headingName} 专辑封面`} />
             ) : (
               <DefaultMusicIcon size="lg" testId="default-music-icon" />
             )}
@@ -162,39 +196,48 @@ export function ProjectWorkspace({
               )}
 
               <div className="actions-row">
-                <label className="btn btn--ghost">
+                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
                   <span>{project.assets.cover_relpath ? "替换封面图" : "上传封面图"}</span>
                   <input
                     type="file"
+                    className="sr-only-input"
                     aria-label="替换封面图"
-                    accept=".png,.jpg,.jpeg,.webp,image/*"
-                    onChange={handleQuickCoverChange}
+                    accept={IMAGE_ACCEPT}
+                    onChange={(e) =>
+                      void handleFileSelection(e, (file) => ({ cover: file, autoAnalyze: false }))
+                    }
                     disabled={busy}
-                    hidden
                   />
                 </label>
 
-                <label className="btn btn--ghost">
+                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
                   <span>{project.assets.background_relpath ? "替换背景图" : "上传独立背景图"}</span>
                   <input
                     type="file"
+                    className="sr-only-input"
                     aria-label="上传独立背景图"
-                    accept=".png,.jpg,.jpeg,.webp,image/*"
-                    onChange={handleQuickBackgroundChange}
+                    accept={IMAGE_ACCEPT}
+                    onChange={(e) =>
+                      void handleFileSelection(e, (file) => ({
+                        background: file,
+                        autoAnalyze: false,
+                      }))
+                    }
                     disabled={busy}
-                    hidden
                   />
                 </label>
 
-                <label className="btn btn--ghost">
+                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
                   <span>替换原曲音频</span>
                   <input
                     type="file"
+                    className="sr-only-input"
                     aria-label="替换原曲音频"
-                    accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*"
-                    onChange={handleReplaceAudioChange}
+                    accept={AUDIO_ACCEPT}
+                    onChange={(e) =>
+                      void handleFileSelection(e, (file) => ({ audio: file, autoAnalyze: true }))
+                    }
                     disabled={busy}
-                    hidden
                   />
                 </label>
               </div>
@@ -224,7 +267,7 @@ export function ProjectWorkspace({
             <button
               type="button"
               className="btn btn--ghost"
-              onClick={() => onReanalyze(project.project_id)}
+              onClick={() => void onReanalyze(project.project_id)}
               disabled={busy}
             >
               {busy ? "分析中..." : "重新分析音频"}

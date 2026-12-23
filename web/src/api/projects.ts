@@ -11,6 +11,9 @@ export type CoverSource = "none" | "uploaded" | "embedded";
 export type BackgroundSource = "none" | "uploaded" | "cover_reuse";
 export type MetadataSource = "tags" | "filename_fallback" | "manual";
 
+export const AUDIO_ACCEPT = ".wav,.mp3,.flac,.m4a,.ogg,audio/*";
+export const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,image/*";
+
 export interface ProjectTrackInfo {
   title: string;
   artist: string;
@@ -64,6 +67,11 @@ export interface ProjectPipelineSteps {
   render: StepStatus;
 }
 
+export interface EscapeHatchState {
+  scene_blend_relpath: string | null;
+  is_custom_edited: boolean;
+}
+
 export interface ProjectAssetUrls {
   audio: string | null;
   cover: string | null;
@@ -86,6 +94,7 @@ export interface SongProject {
   audio_overview: AudioOverview | null;
   audio_features_relpath: string | null;
   steps: ProjectPipelineSteps;
+  escape_hatch?: EscapeHatchState;
   notes_relpath: string;
   effective_background_relpath: string | null;
   uses_default_music_icon: boolean;
@@ -97,6 +106,11 @@ export interface SongProject {
 export interface ProjectListResponse {
   items: SongProject[];
   total: number;
+}
+
+export interface ListProjectsParams {
+  limit?: number;
+  offset?: number;
 }
 
 export interface CreateProjectInput {
@@ -122,7 +136,7 @@ export interface UploadAssetsInput {
 }
 
 export interface ProjectApiClient {
-  listProjects: () => Promise<ProjectListResponse>;
+  listProjects: (params?: ListProjectsParams) => Promise<ProjectListResponse>;
   createProject: (input?: CreateProjectInput) => Promise<SongProject>;
   getProject: (projectId: string) => Promise<SongProject>;
   updateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<SongProject>;
@@ -131,13 +145,36 @@ export interface ProjectApiClient {
   deleteProject: (projectId: string) => Promise<void>;
 }
 
+export function formatApiErrorDetail(detail: unknown): string | null {
+  if (typeof detail === "string" && detail.trim()) {
+    return detail.trim();
+  }
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((entry) => {
+        if (typeof entry === "string") return entry;
+        if (entry && typeof entry === "object" && "msg" in entry) {
+          const msg = (entry as { msg?: unknown }).msg;
+          if (typeof msg === "string") return msg;
+        }
+        return null;
+      })
+      .filter((item): item is string => Boolean(item));
+    if (parts.length > 0) {
+      return parts.join("; ");
+    }
+  }
+  return null;
+}
+
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `请求失败 (${response.status})`;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) {
-        message = body.detail;
+      const body = (await response.json()) as { detail?: unknown };
+      const parsed = formatApiErrorDetail(body.detail);
+      if (parsed) {
+        message = parsed;
       }
     } catch {
       // ignore non-JSON error body
@@ -151,8 +188,16 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
   const url = (path: string) => `${baseUrl}${path}`;
 
   return {
-    async listProjects() {
-      const res = await fetch(url("/api/projects"));
+    async listProjects(params) {
+      const search = new URLSearchParams();
+      if (params?.limit !== undefined) {
+        search.set("limit", String(params.limit));
+      }
+      if (params?.offset !== undefined) {
+        search.set("offset", String(params.offset));
+      }
+      const query = search.toString();
+      const res = await fetch(url(query ? `/api/projects?${query}` : "/api/projects"));
       return parseJsonOrThrow<ProjectListResponse>(res);
     },
 

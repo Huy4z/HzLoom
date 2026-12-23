@@ -56,7 +56,7 @@ def validate_audio_upload(filename: str | None, data: bytes) -> tuple[str, str]:
 
 
 def validate_image_upload(filename: str | None, data: bytes) -> tuple[str, str]:
-    """Validate image upload extension and verify decodability via Pillow."""
+    """Validate image upload extension and Pillow format; return (clean_name, canonical_ext)."""
     clean_name = sanitize_original_filename(filename, "image.png")
     ext = Path(clean_name).suffix.lower()
     if ext not in SUPPORTED_IMAGE_EXTENSIONS:
@@ -68,10 +68,16 @@ def validate_image_upload(filename: str | None, data: bytes) -> tuple[str, str]:
         raise MediaValidationError("Uploaded image file is empty")
     try:
         with Image.open(io.BytesIO(data)) as img:
+            fmt = (img.format or "").upper()
             img.verify()
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise MediaValidationError(f"Invalid or corrupted image file: {clean_name}") from exc
-    return clean_name, ext
+    canonical_ext = _FORMAT_TO_EXT.get(fmt)
+    if canonical_ext is None:
+        raise MediaValidationError(
+            f"Unsupported decoded image format {fmt or '(unknown)'!r}; allowed: PNG, JPEG, WEBP"
+        )
+    return clean_name, canonical_ext
 
 
 def guess_media_type(path: Path) -> str:
@@ -163,7 +169,11 @@ def _validate_extracted_cover(
             img.verify()
     except (UnidentifiedImageError, OSError, ValueError):
         return None
-    ext = _FORMAT_TO_EXT.get(fmt) or _MIME_TO_EXT.get((mime_hint or "").lower(), ".png")
+    ext = _FORMAT_TO_EXT.get(fmt)
+    if ext is None:
+        ext = _MIME_TO_EXT.get((mime_hint or "").lower())
+    if ext is None:
+        return None
     return raw_bytes, ext
 
 
@@ -176,31 +186,36 @@ def extract_embedded_cover_bytes(audio_path: Path) -> tuple[bytes, str] | None:
     if mfile is None:
         return None
 
-    # 1. FLAC pictures
+    # 1. FLAC pictures (prefer Front Cover type == 3)
     pictures = getattr(mfile, "pictures", None)
     if pictures:
-        front = next((p for p in pictures if getattr(p, "type", None) == 3), pictures[0])
-        result = _validate_extracted_cover(
-            getattr(front, "data", b""), getattr(front, "mime", None)
+        ordered_pics = sorted(
+            pictures, key=lambda p: 0 if getattr(p, "type", None) == 3 else 1
         )
-        if result is not None:
-            return result
+        for pic in ordered_pics:
+            result = _validate_extracted_cover(
+                getattr(pic, "data", b""), getattr(pic, "mime", None)
+            )
+            if result is not None:
+                return result
 
     tags = getattr(mfile, "tags", None)
     if not tags:
         return None
 
-    # 2. ID3 APIC frames (MP3)
+    # 2. ID3 APIC frames (MP3, prefer Front Cover type == 3)
     try:
-        for key in list(tags.keys()):
-            if str(key).startswith("APIC"):
-                frame = tags.get(key)
-                data = getattr(frame, "data", None)
-                mime = getattr(frame, "mime", None)
-                if isinstance(data, bytes):
-                    result = _validate_extracted_cover(data, mime)
-                    if result is not None:
-                        return result
+        apic_frames = [
+            tags.get(key) for key in list(tags.keys()) if str(key).startswith("APIC")
+        ]
+        apic_frames.sort(key=lambda f: 0 if getattr(f, "type", None) == 3 else 1)
+        for frame in apic_frames:
+            data = getattr(frame, "data", None)
+            mime = getattr(frame, "mime", None)
+            if isinstance(data, bytes):
+                result = _validate_extracted_cover(data, mime)
+                if result is not None:
+                    return result
     except Exception:
         pass
 
@@ -208,10 +223,10 @@ def extract_embedded_cover_bytes(audio_path: Path) -> tuple[bytes, str] | None:
     try:
         covr = tags.get("covr")
         if covr and isinstance(covr, list):
-            raw = bytes(covr[0])
-            result = _validate_extracted_cover(raw)
-            if result is not None:
-                return result
+            for entry in covr:
+                result = _validate_extracted_cover(bytes(entry))
+                if result is not None:
+                    return result
     except Exception:
         pass
 
@@ -219,11 +234,12 @@ def extract_embedded_cover_bytes(audio_path: Path) -> tuple[bytes, str] | None:
     try:
         raw_blocks = tags.get("METADATA_BLOCK_PICTURE") or tags.get("metadata_block_picture")
         if raw_blocks and isinstance(raw_blocks, list):
-            decoded = base64.b64decode(raw_blocks[0])
-            pic = Picture(decoded)
-            result = _validate_extracted_cover(pic.data, pic.mime)
-            if result is not None:
-                return result
+            for block in raw_blocks:
+                decoded = base64.b64decode(block)
+                pic = Picture(decoded)
+                result = _validate_extracted_cover(pic.data, pic.mime)
+                if result is not None:
+                    return result
     except Exception:
         pass
 

@@ -2,7 +2,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ProjectApiClient, SongProject } from "./api/projects";
+import {
+  formatApiErrorDetail,
+  type ProjectApiClient,
+  type SongProject,
+} from "./api/projects";
 import { App } from "./App";
 
 function buildProject(overrides: Partial<SongProject> = {}): SongProject {
@@ -377,5 +381,108 @@ describe("HzLoom Web Workbench", () => {
     });
 
     expect(await screen.findByText(/手动编辑/)).toBeInTheDocument();
+  });
+
+  it("does not show saved badge when metadata update fails and formats FastAPI 422 array errors", async () => {
+    const user = userEvent.setup();
+    const analyzed = buildAnalyzedNoCoverProject();
+    const api = createStubApi({
+      listProjects: vi.fn().mockResolvedValue({ items: [analyzed], total: 1 }),
+      updateProject: vi.fn().mockRejectedValue(new Error("Field must not be blank")),
+    });
+
+    render(<App api={api} />);
+
+    await screen.findByLabelText(/曲目名称/i);
+    await user.click(screen.getByRole("button", { name: /保存曲目信息/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Field must not be blank/);
+    expect(screen.queryByText("已保存")).not.toBeInTheDocument();
+
+    expect(
+      formatApiErrorDetail([
+        { loc: ["body", "name"], msg: "Field must not be blank" },
+        { loc: ["body", "template_id"], msg: "String should have at least 1 character" },
+      ]),
+    ).toBe("Field must not be blank; String should have at least 1 character");
+  });
+
+  it("loads additional historical projects via pagination and requires two-step delete confirmation", async () => {
+    const user = userEvent.setup();
+    const projOne = buildAnalyzedNoCoverProject();
+    const projTwo = buildProject({
+      project_id: "second-proj",
+      name: "Second Track",
+      status: "analyzed",
+    });
+
+    const listProjects = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [projOne], total: 2 })
+      .mockResolvedValueOnce({ items: [projTwo], total: 2 })
+      .mockResolvedValue({ items: [projTwo], total: 1 });
+    const deleteProject = vi.fn().mockResolvedValue(undefined);
+    const api = createStubApi({ listProjects, deleteProject });
+
+    render(<App api={api} />);
+
+    const loadMoreBtn = await screen.findByRole("button", { name: /加载更多历史工程/i });
+    await user.click(loadMoreBtn);
+
+    expect(await screen.findByRole("button", { name: /Second Track/i })).toBeInTheDocument();
+
+    // Clicking "删除工程" asks for confirmation instead of immediately deleting
+    await user.click(screen.getByRole("button", { name: "删除工程" }));
+    expect(deleteProject).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => {
+      expect(deleteProject).toHaveBeenCalledWith(projOne.project_id);
+    });
+  });
+
+  it("refreshes server state after failed 422 analysis during create-upload so retry is available", async () => {
+    const user = userEvent.setup();
+    const draft = buildProject({ project_id: "corrupt-proj", name: "Broken Audio" });
+    const failedOnServer = buildProject({
+      project_id: "corrupt-proj",
+      name: "Broken Audio",
+      status: "assets_uploaded",
+      assets: {
+        audio_filename: "broken.mp3",
+        audio_relpath: "inputs/audio.mp3",
+        cover_filename: null,
+        cover_relpath: null,
+        cover_source: "none",
+        background_filename: null,
+        background_relpath: null,
+        background_source: "none",
+      },
+      steps: {
+        upload: "completed",
+        analyze: "failed",
+        preview: "pending",
+        render: "pending",
+      },
+    });
+
+    const api = createStubApi({
+      listProjects: vi
+        .fn()
+        .mockResolvedValueOnce({ items: [], total: 0 })
+        .mockResolvedValue({ items: [failedOnServer], total: 1 }),
+      createProject: vi.fn().mockResolvedValue(draft),
+      uploadAssets: vi.fn().mockRejectedValue(new Error("Audio analysis failed")),
+      getProject: vi.fn().mockResolvedValue(failedOnServer),
+    });
+
+    render(<App api={api} />);
+
+    const audioInput = await screen.findByLabelText(/原曲音频/i);
+    await user.upload(audioInput, new File(["bad"], "broken.mp3", { type: "audio/mpeg" }));
+    await user.click(screen.getByRole("button", { name: /上传素材并极速分析/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Audio analysis failed/);
+    expect(await screen.findByRole("button", { name: /重新分析音频/i })).toBeInTheDocument();
   });
 });

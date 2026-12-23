@@ -6,9 +6,12 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from hzloom.models import AudioFeatures
 from hzloom.project_models import PROJECT_ID_PATTERN, ProjectStatus, SongProject, utc_now
@@ -128,18 +131,20 @@ class FilesystemProjectStore(ProjectStore):
     def __init__(self, root_dir: str | Path) -> None:
         self._root_dir = Path(root_dir).resolve()
         self._root_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._last_ts: datetime | None = None
 
     def _next_timestamp(self, floor: datetime | None = None) -> datetime:
-        now = utc_now()
-        candidates = [now]
-        if self._last_ts is not None:
-            candidates.append(self._last_ts + timedelta(microseconds=1))
-        if floor is not None:
-            candidates.append(floor + timedelta(microseconds=1))
-        ts = max(candidates)
-        self._last_ts = ts
-        return ts
+        with self._lock:
+            now = utc_now()
+            candidates = [now]
+            if self._last_ts is not None:
+                candidates.append(self._last_ts + timedelta(microseconds=1))
+            if floor is not None:
+                candidates.append(floor + timedelta(microseconds=1))
+            ts = max(candidates)
+            self._last_ts = ts
+            return ts
 
     @property
     def root_dir(self) -> Path:
@@ -156,22 +161,29 @@ class FilesystemProjectStore(ProjectStore):
         return self._project_dir(project_id) / "project.json"
 
     def create(self, project: SongProject) -> SongProject:
-        project_dir = self._project_dir(project.project_id)
-        meta_path = project_dir / "project.json"
-        if meta_path.exists():
-            raise ProjectAlreadyExistsError(f"Project already exists: {project.project_id}")
+        with self._lock:
+            project_dir = self._project_dir(project.project_id)
+            meta_path = project_dir / "project.json"
+            if meta_path.exists():
+                raise ProjectAlreadyExistsError(f"Project already exists: {project.project_id}")
 
-        project_dir.mkdir(parents=True, exist_ok=True)
-        for subdir in ("inputs", "previews", "frames"):
-            (project_dir / subdir).mkdir(exist_ok=True)
+            try:
+                project_dir.mkdir(parents=True, exist_ok=False)
+            except FileExistsError as exc:
+                if meta_path.exists():
+                    raise ProjectAlreadyExistsError(
+                        f"Project already exists: {project.project_id}"
+                    ) from exc
+            for subdir in ("inputs", "previews", "frames"):
+                (project_dir / subdir).mkdir(exist_ok=True)
 
-        ts = self._next_timestamp()
-        stored = project.model_copy(
-            deep=True,
-            update={"version": 1, "created_at": ts, "updated_at": ts},
-        )
-        _atomic_write_text(meta_path, stored.model_dump_json(indent=2))
-        return stored.model_copy(deep=True)
+            ts = self._next_timestamp()
+            stored = project.model_copy(
+                deep=True,
+                update={"version": 1, "created_at": ts, "updated_at": ts},
+            )
+            _atomic_write_text(meta_path, stored.model_dump_json(indent=2))
+            return stored.model_copy(deep=True)
 
     def get(self, project_id: str) -> SongProject:
         meta_path = self._project_json_path(project_id)
@@ -180,21 +192,22 @@ class FilesystemProjectStore(ProjectStore):
         return SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
 
     def save(self, project: SongProject) -> SongProject:
-        existing = self.get(project.project_id)
-        ts = self._next_timestamp(floor=existing.updated_at)
-        updated = project.model_copy(
-            deep=True,
-            update={
-                "version": existing.version + 1,
-                "created_at": existing.created_at,
-                "updated_at": ts,
-            },
-        )
-        _atomic_write_text(
-            self._project_json_path(project.project_id),
-            updated.model_dump_json(indent=2),
-        )
-        return updated.model_copy(deep=True)
+        with self._lock:
+            existing = self.get(project.project_id)
+            ts = self._next_timestamp(floor=existing.updated_at)
+            updated = project.model_copy(
+                deep=True,
+                update={
+                    "version": existing.version + 1,
+                    "created_at": existing.created_at,
+                    "updated_at": ts,
+                },
+            )
+            _atomic_write_text(
+                self._project_json_path(project.project_id),
+                updated.model_dump_json(indent=2),
+            )
+            return updated.model_copy(deep=True)
 
     def _iter_filtered(
         self,
@@ -205,14 +218,18 @@ class FilesystemProjectStore(ProjectStore):
         items: list[SongProject] = []
         if not self._root_dir.is_dir():
             return items
+        effective_include_archived = include_archived or status == "archived"
         for child in self._root_dir.iterdir():
             if not child.is_dir():
                 continue
             meta_path = child / "project.json"
             if not meta_path.is_file():
                 continue
-            project = SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
-            if not include_archived and project.archived:
+            try:
+                project = SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, OSError, ValidationError):
+                continue
+            if not effective_include_archived and project.archived:
                 continue
             if status is not None and project.status != status:
                 continue
@@ -242,14 +259,16 @@ class FilesystemProjectStore(ProjectStore):
         return len(self._iter_filtered(include_archived=include_archived, status=status))
 
     def archive(self, project_id: str) -> SongProject:
-        existing = self.get(project_id)
-        return self.save(existing.model_copy(update={"archived": True, "status": "archived"}))
+        with self._lock:
+            existing = self.get(project_id)
+            return self.save(existing.model_copy(update={"archived": True, "status": "archived"}))
 
     def delete(self, project_id: str) -> None:
-        project_dir = self._project_dir(project_id)
-        if not (project_dir / "project.json").is_file():
-            raise ProjectNotFoundError(f"Project not found: {project_id}")
-        shutil.rmtree(project_dir)
+        with self._lock:
+            project_dir = self._project_dir(project_id)
+            if not (project_dir / "project.json").is_file():
+                raise ProjectNotFoundError(f"Project not found: {project_id}")
+            shutil.rmtree(project_dir)
 
     def _resolve_scoped_path(self, project_id: str, relpath: str) -> Path:
         if not relpath or relpath.startswith("/") or "\\" in relpath:

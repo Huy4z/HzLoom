@@ -131,6 +131,32 @@ body,
   color: #ff8093;
 }
 
+.btn--disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.file-btn {
+  position: relative;
+}
+
+.file-btn:focus-within {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .sidebar__section-label {
   display: flex;
   justify-content: space-between;

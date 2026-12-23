@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 
+import { AUDIO_ACCEPT, IMAGE_ACCEPT } from "../api/projects";
+
 interface CreateProjectFormProps {
   busy: boolean;
   onCreateAndUpload: (input: {
@@ -68,7 +70,7 @@ export function CreateProjectForm({ busy, onCreateAndUpload }: CreateProjectForm
           <input
             type="file"
             className="input"
-            accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*"
+            accept={AUDIO_ACCEPT}
             onChange={(e) => setAudioFile(e.target.files?.[0] ?? null)}
             disabled={busy}
           />
@@ -82,7 +84,7 @@ export function CreateProjectForm({ busy, onCreateAndUpload }: CreateProjectForm
           <input
             type="file"
             className="input"
-            accept=".png,.jpg,.jpeg,.webp,image/*"
+            accept={IMAGE_ACCEPT}
             onChange={(e) => setCoverFile(e.target.files?.[0] ?? null)}
             disabled={busy}
           />
@@ -98,7 +100,7 @@ export function CreateProjectForm({ busy, onCreateAndUpload }: CreateProjectForm
           <input
             type="file"
             className="input"
-            accept=".png,.jpg,.jpeg,.webp,image/*"
+            accept={IMAGE_ACCEPT}
             onChange={(e) => setBgFile(e.target.files?.[0] ?? null)}
             disabled={busy}
           />

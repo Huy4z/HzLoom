@@ -6,9 +6,10 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures
@@ -21,6 +22,7 @@ from hzloom.project_models import (
 )
 from hzloom.project_service import (
     AssetKind,
+    AssetNotFoundError,
     AudioAnalysisError,
     AudioAnalyzer,
     ProjectService,
@@ -75,6 +77,23 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.exception_handler(ProjectNotFoundError)
+    @app.exception_handler(InvalidProjectPathError)
+    @app.exception_handler(AssetNotFoundError)
+    async def _handle_not_found(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+
+    @app.exception_handler(MediaValidationError)
+    async def _handle_bad_request(_request: Request, exc: MediaValidationError) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
+
+    @app.exception_handler(AudioAnalysisError)
+    async def _handle_analysis_error(_request: Request, exc: AudioAnalysisError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"detail": str(exc)},
+        )
+
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -108,22 +127,14 @@ def create_app(
 
     @app.get("/api/projects/{project_id}", response_model=ProjectDetailResponse)
     def get_project(project_id: str) -> ProjectDetailResponse:
-        try:
-            project = service.get_project(project_id)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return ProjectDetailResponse.from_project(project)
+        return ProjectDetailResponse.from_project(service.get_project(project_id))
 
     @app.patch("/api/projects/{project_id}", response_model=ProjectDetailResponse)
     def update_project(
         project_id: str,
         payload: UpdateProjectRequest,
     ) -> ProjectDetailResponse:
-        try:
-            project = service.update_project(project_id, payload)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return ProjectDetailResponse.from_project(project)
+        return ProjectDetailResponse.from_project(service.update_project(project_id, payload))
 
     @app.post("/api/projects/{project_id}/assets", response_model=ProjectDetailResponse)
     async def upload_project_assets(
@@ -136,22 +147,14 @@ def create_app(
         audio_payload = await _read_optional_upload(audio)
         cover_payload = await _read_optional_upload(cover)
         bg_payload = await _read_optional_upload(background)
-        try:
-            project = service.upload_assets(
-                project_id,
-                audio=audio_payload,
-                cover=cover_payload,
-                background=bg_payload,
-                auto_analyze=auto_analyze,
-            )
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        except MediaValidationError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        except AudioAnalysisError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-            ) from exc
+        project = await run_in_threadpool(
+            service.upload_assets,
+            project_id,
+            audio=audio_payload,
+            cover=cover_payload,
+            background=bg_payload,
+            auto_analyze=auto_analyze,
+        )
         return ProjectDetailResponse.from_project(project)
 
     @app.post("/api/projects/{project_id}/analyze", response_model=ProjectDetailResponse)
@@ -160,51 +163,30 @@ def create_app(
         fps: Annotated[int, Query(ge=24, le=120)] = 60,
         climax_duration_sec: Annotated[float, Query(gt=0.5, le=30.0)] = 5.0,
     ) -> ProjectDetailResponse:
-        try:
-            project = service.analyze_project(
-                project_id,
-                fps=fps,
-                climax_duration_sec=climax_duration_sec,
-            )
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        except MediaValidationError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        except AudioAnalysisError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-            ) from exc
+        project = service.analyze_project(
+            project_id,
+            fps=fps,
+            climax_duration_sec=climax_duration_sec,
+        )
         return ProjectDetailResponse.from_project(project)
 
     @app.get("/api/projects/{project_id}/audio-features", response_model=AudioFeatures)
     def get_audio_features(project_id: str) -> AudioFeatures:
-        try:
-            return service.get_audio_features(project_id)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return service.get_audio_features(project_id)
 
     @app.get("/api/projects/{project_id}/files/{asset_kind}")
     def get_asset_file(project_id: str, asset_kind: AssetKind) -> FileResponse:
-        try:
-            path, media_type = service.resolve_asset_file(project_id, asset_kind)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return FileResponse(path=path, media_type=media_type, filename=path.name)
-
-    @app.post("/api/projects/{project_id}/archive", response_model=ProjectDetailResponse)
-    def archive_project(project_id: str) -> ProjectDetailResponse:
-        try:
-            project = service.archive_project(project_id)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return ProjectDetailResponse.from_project(project)
+        path, media_type = service.resolve_asset_file(project_id, asset_kind)
+        return FileResponse(
+            path=path,
+            media_type=media_type,
+            filename=path.name,
+            content_disposition_type="inline",
+        )
 
     @app.delete("/api/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_project(project_id: str) -> Response:
-        try:
-            service.delete_project(project_id)
-        except (ProjectNotFoundError, InvalidProjectPathError) as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        service.delete_project(project_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return app

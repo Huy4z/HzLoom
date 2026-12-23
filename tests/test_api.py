@@ -379,3 +379,52 @@ def test_upload_valid_mp3_with_id3_tags_and_apic_embedded_cover(tmp_path: Path) 
     assert proj["needs_cover_reminder"] is False
     assert proj["uses_default_music_icon"] is False
     assert client.get(proj["asset_urls"]["cover"]).status_code == 200
+
+
+def test_reanalyze_preserves_manual_metadata_and_replacing_audio_clears_stale_features(
+    tmp_path: Path,
+) -> None:
+    client = _make_client(tmp_path)
+    pid = client.post("/api/projects", json={"name": "Custom Project"}).json()["project_id"]
+
+    # Initial upload & analysis
+    wav_one = _synth_audio_bytes(fmt="WAV", duration_sec=6.0)
+    resp1 = client.post(
+        f"/api/projects/{pid}/assets",
+        files={"audio": ("First Artist - First Track.wav", wav_one, "audio/wav")},
+    )
+    assert resp1.status_code == 200
+    assert client.get(f"/api/projects/{pid}/audio-features").status_code == 200
+
+    # User manually edits track metadata
+    edited = client.patch(
+        f"/api/projects/{pid}",
+        json={"track": {"title": "Hand Tuned Title", "artist": "Hand Tuned Artist"}},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["track"]["metadata_source"] == "manual"
+
+    # Re-analyzing the same audio preserves manual metadata and custom project name
+    reanalyzed = client.post(f"/api/projects/{pid}/analyze")
+    assert reanalyzed.status_code == 200
+    assert reanalyzed.json()["name"] == "Custom Project"
+    assert reanalyzed.json()["track"]["title"] == "Hand Tuned Title"
+    assert reanalyzed.json()["track"]["artist"] == "Hand Tuned Artist"
+    assert reanalyzed.json()["track"]["metadata_source"] == "manual"
+
+    # Replacing audio without auto-analyze clears stale audio_features.json and old metadata
+    wav_two = _synth_audio_bytes(fmt="WAV", duration_sec=5.0)
+    replaced = client.post(
+        f"/api/projects/{pid}/assets",
+        files={"audio": ("Second Artist - Second Track.wav", wav_two, "audio/wav")},
+        data={"auto_analyze": "false"},
+    )
+    assert replaced.status_code == 200
+    rep_json = replaced.json()
+    assert rep_json["status"] == "assets_uploaded"
+    assert rep_json["audio_overview"] is None
+    assert rep_json["audio_features_relpath"] is None
+    assert rep_json["track"]["title"] == ""
+    assert rep_json["track"]["artist"] == ""
+    assert rep_json["track"]["source_filename"] == "Second Artist - Second Track.wav"
+    assert client.get(f"/api/projects/{pid}/audio-features").status_code == 404
