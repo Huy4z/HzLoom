@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from hzloom.llm_gateway import LlmGateway, LlmGatewayError
+from hzloom.llm_gateway import LlmGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.models import ClimaxWindow
 from hzloom.project_models import (
@@ -330,7 +330,7 @@ def run_ai_kickstart(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
-    except (LlmGatewayError, Exception) as exc:
+    except Exception as exc:
         return _build_deterministic_kickstart(
             project,
             packs,
@@ -566,7 +566,7 @@ def run_ai_tune(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
-    except (LlmGatewayError, Exception) as exc:
+    except Exception as exc:
         return AiTuneOutcome(
             status="error",
             applied=False,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import secrets
 import shutil
@@ -134,6 +136,7 @@ class FullRenderRunner(Protocol):
         resume: bool,
         cancel_event: threading.Event,
         on_progress: Callable[[int, int, int], None],
+        custom_scene_blend: Path | None = None,
     ) -> tuple[int, int]: ...
 
     def encode_mp4(
@@ -248,6 +251,53 @@ class BlenderFullRenderRunner:
             start_sec=0.0,
             duration_sec=duration_sec,
         )
+
+
+def _file_content_fingerprint(path: Path | None) -> str:
+    if path is None or not path.is_file():
+        return "none"
+    stat = path.stat()
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}:{digest.hexdigest()[:16]}"
+
+
+def compute_render_fingerprint(
+    *,
+    preset: RenderPresetId,
+    width: int,
+    height: int,
+    fps: int,
+    project: SongProject,
+    audio_path: Path,
+    cover_path: Path | None,
+    background_path: Path | None,
+    custom_scene_blend: Path | None,
+) -> str:
+    """Compute a deterministic fingerprint of all inputs affecting rendered PNG frames."""
+    payload = {
+        "preset": preset,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "template_id": project.template_id,
+        "visual_components": project.visual_components.model_dump(mode="json"),
+        "track": {
+            "title": project.track.title,
+            "artist": project.track.artist,
+            "genre": project.track.genre,
+        },
+        "assets": {
+            "audio": _file_content_fingerprint(audio_path),
+            "cover": _file_content_fingerprint(cover_path),
+            "background": _file_content_fingerprint(background_path),
+            "custom_scene_blend": _file_content_fingerprint(custom_scene_blend),
+        },
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
 
 
 @dataclass
@@ -379,6 +429,17 @@ class RenderService:
 
         frames_relpath = f"render/frames_{request.preset}"
         frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
+        render_fingerprint = compute_render_fingerprint(
+            preset=request.preset,
+            width=width,
+            height=height,
+            fps=fps,
+            project=project,
+            audio_path=audio_path,
+            cover_path=cover_path,
+            background_path=bg_path,
+            custom_scene_blend=custom_scene_blend,
+        )
         output_filename = f"final_{request.preset}.mp4"
         output_relpath = f"output/{output_filename}"
         output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
@@ -461,6 +522,7 @@ class RenderService:
                     "cover_path": cover_path,
                     "bg_path": bg_path,
                     "frames_dir": frames_dir,
+                    "render_fingerprint": render_fingerprint,
                     "output_mp4": output_mp4,
                     "output_relpath": output_relpath,
                     "output_filename": output_filename,
@@ -495,6 +557,7 @@ class RenderService:
         cover_path: Path | None,
         bg_path: Path | None,
         frames_dir: Path,
+        render_fingerprint: str,
         output_mp4: Path,
         output_relpath: str,
         output_filename: str,
@@ -540,9 +603,15 @@ class RenderService:
                         last_saved_frame = completed
                         self._append_log_and_update(project_id, render_state=current)
 
-                extra_kwargs: dict[str, object] = {}
-                if custom_scene_blend is not None:
-                    extra_kwargs["custom_scene_blend"] = custom_scene_blend
+                frames_dir.mkdir(parents=True, exist_ok=True)
+                fp_path = frames_dir / ".render_fingerprint"
+                if fp_path.is_file():
+                    existing_fp = fp_path.read_text(encoding="utf-8").strip()
+                    if existing_fp != render_fingerprint:
+                        for stale_png in frames_dir.glob("frame_*.png"):
+                            stale_png.unlink(missing_ok=True)
+                fp_path.write_text(render_fingerprint, encoding="utf-8")
+
                 completed, skipped = self._runner.render_frames(
                     project_id=project_id,
                     template_id=template_id,
@@ -559,7 +628,7 @@ class RenderService:
                     resume=resume,
                     cancel_event=cancel_event,
                     on_progress=_on_progress,
-                    **extra_kwargs,
+                    custom_scene_blend=custom_scene_blend,
                 )
                 current = current.model_copy(
                     update={

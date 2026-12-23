@@ -13,6 +13,13 @@ class LlmGatewayError(RuntimeError):
     """Raised when an OpenAI-Compatible LLM request fails or returns an invalid payload."""
 
 
+def _normalize_base_url(value: str) -> str:
+    cleaned = value.strip().rstrip("/")
+    if cleaned and not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+        raise ValueError("base_url must start with http:// or https://")
+    return cleaned
+
+
 class LlmConfig(BaseModel):
     """Non-secret OpenAI-Compatible provider settings persisted to public config JSON."""
 
@@ -23,11 +30,8 @@ class LlmConfig(BaseModel):
 
     @field_validator("base_url")
     @classmethod
-    def _normalize_base_url(cls, value: str) -> str:
-        cleaned = value.strip().rstrip("/")
-        if cleaned and not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-            raise ValueError("base_url must start with http:// or https://")
-        return cleaned
+    def _validate_base_url(cls, value: str) -> str:
+        return _normalize_base_url(value)
 
     @field_validator("model")
     @classmethod
@@ -59,13 +63,8 @@ class UpdateLlmConfigRequest(BaseModel):
 
     @field_validator("base_url")
     @classmethod
-    def _normalize_base_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip().rstrip("/")
-        if cleaned and not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-            raise ValueError("base_url must start with http:// or https://")
-        return cleaned
+    def _validate_base_url(cls, value: str | None) -> str | None:
+        return _normalize_base_url(value) if value is not None else None
 
     @field_validator("model")
     @classmethod
@@ -80,6 +79,16 @@ class LlmTestRequest(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     api_key: str | None = Field(default=None, max_length=500)
     timeout_sec: float | None = Field(default=None, ge=2.0, le=120.0)
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str | None) -> str | None:
+        return _normalize_base_url(value) if value is not None else None
+
+    @field_validator("model")
+    @classmethod
+    def _strip_model(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
 
 class LlmTestResult(BaseModel):

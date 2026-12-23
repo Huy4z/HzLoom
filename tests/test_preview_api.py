@@ -109,7 +109,9 @@ class _FakePreviewRunner:
         frame_time_sec: float,
         width: int,
         height: int,
+        custom_scene_blend: Path | None = None,
     ) -> None:
+        del custom_scene_blend
         self.frame_calls.append(
             {
                 "project_id": project_id,
@@ -139,7 +141,9 @@ class _FakePreviewRunner:
         width: int,
         height: int,
         fps: int,
+        custom_scene_blend: Path | None = None,
     ) -> None:
+        del custom_scene_blend
         self.clip_calls.append(
             {
                 "project_id": project_id,

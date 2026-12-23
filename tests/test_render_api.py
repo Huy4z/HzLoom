@@ -77,9 +77,10 @@ class _FakeFullRenderRunner:
         resume: bool,
         cancel_event: threading.Event,
         on_progress: Callable[[int, int, int], None],
+        custom_scene_blend: Path | None = None,
     ) -> tuple[int, int]:
         del project_id, template_id, components, audio_path, audio_features_path
-        del cover_path, background_path
+        del cover_path, background_path, custom_scene_blend
         self.render_calls.append(
             {"width": width, "height": height, "fps": fps, "resume": resume}
         )
@@ -264,3 +265,83 @@ def test_single_step_rerun_analyze_and_encode_only(tmp_path: Path) -> None:
     # Blender frame rendering was NOT called during encode-only rerun!
     assert len(runner.render_calls) == 0
     assert len(runner.encode_calls) == 1
+
+
+def test_full_render_resume_invalidates_stale_frames_on_input_change(tmp_path: Path) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    runner = _FakeFullRenderRunner()
+    client = TestClient(create_app(store=store, render_runner=runner))
+    pid = _create_analyzed_project(client, duration_sec=1.0)
+
+    # 1. Initial render produces 30 frames
+    resp1 = client.post(f"/api/projects/{pid}/render", json={"preset": "1080p30", "resume": True})
+    assert resp1.status_code == 202
+    final1 = _wait_until_terminal(client, pid)
+    assert final1["render_state"]["status"] == "completed"
+    assert final1["render_state"]["skipped_frames"] == 0
+    assert len(runner.rendered_indices) == 30
+
+    # 2. Re-render with identical inputs resumes and skips all 30 frames
+    runner.rendered_indices.clear()
+    resp2 = client.post(f"/api/projects/{pid}/render", json={"preset": "1080p30", "resume": True})
+    assert resp2.status_code == 202
+    final2 = _wait_until_terminal(client, pid)
+    assert final2["render_state"]["status"] == "completed"
+    assert final2["render_state"]["skipped_frames"] == 30
+    assert final2["render_state"]["resumed"] is True
+    assert runner.rendered_indices == []
+
+    # 3. Changing visual_components invalidates stale PNG frames instead of reusing them
+    proj = client.get(f"/api/projects/{pid}").json()
+    vc = proj["visual_components"]
+    vc["effects"]["bloom_intensity"] = 1.75
+    patch_resp = client.patch(f"/api/projects/{pid}", json={"visual_components": vc})
+    assert patch_resp.status_code == 200
+
+    runner.rendered_indices.clear()
+    resp3 = client.post(f"/api/projects/{pid}/render", json={"preset": "1080p30", "resume": True})
+    assert resp3.status_code == 202
+    final3 = _wait_until_terminal(client, pid)
+    assert final3["render_state"]["status"] == "completed"
+    assert final3["render_state"]["skipped_frames"] == 0
+    assert final3["render_state"]["resumed"] is False
+    assert len(runner.rendered_indices) == 30
+
+    # 4. Switching to custom_scene_blend and modifying it invalidates stale PNG frames
+    blend_path = store.resolve_asset_path(pid, "scene/scene.blend")
+    blend_path.parent.mkdir(parents=True, exist_ok=True)
+    blend_path.write_bytes(b"BLENDER-v500-initial")
+    stored = store.get(pid)
+    store.save(
+        stored.model_copy(
+            update={
+                "escape_hatch": stored.escape_hatch.model_copy(
+                    update={"scene_blend_relpath": "scene/scene.blend"}
+                )
+            }
+        )
+    )
+
+    runner.rendered_indices.clear()
+    resp4 = client.post(
+        f"/api/projects/{pid}/render",
+        json={"preset": "1080p30", "resume": True, "use_custom_scene": True},
+    )
+    assert resp4.status_code == 202
+    final4 = _wait_until_terminal(client, pid)
+    assert final4["render_state"]["status"] == "completed"
+    assert final4["render_state"]["skipped_frames"] == 0
+    assert len(runner.rendered_indices) == 30
+
+    # Modify custom_scene_blend content -> must invalidate again
+    blend_path.write_bytes(b"BLENDER-v500-user-edited-v2")
+    runner.rendered_indices.clear()
+    resp5 = client.post(
+        f"/api/projects/{pid}/render",
+        json={"preset": "1080p30", "resume": True, "use_custom_scene": True},
+    )
+    assert resp5.status_code == 202
+    final5 = _wait_until_terminal(client, pid)
+    assert final5["render_state"]["status"] == "completed"
+    assert final5["render_state"]["skipped_frames"] == 0
+    assert len(runner.rendered_indices) == 30

@@ -94,6 +94,7 @@ class PreviewRunner(Protocol):
         frame_time_sec: float,
         width: int,
         height: int,
+        custom_scene_blend: Path | None = None,
     ) -> None: ...
 
     def render_clip(
@@ -112,6 +113,7 @@ class PreviewRunner(Protocol):
         width: int,
         height: int,
         fps: int,
+        custom_scene_blend: Path | None = None,
     ) -> None: ...
 
 
@@ -402,9 +404,6 @@ class PreviewService:
         t0 = time.perf_counter()
         try:
             output_png.parent.mkdir(parents=True, exist_ok=True)
-            extra_kwargs: dict[str, object] = {}
-            if custom_scene_blend is not None:
-                extra_kwargs["custom_scene_blend"] = custom_scene_blend
             self._runner.render_frame(
                 project_id=project_id,
                 template_id=project.template_id,
@@ -417,7 +416,7 @@ class PreviewService:
                 frame_time_sec=frame_time,
                 width=request.width,
                 height=request.height,
-                **extra_kwargs,
+                custom_scene_blend=custom_scene_blend,
             )
         except Exception as exc:
             raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
@@ -501,9 +500,6 @@ class PreviewService:
         t0 = time.perf_counter()
         try:
             output_mp4.parent.mkdir(parents=True, exist_ok=True)
-            extra_kwargs: dict[str, object] = {}
-            if custom_scene_blend is not None:
-                extra_kwargs["custom_scene_blend"] = custom_scene_blend
             self._runner.render_clip(
                 project_id=project_id,
                 template_id=project.template_id,
@@ -518,7 +514,7 @@ class PreviewService:
                 width=request.width,
                 height=request.height,
                 fps=request.fps,
-                **extra_kwargs,
+                custom_scene_blend=custom_scene_blend,
             )
         except Exception as exc:
             raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc

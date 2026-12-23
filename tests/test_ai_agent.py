@@ -359,3 +359,50 @@ def test_unconfigured_or_failing_llm_keeps_manual_workflow_100_percent_usable(
     assert ks_err.status_code == 200
     assert ks_err.json()["ai_kickstart"]["status"] == "fallback"
     assert "Connection refused" in (ks_err.json()["ai_kickstart"]["warning"] or "")
+
+
+def test_llm_test_rejects_invalid_base_url_with_422(tmp_path: Path) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    settings_store = FilesystemLlmSettingsStore(tmp_path / "config")
+    gateway = FakeLlmGateway()
+    client = TestClient(
+        create_app(
+            store=store,
+            analyzer=_fake_analyzer,
+            llm_settings_store=settings_store,
+            llm_gateway=gateway,
+        )
+    )
+
+    resp = client.post("/api/llm/test", json={"base_url": "ftp://invalid.example/v1"})
+    assert resp.status_code == 422
+
+
+def test_manual_notes_save_persists_notes_relpath(tmp_path: Path) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    settings_store = FilesystemLlmSettingsStore(tmp_path / "config")
+    gateway = FakeLlmGateway()
+    client = TestClient(
+        create_app(
+            store=store,
+            analyzer=_fake_analyzer,
+            llm_settings_store=settings_store,
+            llm_gateway=gateway,
+        )
+    )
+
+    created = client.post("/api/projects", json={"name": "Manual Notes Track"}).json()
+    pid = created["project_id"]
+    stored = store.get(pid)
+    store.save(stored.model_copy(update={"notes_relpath": ""}))
+    assert store.get(pid).notes_relpath == ""
+
+    saved_notes = client.put(f"/api/projects/{pid}/notes", json={"content": "# My manual notes"})
+    assert saved_notes.status_code == 200
+    assert saved_notes.json()["notes_relpath"] == "notes.md"
+    assert store.get(pid).notes_relpath == "notes.md"
+
+    fetched = client.get(f"/api/projects/{pid}/notes")
+    assert fetched.status_code == 200
+    assert fetched.json()["notes_relpath"] == "notes.md"
+    assert fetched.json()["content"] == "# My manual notes"

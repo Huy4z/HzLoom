@@ -132,7 +132,7 @@ class ProjectService:
 
     def _default_components_for_template(self, template_id: str) -> VisualComponents:
         try:
-            pack = load_template_pack(template_id)
+            pack = load_template_pack(template_id, templates_root=self._templates_root)
             return pack.manifest.resolved_default_components()
         except TemplatePackError:
             return VisualComponents()
@@ -524,6 +524,8 @@ class ProjectService:
     def save_notes(self, project_id: str, content: str) -> PublishingNotesResponse:
         project = self._store.get(project_id)
         relpath = self._store.save_notes(project_id, content)
+        if project.notes_relpath != relpath:
+            project = self._store.save(project.model_copy(update={"notes_relpath": relpath}))
         return PublishingNotesResponse(
             content=content,
             notes_relpath=relpath,
