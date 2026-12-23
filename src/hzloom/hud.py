@@ -218,91 +218,6 @@ def _draw_chamfer_icon(
             draw.rectangle([bx, by, bx + bar_w, y + int(size * 0.84)], fill=fill_col)
 
 
-def _draw_transport_icons(draw: ImageDraw.ImageDraw, cx: int, cy: int, scale: float) -> None:
-    """Draw crisp minimal media transport glyphs (shuffle, prev, play/pause, next, repeat)."""
-    col = (232, 236, 245, 225)
-    dim = (195, 204, 220, 185)
-    s = int(20 * scale)
-    lw = max(2, int(3.2 * scale))
-
-    # Center Play/Pause Circle
-    r = int(22 * scale)
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col, width=lw)
-    bar_w = max(3, int(4.5 * scale))
-    bar_h = int(16 * scale)
-    draw.rectangle(
-        [cx - int(7 * scale), cy - bar_h // 2, cx - int(7 * scale) + bar_w, cy + bar_h // 2],
-        fill=col,
-    )
-    draw.rectangle(
-        [cx + int(7 * scale) - bar_w, cy - bar_h // 2, cx + int(7 * scale), cy + bar_h // 2],
-        fill=col,
-    )
-
-    # Prev button
-    px = cx - int(66 * scale)
-    draw.rectangle(
-        [px - int(10 * scale), cy - int(10 * scale), px - int(7 * scale), cy + int(10 * scale)],
-        fill=col,
-    )
-    draw.polygon(
-        [
-            (px - int(4 * scale), cy),
-            (px + int(10 * scale), cy - int(10 * scale)),
-            (px + int(10 * scale), cy + int(10 * scale)),
-        ],
-        fill=col,
-    )
-
-    # Next button
-    nx = cx + int(66 * scale)
-    draw.rectangle(
-        [nx + int(7 * scale), cy - int(10 * scale), nx + int(10 * scale), cy + int(10 * scale)],
-        fill=col,
-    )
-    draw.polygon(
-        [
-            (nx + int(4 * scale), cy),
-            (nx - int(10 * scale), cy - int(10 * scale)),
-            (nx - int(10 * scale), cy + int(10 * scale)),
-        ],
-        fill=col,
-    )
-
-    # Shuffle (left)
-    sx = cx - int(124 * scale)
-    draw.line(
-        [
-            (sx - s // 2, cy - int(7 * scale)),
-            (sx - int(2 * scale), cy - int(7 * scale)),
-            (sx + int(3 * scale), cy + int(7 * scale)),
-            (sx + s // 2, cy + int(7 * scale)),
-        ],
-        fill=dim,
-        width=max(2, int(2.6 * scale)),
-    )
-    draw.line(
-        [
-            (sx - s // 2, cy + int(7 * scale)),
-            (sx - int(2 * scale), cy + int(7 * scale)),
-            (sx + int(3 * scale), cy - int(7 * scale)),
-            (sx + s // 2, cy - int(7 * scale)),
-        ],
-        fill=dim,
-        width=max(2, int(2.6 * scale)),
-    )
-
-    # Repeat (right)
-    rx = cx + int(124 * scale)
-    rw, rh = int(12 * scale), int(7 * scale)
-    draw.rounded_rectangle(
-        [rx - rw, cy - rh, rx + rw, cy + rh],
-        radius=int(4 * scale),
-        outline=dim,
-        width=max(2, int(2.6 * scale)),
-    )
-
-
 def _draw_diagonal_hatches(
     draw: ImageDraw.ImageDraw,
     x0: int,
@@ -327,149 +242,114 @@ def _draw_diagonal_hatches(
             y += step
 
 
-def _generate_procedural_cover(
+def _generate_default_music_icon_cover(
     output_path: Path,
-    metadata: TrackMetadata,
     accent_rgb: tuple[int, int, int],
     secondary_rgb: tuple[int, int, int],
     size: int = 1024,
 ) -> Path:
-    """Synthesize a high-craft studio electronic-label cover art when no cover image is supplied."""
+    """Render a clean default music-note icon cover when source audio has no cover art."""
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = (xx / float(size)) * 2.0 - 1.0
     v = (yy / float(size)) * 2.0 - 1.0
     r = np.sqrt(u * u + v * v)
 
-    # Rich deep nocturnal obsidian-indigo base with crimson/cyan atmospheric glow pockets.
     ar, ag, ab = (c / 255.0 for c in accent_rgb)
     sr, sg, sb = (c / 255.0 for c in secondary_rgb)
 
     base = np.zeros((size, size, 3), dtype=np.float32)
-    base[:, :, 0] = 0.018 + 0.022 * np.clip(1.0 - r * 0.85, 0.0, 1.0)
-    base[:, :, 1] = 0.020 + 0.016 * np.clip(1.0 - r * 0.9, 0.0, 1.0)
-    base[:, :, 2] = 0.042 + 0.045 * np.clip(1.0 - r * 0.75, 0.0, 1.0)
+    base[:, :, 0] = 0.032 + 0.025 * np.clip(1.0 - r * 0.85, 0.0, 1.0)
+    base[:, :, 1] = 0.036 + 0.022 * np.clip(1.0 - r * 0.88, 0.0, 1.0)
+    base[:, :, 2] = 0.062 + 0.048 * np.clip(1.0 - r * 0.78, 0.0, 1.0)
 
-    # Upper-right crimson nebula glow & lower-left cool cyan atmospheric rim.
-    d_crimson = np.sqrt((u - 0.30) ** 2 + (v + 0.24) ** 2)
-    d_cyan = np.sqrt((u + 0.44) ** 2 + (v - 0.36) ** 2)
-    d_center = np.sqrt(u * u + (v + 0.06) ** 2)
-
-    crimson_glow = np.exp(-d_crimson * d_crimson * 3.6) * 0.72
-    cyan_glow = np.exp(-d_cyan * d_cyan * 4.2) * 0.44
-    core_halo = np.exp(-((d_center - 0.39) ** 2) * 85.0) * 0.88
-    core_corona = np.exp(-d_center * d_center * 10.5) * 0.28
-
-    # Diagonal anamorphic light beam sweeping through the eclipse.
-    diag = np.abs(u * 0.52 + (v + 0.06) * 0.85)
-    streak = np.exp(-diag * diag * 155.0) * np.exp(-d_center * 1.6) * 0.55
-
-    # Horizontal glossy horizon glow.
-    horizon_dist = np.abs(v - 0.27)
-    horizon = np.exp(-horizon_dist * horizon_dist * 220.0) * (0.42 + 0.35 * np.exp(-u * u * 2.8))
-
+    # Soft atmospheric radial glow behind the centered music icon.
+    d_accent = np.sqrt((u - 0.25) ** 2 + (v + 0.22) ** 2)
+    d_sec = np.sqrt((u + 0.32) ** 2 + (v - 0.30) ** 2)
+    d_center = np.sqrt(u * u + v * v)
+    glow_a = np.exp(-d_accent * d_accent * 3.0) * 0.38
+    glow_s = np.exp(-d_sec * d_sec * 3.4) * 0.24
+    glow_c = np.exp(-d_center * d_center * 5.0) * 0.18
     for ch, (ac, sc) in enumerate(((ar, sr), (ag, sg), (ab, sb))):
-        base[:, :, ch] += (
-            crimson_glow * ac
-            + cyan_glow * sc
-            + core_halo * (0.78 * ac + 0.22)
-            + core_corona * (0.55 * ac + 0.45 * sc)
-            + streak * (0.80 * ac + 0.20)
-            + horizon * (0.45 * ac + 0.55 * sc)
-        )
+        base[:, :, ch] += glow_a * ac + glow_s * sc + glow_c * (0.6 * ac + 0.4 * sc)
 
-    # Deep obsidian eclipsing sphere core for crisp high-contrast drama.
-    eclipse_mask = np.clip((0.375 - d_center) * 58.0, 0.0, 1.0)
-    base *= 1.0 - 0.93 * eclipse_mask[:, :, np.newaxis]
-
-    # Razor-crisp luminous crescent rim on top-right of eclipse.
-    rim_angle = np.arctan2(v + 0.06, u)
-    rim_weight = np.clip(np.cos(rim_angle + 0.65), 0.0, 1.0) ** 1.8
-    rim_ring = np.exp(-((d_center - 0.382) ** 2) * 2400.0) * rim_weight
-    base[:, :, 0] += rim_ring * (0.35 + 0.65 * ar) * 1.45
-    base[:, :, 1] += rim_ring * (0.35 + 0.65 * ag) * 1.25
-    base[:, :, 2] += rim_ring * (0.45 + 0.55 * ab) * 1.30
-
-    # Rich vignette + deterministic fine film grain (breaks gradient banding).
-    vignette = np.clip(1.04 - 0.56 * (r * r), 0.14, 1.0)
+    vignette = np.clip(1.05 - 0.48 * (r * r), 0.20, 1.0)
     base *= vignette[:, :, np.newaxis]
     rng = np.random.default_rng(seed=4201)
-    grain = rng.normal(0.0, 0.012, size=base.shape).astype(np.float32)
-    base = np.clip(base + grain, 0.0, 1.0)
+    base = np.clip(base + rng.normal(0.0, 0.009, size=base.shape).astype(np.float32), 0.0, 1.0)
+    img = Image.fromarray(np.clip(base * 255.0, 0, 255).astype(np.uint8), mode="RGB").convert(
+        "RGBA"
+    )
 
-    # Rich punchy contrast curve (deep blacks, saturated midtones).
-    base = np.power(np.clip(base, 0.0, 1.0), 1.15)
-    rgb = np.clip(base * 255.0, 0, 255).astype(np.uint8)
-    img = Image.fromarray(rgb, mode="RGB").convert("RGBA")
+    # Draw 2x-supersampled crisp vector beamed eighth-note music icon inside a clean ring.
+    ss = 2
+    s = size * ss
+    icon_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(icon_layer)
+    cx, cy = s // 2, s // 2
 
-    # Overlay precision geometric album-cover graphics & release typography.
-    overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-    cx, cy = size // 2, int(size * 0.47)
+    # Subtle outer emblem rings.
+    outer_r = int(s * 0.31)
+    inner_r = int(s * 0.265)
+    draw.ellipse(
+        [cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r],
+        fill=(14, 17, 26, 155),
+        outline=(240, 244, 252, 95),
+        width=int(s * 0.004),
+    )
+    draw.ellipse(
+        [cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r],
+        outline=(*accent_rgb, 140),
+        width=int(s * 0.0025),
+    )
 
-    # Orbital hairlines & reticle ticks.
-    for radius, alpha in (
-        (int(size * 0.255), 88),
-        (int(size * 0.315), 44),
-        (int(size * 0.375), 28),
+    # Clean modern beamed double-eighth music note glyph.
+    note_col = (244, 247, 255, 240)
+    stem_w = int(s * 0.024)
+    left_x = cx - int(s * 0.072)
+    right_x = cx + int(s * 0.095)
+    left_head_y = cy + int(s * 0.115)
+    right_head_y = cy + int(s * 0.080)
+    top_left_y = cy - int(s * 0.120)
+    top_right_y = cy - int(s * 0.158)
+
+    # Vertical stems.
+    draw.rectangle([left_x, top_left_y, left_x + stem_w, left_head_y], fill=note_col)
+    draw.rectangle([right_x, top_right_y, right_x + stem_w, right_head_y], fill=note_col)
+
+    # Angled top beam bar + crisp accent secondary beam.
+    beam_h = int(s * 0.036)
+    draw.polygon(
+        [
+            (left_x, top_left_y),
+            (right_x + stem_w, top_right_y),
+            (right_x + stem_w, top_right_y + beam_h),
+            (left_x, top_left_y + beam_h),
+        ],
+        fill=note_col,
+    )
+    sub_offset = int(s * 0.050)
+    sub_h = int(s * 0.016)
+    draw.polygon(
+        [
+            (left_x, top_left_y + sub_offset),
+            (right_x + stem_w, top_right_y + sub_offset),
+            (right_x + stem_w, top_right_y + sub_offset + sub_h),
+            (left_x, top_left_y + sub_offset + sub_h),
+        ],
+        fill=(*accent_rgb, 230),
+    )
+
+    # Oval note heads.
+    rx = int(s * 0.056)
+    ry = int(s * 0.042)
+    for hx, hy in (
+        (left_x + stem_w - rx + int(s * 0.008), left_head_y),
+        (right_x + stem_w - rx + int(s * 0.008), right_head_y),
     ):
-        draw.ellipse(
-            [cx - radius, cy - radius, cx + radius, cy + radius],
-            outline=(240, 245, 255, alpha),
-            width=2,
-        )
+        draw.ellipse([hx - rx, hy - ry, hx + rx, hy + ry], fill=note_col)
 
-    for deg in range(0, 360, 15):
-        rad = math.radians(deg)
-        r0 = size * (0.305 if deg % 45 == 0 else 0.311)
-        r1 = size * 0.323
-        x0, y0 = cx + int(r0 * math.cos(rad)), cy + int(r0 * math.sin(rad))
-        x1, y1 = cx + int(r1 * math.cos(rad)), cy + int(r1 * math.sin(rad))
-        col = (*accent_rgb, 190) if deg % 90 == 0 else (235, 240, 255, 95)
-        draw.line([(x0, y0), (x1, y1)], fill=col, width=3 if deg % 45 == 0 else 2)
-
-    # Diagonal framing accents & corner brackets inside cover.
-    pad = 44
-    brk = 34
-    for bx, by, sx, sy in (
-        (pad, pad, 1, 1),
-        (size - pad, pad, -1, 1),
-        (pad, size - pad, 1, -1),
-        (size - pad, size - pad, -1, -1),
-    ):
-        draw.line([(bx, by), (bx + sx * brk, by)], fill=(255, 255, 255, 165), width=3)
-        draw.line([(bx, by), (bx, by + sy * brk)], fill=(255, 255, 255, 165), width=3)
-
-    # Clean studio release typography along bottom band.
-    artist_upper = metadata.artist.upper()
-    title_upper = metadata.title.upper()
-    f_artist = _fit_font(
-        draw, artist_upper, "heavy", max_size=50, min_size=26, max_width=size - 160
-    )
-    f_title = _fit_font(draw, title_upper, "light", max_size=30, min_size=18, max_width=size - 160)
-    f_meta = _load_font("mono", 18)
-
-    abbox = draw.textbbox((0, 0), artist_upper, font=f_artist)
-    aw = abbox[2] - abbox[0]
-    draw.text(
-        ((size - aw) // 2, int(size * 0.78)), artist_upper, font=f_artist, fill=(248, 250, 255, 238)
-    )
-
-    # Crisp crimson accent divider.
-    draw.rectangle(
-        [size // 2 - 42, int(size * 0.848), size // 2 + 42, int(size * 0.853)],
-        fill=(*accent_rgb, 235),
-    )
-
-    tbbox = draw.textbbox((0, 0), title_upper, font=f_title)
-    tw = tbbox[2] - tbbox[0]
-    draw.text(
-        ((size - tw) // 2, int(size * 0.868)), title_upper, font=f_title, fill=(215, 224, 240, 210)
-    )
-
-    draw.text((pad + 14, pad + 10), "HZ // 01", font=f_meta, fill=(230, 236, 250, 150))
-    draw.text((size - pad - 115, pad + 10), "STEREO 48K", font=f_meta, fill=(230, 236, 250, 140))
-
-    final = Image.alpha_composite(img, overlay).convert("RGB")
+    icon_down = icon_layer.resize((size, size), Image.Resampling.LANCZOS)
+    final = Image.alpha_composite(img, icon_down).convert("RGB")
     final.save(output_path, format="PNG")
     return output_path
 
@@ -481,6 +361,7 @@ def _prepare_cover_and_background(
     accent_rgb: tuple[int, int, int],
     secondary_rgb: tuple[int, int, int],
 ) -> tuple[Path, Path]:
+    del metadata
     cover_png = output_dir / "cover_resolved.png"
     bg_png = output_dir / "background_resolved.png"
 
@@ -495,7 +376,7 @@ def _prepare_cover_and_background(
             )
             cropped.save(cover_png, format="PNG")
     else:
-        _generate_procedural_cover(cover_png, metadata, accent_rgb, secondary_rgb, size=1024)
+        _generate_default_music_icon_cover(cover_png, accent_rgb, secondary_rgb, size=1024)
 
     bg_source = (
         Path(config.background_path)
@@ -785,7 +666,7 @@ def build_cyber_hud_assets(
         color=(255, 255, 255, 70),
     )
 
-    # Total Duration right-aligned + Transport icons centered.
+    # Minimal progress footer: keep only current timecode (dynamic overlay) and total duration.
     f_time = _load_font("mono", int(24 * scale))
     total_str = format_timecode(metadata.duration_sec)
     tb = draw.textbbox((0, 0), total_str, font=f_time)
@@ -795,7 +676,6 @@ def build_cyber_hud_assets(
         font=f_time,
         fill=(228, 234, 245, 220),
     )
-    _draw_transport_icons(draw, (prx0 + prx1) // 2, py(0.850), scale=scale)
 
     # ------------------------------------------------------------------
     # 3. LEFT COVER FRAME & CYBER WIREFRAME BRACKETS

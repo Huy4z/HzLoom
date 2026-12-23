@@ -65,6 +65,14 @@ def test_build_cyber_hud_assets_generates_crisp_transparent_layers_and_fallback_
             assert int(np.min(alpha)) == 0
             assert int(np.max(alpha)) > 180
 
+    with Image.open(assets.foreground_png) as fg_img:
+        fg_arr = np.asarray(fg_img)
+        # Center transport area beneath progress bar must remain clean/empty (no media buttons).
+        center_band = fg_arr[
+            int(1080 * 0.82) : int(1080 * 0.88), int(1920 * 0.56) : int(1920 * 0.80)
+        ]
+        assert int(np.max(center_band[:, :, 3])) == 0
+
     with Image.open(assets.cover_png) as cover_img:
         assert cover_img.size == (1024, 1024)
         assert float(np.std(np.asarray(cover_img.convert("RGB")))) > 18.0
