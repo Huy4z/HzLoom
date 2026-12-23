@@ -105,6 +105,14 @@ class ProjectStore(ABC):
     def load_audio_features(self, project_id: str) -> AudioFeatures | None:
         """Load persisted AudioFeatures for a project, or None if not analyzed."""
 
+    @abstractmethod
+    def save_notes(self, project_id: str, content: str) -> str:
+        """Persist free-form PublishingNotes (`notes.md`) and return its relative path."""
+
+    @abstractmethod
+    def load_notes(self, project_id: str) -> str:
+        """Load free-form PublishingNotes (`notes.md`), returning empty string if absent."""
+
 
 def _atomic_write_bytes(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,3 +322,15 @@ class FilesystemProjectStore(ProjectStore):
         if not target.is_file():
             return None
         return AudioFeatures.model_validate_json(target.read_text(encoding="utf-8"))
+
+    def save_notes(self, project_id: str, content: str) -> str:
+        relpath = "notes.md"
+        target = self._resolve_scoped_path(project_id, relpath)
+        _atomic_write_text(target, content)
+        return relpath
+
+    def load_notes(self, project_id: str) -> str:
+        target = self._resolve_scoped_path(project_id, "notes.md")
+        if not target.is_file():
+            return ""
+        return target.read_text(encoding="utf-8")

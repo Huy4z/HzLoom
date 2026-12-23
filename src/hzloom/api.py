@@ -11,6 +11,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from hzloom.llm_gateway import (
+    LlmConfig,
+    LlmConfigPublicView,
+    LlmGateway,
+    LlmTestRequest,
+    LlmTestResult,
+    OpenAICompatibleGateway,
+    UpdateLlmConfigRequest,
+)
+from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures
 from hzloom.project_models import (
@@ -18,7 +28,9 @@ from hzloom.project_models import (
     ProjectDetailResponse,
     ProjectListResponse,
     ProjectStatus,
+    PublishingNotesResponse,
     UpdateProjectRequest,
+    UpdatePublishingNotesRequest,
 )
 from hzloom.project_service import (
     AssetKind,
@@ -50,14 +62,32 @@ async def _read_optional_upload(upload: UploadFile | None) -> UploadedPayload | 
     return UploadedPayload(filename=upload.filename or "", data=data)
 
 
+def _default_config_dir() -> Path:
+    env_dir = os.environ.get("HZLOOM_CONFIG_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return Path.cwd() / ".hzloom"
+
+
 def create_app(
     *,
     store: ProjectStore | None = None,
     analyzer: AudioAnalyzer | None = None,
+    llm_settings_store: FilesystemLlmSettingsStore | None = None,
+    llm_gateway: LlmGateway | None = None,
+    templates_root: str | Path | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
-    service = ProjectService(store=resolved_store, analyzer=analyzer)
+    resolved_llm_store = llm_settings_store or FilesystemLlmSettingsStore(_default_config_dir())
+    resolved_llm_gateway: LlmGateway = llm_gateway or OpenAICompatibleGateway()
+    service = ProjectService(
+        store=resolved_store,
+        analyzer=analyzer,
+        llm_settings_store=resolved_llm_store,
+        llm_gateway=resolved_llm_gateway,
+        templates_root=templates_root,
+    )
 
     app = FastAPI(
         title="HzLoom 2.0 API",
@@ -97,6 +127,28 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/llm/config", response_model=LlmConfigPublicView)
+    def get_llm_config() -> LlmConfigPublicView:
+        return resolved_llm_store.get_public_view()
+
+    @app.put("/api/llm/config", response_model=LlmConfigPublicView)
+    def update_llm_config(payload: UpdateLlmConfigRequest) -> LlmConfigPublicView:
+        return resolved_llm_store.update(payload)
+
+    @app.post("/api/llm/test", response_model=LlmTestResult)
+    def test_llm_connection(payload: LlmTestRequest | None = None) -> LlmTestResult:
+        saved_cfg = resolved_llm_store.load_config()
+        saved_key = resolved_llm_store.load_api_key() or ""
+        req = payload or LlmTestRequest()
+        effective_cfg = LlmConfig(
+            base_url=req.base_url if req.base_url is not None else saved_cfg.base_url,
+            model=req.model if req.model is not None else saved_cfg.model,
+            auto_kickstart=saved_cfg.auto_kickstart,
+            timeout_sec=req.timeout_sec if req.timeout_sec is not None else saved_cfg.timeout_sec,
+        )
+        effective_key = req.api_key.strip() if req.api_key is not None else saved_key
+        return resolved_llm_gateway.test_connection(effective_cfg, effective_key)
 
     @app.post(
         "/api/projects",
@@ -183,6 +235,21 @@ def create_app(
             filename=path.name,
             content_disposition_type="inline",
         )
+
+    @app.post("/api/projects/{project_id}/ai-kickstart", response_model=ProjectDetailResponse)
+    def kickstart_project(project_id: str) -> ProjectDetailResponse:
+        return ProjectDetailResponse.from_project(service.kickstart_project(project_id))
+
+    @app.get("/api/projects/{project_id}/notes", response_model=PublishingNotesResponse)
+    def get_project_notes(project_id: str) -> PublishingNotesResponse:
+        return service.get_notes(project_id)
+
+    @app.put("/api/projects/{project_id}/notes", response_model=PublishingNotesResponse)
+    def update_project_notes(
+        project_id: str,
+        payload: UpdatePublishingNotesRequest,
+    ) -> PublishingNotesResponse:
+        return service.save_notes(project_id, payload.content)
 
     @app.delete("/api/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_project(project_id: str) -> Response:

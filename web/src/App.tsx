@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createHttpProjectApiClient,
+  type LlmConfigPublicView,
+  type LlmTestInput,
+  type LlmTestResult,
   type ProjectApiClient,
   type SongProject,
+  type UpdateLlmConfigInput,
   type UpdateProjectPatch,
   type UploadAssetsInput,
 } from "./api/projects";
 import { CreateProjectForm } from "./components/CreateProjectForm";
+import { LlmSettingsPanel } from "./components/LlmSettingsPanel";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 
@@ -34,6 +39,9 @@ export function App({ api }: AppProps) {
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [llmConfig, setLlmConfig] = useState<LlmConfigPublicView | null>(null);
+  const [showLlmSettings, setShowLlmSettings] = useState<boolean>(false);
+  const [activeNotes, setActiveNotes] = useState<string>("");
 
   const selectSeqRef = useRef(0);
 
@@ -75,10 +83,40 @@ export function App({ api }: AppProps) {
       }
     }
     void init();
+    if (client.getLlmConfig) {
+      void client
+        .getLlmConfig()
+        .then((cfg) => {
+          if (!cancelled) setLlmConfig(cfg);
+        })
+        .catch(() => {
+          // LLM config is optional; pure manual mode remains unaffected
+        });
+    }
     return () => {
       cancelled = true;
     };
   }, [client]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pid = activeProject?.project_id;
+    if (!pid || !client.getNotes) {
+      setActiveNotes("");
+      return;
+    }
+    void client
+      .getNotes(pid)
+      .then((res) => {
+        if (!cancelled) setActiveNotes(res.content);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveNotes("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, activeProject?.project_id, activeProject?.version]);
 
   const runProjectMutation = useCallback(
     async (task: () => Promise<SongProject>): Promise<boolean> => {
@@ -204,6 +242,75 @@ export function App({ api }: AppProps) {
     [client, runProjectMutation],
   );
 
+  const handleKickstart = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      if (!client.kickstartProject) return false;
+      const ok = await runProjectMutation(() => client.kickstartProject!(projectId));
+      if (ok && client.getNotes) {
+        try {
+          const notes = await client.getNotes(projectId);
+          setActiveNotes(notes.content);
+        } catch {
+          // notes are optional
+        }
+      }
+      return ok;
+    },
+    [client, runProjectMutation],
+  );
+
+  const handleSaveNotes = useCallback(
+    async (projectId: string, content: string): Promise<boolean> => {
+      if (!client.saveNotes) return false;
+      setBusy(true);
+      setError(null);
+      try {
+        const saved = await client.saveNotes(projectId, content);
+        setActiveNotes(saved.content);
+        return true;
+      } catch (err) {
+        setError(errorMessage(err));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleSaveLlmConfig = useCallback(
+    async (patch: UpdateLlmConfigInput): Promise<LlmConfigPublicView | null> => {
+      if (!client.updateLlmConfig) return null;
+      setBusy(true);
+      setError(null);
+      try {
+        const updated = await client.updateLlmConfig(patch);
+        setLlmConfig(updated);
+        return updated;
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleTestLlmConnection = useCallback(
+    async (input: LlmTestInput): Promise<LlmTestResult | null> => {
+      if (!client.testLlmConnection) return null;
+      setError(null);
+      try {
+        return await client.testLlmConnection(input);
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      }
+    },
+    [client],
+  );
+
   const handleDeleteProject = useCallback(
     async (projectId: string): Promise<boolean> => {
       setBusy(true);
@@ -252,6 +359,33 @@ export function App({ api }: AppProps) {
       />
 
       <main className="workspace">
+        <div className="actions-row" style={{ justifyContent: "space-between", marginBottom: "12px" }}>
+          <span className={`pill ${llmConfig?.configured ? "pill--ok" : ""}`}>
+            {llmConfig?.configured
+              ? `AI 模型已连接：${llmConfig.model}`
+              : "AI 未配置（纯手动模式 100% 可用）"}
+          </span>
+          {client.updateLlmConfig && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setShowLlmSettings((prev) => !prev)}
+            >
+              {showLlmSettings ? "隐藏 AI 设置" : "AI 模型设置"}
+            </button>
+          )}
+        </div>
+
+        {showLlmSettings && client.updateLlmConfig && (
+          <LlmSettingsPanel
+            config={llmConfig}
+            busy={busy}
+            onSave={handleSaveLlmConfig}
+            onTest={handleTestLlmConnection}
+            onClose={() => setShowLlmSettings(false)}
+          />
+        )}
+
         {error && (
           <div className="alert alert--error" role="alert">
             <span>{error}</span>
@@ -267,9 +401,13 @@ export function App({ api }: AppProps) {
           <ProjectWorkspace
             project={activeProject}
             busy={busy}
+            notesContent={activeNotes}
+            llmConfigured={Boolean(llmConfig?.configured)}
             onUploadAssets={handleUploadAssets}
             onUpdateProject={handleUpdateProject}
             onReanalyze={handleReanalyze}
+            onKickstart={client.kickstartProject ? handleKickstart : undefined}
+            onSaveNotes={client.saveNotes ? handleSaveNotes : undefined}
             onDeleteProject={handleDeleteProject}
           />
         )}

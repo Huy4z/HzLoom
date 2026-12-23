@@ -16,22 +16,31 @@ import {
 } from "../utils/format";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline } from "./EnergyTimeline";
+import { PublishingNotesPanel } from "./PublishingNotesPanel";
 
 interface ProjectWorkspaceProps {
   project: SongProject;
   busy: boolean;
+  notesContent?: string;
+  llmConfigured?: boolean;
   onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<boolean>;
   onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<boolean>;
   onReanalyze: (projectId: string) => Promise<boolean>;
+  onKickstart?: (projectId: string) => Promise<boolean>;
+  onSaveNotes?: (projectId: string, content: string) => Promise<boolean>;
   onDeleteProject: (projectId: string) => Promise<boolean>;
 }
 
 export function ProjectWorkspace({
   project,
   busy,
+  notesContent = "",
+  llmConfigured = false,
   onUploadAssets,
   onUpdateProject,
   onReanalyze,
+  onKickstart,
+  onSaveNotes,
   onDeleteProject,
 }: ProjectWorkspaceProps) {
   const [title, setTitle] = useState(project.track.title || project.name);
@@ -392,6 +401,58 @@ export function ProjectWorkspace({
           </button>
         </div>
       </form>
+
+      {onKickstart && (
+        <section className="card" aria-label="AI 智能起手">
+          <div className="card__header">
+            <div>
+              <h3 className="card__title">AI 智能起手（可选）</h3>
+              <p className="card__subtitle">
+                基于音频特征集与封面主色推荐模板、组件初始参数与试看段，并顺手生成宣发灵感笔记。
+              </p>
+            </div>
+            <div className="actions-row">
+              <span className="pill">当前模板：{project.template_id}</span>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => void onKickstart(project.project_id)}
+                disabled={busy || !overview}
+              >
+                {busy ? "执行中..." : llmConfigured ? "运行 AI 智能起手" : "生成确定性默认方案"}
+              </button>
+            </div>
+          </div>
+
+          {project.ai_kickstart?.rationale && (
+            <p className="card__subtitle">{project.ai_kickstart.rationale}</p>
+          )}
+
+          {project.ai_kickstart?.warning && (
+            <div className="alert alert--reminder" role="status">
+              <span>{project.ai_kickstart.warning}</span>
+            </div>
+          )}
+
+          {project.pipeline_logs && project.pipeline_logs.length > 0 && (
+            <ul aria-label="流水线日志" style={{ margin: "8px 0 0", paddingLeft: "18px" }}>
+              {project.pipeline_logs.slice(-5).map((entry, idx) => (
+                <li key={`${entry.timestamp}-${idx}`}>
+                  [{entry.level}] {entry.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {onSaveNotes && (
+        <PublishingNotesPanel
+          content={notesContent}
+          busy={busy}
+          onSave={(content) => onSaveNotes(project.project_id, content)}
+        />
+      )}
     </>
   );
 }
