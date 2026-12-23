@@ -59,6 +59,16 @@ from hzloom.project_store import (
     ProjectNotFoundError,
     ProjectStore,
 )
+from hzloom.render_service import (
+    FullRenderRequest,
+    FullRenderRunner,
+    RenderConflictError,
+    RenderJobResponse,
+    RenderService,
+    RerunStepName,
+    StepRerunRequest,
+    StepRerunResponse,
+)
 from hzloom.template_registry import discover_templates
 
 
@@ -88,6 +98,7 @@ def create_app(
     store: ProjectStore | None = None,
     analyzer: AudioAnalyzer | None = None,
     preview_runner: PreviewRunner | None = None,
+    render_runner: FullRenderRunner | None = None,
     llm_settings_store: FilesystemLlmSettingsStore | None = None,
     llm_gateway: LlmGateway | None = None,
     templates_root: str | Path | None = None,
@@ -104,6 +115,7 @@ def create_app(
         templates_root=templates_root,
     )
     preview_service = PreviewService(store=resolved_store, runner=preview_runner)
+    render_service = RenderService(store=resolved_store, runner=render_runner)
 
     app = FastAPI(
         title="HzLoom 2.0 API",
@@ -144,6 +156,13 @@ def create_app(
     async def _handle_preview_error(_request: Request, exc: PreviewRenderError) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": str(exc)},
+        )
+
+    @app.exception_handler(RenderConflictError)
+    async def _handle_render_conflict(_request: Request, exc: RenderConflictError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
             content={"detail": str(exc)},
         )
 
@@ -310,6 +329,113 @@ def create_app(
     @app.get("/api/projects/{project_id}/previews/{filename}")
     def get_preview_file(project_id: str, filename: str) -> FileResponse:
         path, media_type = preview_service.resolve_preview_file(project_id, filename)
+        return FileResponse(
+            path=path,
+            media_type=media_type,
+            filename=path.name,
+            content_disposition_type="inline",
+        )
+
+    @app.post(
+        "/api/projects/{project_id}/render",
+        response_model=RenderJobResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def start_full_render(
+        project_id: str,
+        payload: FullRenderRequest | None = None,
+    ) -> RenderJobResponse:
+        return render_service.start_render(project_id, payload)
+
+    @app.get("/api/projects/{project_id}/render", response_model=RenderJobResponse)
+    def get_full_render_status(project_id: str) -> RenderJobResponse:
+        return render_service.get_render_status(project_id)
+
+    @app.post("/api/projects/{project_id}/render/cancel", response_model=RenderJobResponse)
+    def cancel_full_render(project_id: str) -> RenderJobResponse:
+        return render_service.cancel_render(project_id)
+
+    @app.post(
+        "/api/projects/{project_id}/steps/{step_name}/rerun",
+        response_model=StepRerunResponse,
+    )
+    async def rerun_pipeline_step(
+        project_id: str,
+        step_name: RerunStepName,
+        response: Response,
+        payload: StepRerunRequest | None = None,
+    ) -> StepRerunResponse:
+        req = payload or StepRerunRequest()
+        if step_name == "analyze":
+            updated = await run_in_threadpool(service.analyze_project, project_id)
+            return StepRerunResponse(
+                step="analyze",
+                status="completed",
+                message="已重新完成音频特征分析",
+                project=ProjectDetailResponse.from_project(updated),
+            )
+        if step_name == "ai_kickstart":
+            updated = await run_in_threadpool(service.kickstart_project, project_id)
+            return StepRerunResponse(
+                step="ai_kickstart",
+                status="completed",
+                message="已重新执行 AI 智能起手",
+                project=ProjectDetailResponse.from_project(updated),
+            )
+        if step_name == "preview":
+            await run_in_threadpool(
+                preview_service.render_frame_preview,
+                project_id,
+                FramePreviewRequest(force=True),
+            )
+            updated = service.get_project(project_id)
+            return StepRerunResponse(
+                step="preview",
+                status="completed",
+                message="已强制重新渲染单帧预览",
+                project=ProjectDetailResponse.from_project(updated),
+            )
+        if step_name == "render":
+            job = render_service.start_render(
+                project_id,
+                FullRenderRequest(
+                    preset=req.preset,
+                    width=req.width,
+                    height=req.height,
+                    fps=req.fps,
+                    resume=req.resume,
+                    encode_only=False,
+                ),
+            )
+            response.status_code = status.HTTP_202_ACCEPTED
+            return StepRerunResponse(
+                step="render",
+                status="running",
+                message="已重新启动全片渲染任务",
+                render_job=job,
+            )
+        job = render_service.start_render(
+            project_id,
+            FullRenderRequest(
+                preset=req.preset,
+                width=req.width,
+                height=req.height,
+                fps=req.fps,
+                resume=True,
+                encode_only=True,
+            ),
+        )
+        response.status_code = status.HTTP_202_ACCEPTED
+        return StepRerunResponse(
+            step="encode",
+            status="running",
+            message="已启动仅重编码 MP4 任务",
+            render_job=job,
+        )
+
+    @app.get("/api/projects/{project_id}/output/{filename}")
+    def get_output_file(project_id: str, filename: str) -> FileResponse:
+        path, media_type = render_service.resolve_output_file(project_id, filename)
         return FileResponse(
             path=path,
             media_type=media_type,

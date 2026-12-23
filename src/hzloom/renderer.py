@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from hzloom.template_registry import (
 from hzloom.visual_components import VisualComponents, resolve_visual_components
 
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
+FRAME_PROGRESS_MARKER = "__HZLOOM_FRAME_PROGRESS__="
 
 __all__ = [
     "GPU_DIAG_MARKER",
@@ -176,6 +178,8 @@ def _run_blender_job(
     blender_path: str | None = None,
     rebuild_template: bool = False,
     timeout_sec: int = 600,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[int, int, int], None] | None = None,
 ) -> GpuProbeResult:
     master_blend = ensure_master_template(
         template_id=pack.manifest.template_id,
@@ -206,15 +210,57 @@ def _run_blender_job(
         "--job",
         str(job_json_path),
     ]
-    proc = subprocess.run(
-        cmd, env=env, capture_output=True, text=True, timeout=timeout_sec, check=False
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"Blender render failed (rc={proc.returncode}):\n"
-            f"STDERR:\n{proc.stderr[-2500:]}\nSTDOUT:\n{proc.stdout[-2500:]}"
+    if cancel_event is None and on_progress is None:
+        proc = subprocess.run(
+            cmd, env=env, capture_output=True, text=True, timeout=timeout_sec, check=False
         )
-    return parse_gpu_probe_stdout(proc.stdout, resolved_blender, marker=GPU_DIAG_MARKER)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Blender render failed (rc={proc.returncode}):\n"
+                f"STDERR:\n{proc.stderr[-2500:]}\nSTDOUT:\n{proc.stdout[-2500:]}"
+            )
+        return parse_gpu_probe_stdout(proc.stdout, resolved_blender, marker=GPU_DIAG_MARKER)
+
+    popen = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    stdout_lines: list[str] = []
+    try:
+        assert popen.stdout is not None
+        for line in popen.stdout:
+            stdout_lines.append(line)
+            if cancel_event is not None and cancel_event.is_set():
+                popen.terminate()
+                try:
+                    popen.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    popen.kill()
+                raise InterruptedError("Blender render cancelled by user")
+            if on_progress is not None and line.startswith(FRAME_PROGRESS_MARKER):
+                try:
+                    payload = json.loads(line[len(FRAME_PROGRESS_MARKER) :].strip())
+                    on_progress(
+                        int(payload["completed"]),
+                        int(payload["total"]),
+                        int(payload.get("skipped", 0)),
+                    )
+                except (ValueError, KeyError):
+                    pass
+        rc = popen.wait(timeout=timeout_sec)
+    finally:
+        if popen.poll() is None:
+            popen.kill()
+            popen.wait(timeout=5)
+
+    full_stdout = "".join(stdout_lines)
+    if rc != 0:
+        raise RuntimeError(f"Blender render failed (rc={rc}):\n{full_stdout[-2500:]}")
+    return parse_gpu_probe_stdout(full_stdout, resolved_blender, marker=GPU_DIAG_MARKER)
 
 
 def render_single_frame(
@@ -277,6 +323,9 @@ def render_frame_sequence(
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
+    resume: bool = False,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[int, int, int], None] | None = None,
 ) -> tuple[list[Path], GpuProbeResult]:
     """Render a multi-frame PNG sequence via Blender 5.x RTX 4060 EEVEE."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -294,6 +343,7 @@ def render_frame_sequence(
         save_scene_blend=save_scene_blend,
     )
     job_payload["output_dir"] = str(frames_dir.resolve())
+    job_payload["resume"] = resume
 
     job_path = frames_dir.parent / "render_job_clip.json"
     gpu_result = _run_blender_job(
@@ -302,7 +352,9 @@ def render_frame_sequence(
         job_json_path=job_path,
         blender_path=blender_path,
         rebuild_template=rebuild_template,
-        timeout_sec=600,
+        timeout_sec=3600,
+        cancel_event=cancel_event,
+        on_progress=on_progress,
     )
 
     total_frames = max(1, int(round(config.duration_sec * config.fps)))

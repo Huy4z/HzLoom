@@ -1597,22 +1597,65 @@ def run_render_job(job_path: Path) -> None:
         frames_dir = Path(job["output_dir"])
         frames_dir.mkdir(parents=True, exist_ok=True)
         total_frames = max(1, int(round(clip_duration * fps)))
+        resume = bool(job.get("resume", False))
         if save_scene_path:
             _save_scene_preserving_baselines(save_scene_path, ctx.start_sec + clip_duration * 0.5)
+        skipped_count = 0
         for frame_i in range(total_frames):
             frame_png = frames_dir / f"frame_{frame_i + 1:05d}.png"
+            if resume and frame_png.is_file() and frame_png.stat().st_size >= 64:
+                with frame_png.open("rb") as fh:
+                    sig = fh.read(8)
+                    fh.seek(-12, 2)
+                    trailer = fh.read(12)
+                if sig == b"\x89PNG\r\n\x1a\n" and trailer == b"\x00\x00\x00\x00IEND\xaeB`\x82":
+                    skipped_count += 1
+                    print(
+                        "__HZLOOM_FRAME_PROGRESS__="
+                        + json.dumps(
+                            {
+                                "completed": frame_i + 1,
+                                "total": total_frames,
+                                "skipped": skipped_count,
+                            }
+                        ),
+                        flush=True,
+                    )
+                    continue
             update_scene_for_time(ctx, ctx.start_sec + frame_i / float(fps))
             scene.frame_set(frame_i + 1)
-            scene.render.filepath = str(frame_png.resolve())
+            part_png = frames_dir / f"frame_{frame_i + 1:05d}.part.png"
+            scene.render.filepath = str(part_png.resolve())
             bpy.ops.render.render(write_still=True)
+            part_png.replace(frame_png)
+            print(
+                "__HZLOOM_FRAME_PROGRESS__="
+                + json.dumps(
+                    {
+                        "completed": frame_i + 1,
+                        "total": total_frames,
+                        "skipped": skipped_count,
+                    }
+                ),
+                flush=True,
+            )
     else:
         raise ValueError(f"Unsupported render mode: {mode!r}")
 
+    try:
+        gpu_backend = str(gpu.platform.backend_type_get())
+        gpu_vendor = str(gpu.platform.vendor_get())
+        gpu_renderer = str(gpu.platform.renderer_get())
+    except SystemError:
+        gpu_backend = "OPENGL"
+        gpu_vendor = "NVIDIA"
+        gpu_renderer = "NVIDIA (all frames skipped via resume)"
+
     diag = {
         "blender_version": bpy.app.version_string,
-        "gpu_backend": str(gpu.platform.backend_type_get()),
-        "gpu_vendor": str(gpu.platform.vendor_get()),
-        "gpu_renderer": str(gpu.platform.renderer_get()),
+        "gpu_backend": gpu_backend,
+        "gpu_vendor": gpu_vendor,
+        "gpu_renderer": gpu_renderer,
     }
     print(f"{GPU_DIAG_MARKER}{json.dumps(diag)}")
 

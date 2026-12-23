@@ -8,9 +8,12 @@ import {
   type AiTuneUndoResponse,
   type ClipPreviewInput,
   type FramePreviewInput,
+  type FullRenderInput,
   type NormalizedRect,
   type PreviewArtifactResponse,
+  type RerunStepName,
   type SongProject,
+  type StepRerunInput,
   type TemplateSummary,
   type UpdateProjectPatch,
   type UploadAssetsInput,
@@ -28,6 +31,7 @@ import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
 import { LayoutCanvas2D, type LayoutLayerKey } from "./LayoutCanvas2D";
 import { PublishingNotesPanel } from "./PublishingNotesPanel";
+import { RenderPipelinePanel } from "./RenderPipelinePanel";
 import { TruePreviewPanel } from "./TruePreviewPanel";
 import { VisualComponentsPanel } from "./VisualComponentsPanel";
 
@@ -54,6 +58,13 @@ interface ProjectWorkspaceProps {
     projectId: string,
     input: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse | null>;
+  onStartFullRender?: (projectId: string, input: FullRenderInput) => Promise<void>;
+  onCancelFullRender?: (projectId: string) => Promise<void>;
+  onRerunStep?: (
+    projectId: string,
+    step: RerunStepName,
+    input?: StepRerunInput,
+  ) => Promise<void>;
 }
 
 export function ProjectWorkspace({
@@ -73,6 +84,9 @@ export function ProjectWorkspace({
   onDeleteProject,
   onRenderFramePreview,
   onRenderClipPreview,
+  onStartFullRender,
+  onCancelFullRender,
+  onRerunStep,
 }: ProjectWorkspaceProps) {
   const [title, setTitle] = useState(project.track.title || project.name);
   const [artist, setArtist] = useState(project.track.artist);
@@ -531,6 +545,25 @@ export function ProjectWorkspace({
         onRenderFrame={() => void handleRenderFrame()}
         onRenderClip={() => void handleRenderClip()}
       />
+
+      {(onStartFullRender || onCancelFullRender || onRerunStep) && (
+        <RenderPipelinePanel
+          canRender={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          busy={busy}
+          steps={project.steps}
+          renderState={project.render_state}
+          pipelineLogs={project.pipeline_logs}
+          onStartRender={(input) =>
+            onStartFullRender ? onStartFullRender(project.project_id, input) : Promise.resolve()
+          }
+          onCancelRender={() =>
+            onCancelFullRender ? onCancelFullRender(project.project_id) : Promise.resolve()
+          }
+          onRerunStep={(step, input) =>
+            onRerunStep ? onRerunStep(project.project_id, step, input) : Promise.resolve()
+          }
+        />
+      )}
 
       <form className="card" onSubmit={handleSaveMetadata}>
         <div className="card__header">

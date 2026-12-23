@@ -6,12 +6,16 @@ import {
   type AiTuneUndoResponse,
   type ClipPreviewInput,
   type FramePreviewInput,
+  type FullRenderInput,
   type LlmConfigPublicView,
   type LlmTestInput,
   type LlmTestResult,
   type PreviewArtifactResponse,
   type ProjectApiClient,
+  type RenderJobResponse,
+  type RerunStepName,
   type SongProject,
+  type StepRerunInput,
   type TemplateSummary,
   type UpdateLlmConfigInput,
   type UpdateProjectPatch,
@@ -406,6 +410,96 @@ export function App({ api }: AppProps) {
     [client],
   );
 
+  const applyRenderJob = useCallback((job: RenderJobResponse) => {
+    setActiveProject((prev) => {
+      if (!prev || prev.project_id !== job.project_id) return prev;
+      return {
+        ...prev,
+        status: job.render_state.status === "completed" ? "rendered" : prev.status,
+        render_state: job.render_state,
+        steps: job.steps,
+        pipeline_logs: job.pipeline_logs,
+      };
+    });
+  }, []);
+
+  const activeRenderStatus = activeProject?.render_state?.status;
+  useEffect(() => {
+    const pid = activeProject?.project_id;
+    const isRunning =
+      activeRenderStatus === "queued" ||
+      activeRenderStatus === "rendering_frames" ||
+      activeRenderStatus === "encoding";
+    if (!pid || !isRunning || !client.getRenderStatus) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void client
+        .getRenderStatus!(pid)
+        .then((job) => {
+          if (!cancelled) applyRenderJob(job);
+        })
+        .catch(() => {
+          // transient poll failure; retry on next tick
+        });
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [client, activeProject?.project_id, activeRenderStatus, applyRenderJob]);
+
+  const handleStartFullRender = useCallback(
+    async (projectId: string, input: FullRenderInput): Promise<void> => {
+      if (!client.startFullRender) return;
+      setError(null);
+      try {
+        const job = await client.startFullRender(projectId, input);
+        applyRenderJob(job);
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    },
+    [client, applyRenderJob],
+  );
+
+  const handleCancelFullRender = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!client.cancelFullRender) return;
+      setError(null);
+      try {
+        const job = await client.cancelFullRender(projectId);
+        applyRenderJob(job);
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    },
+    [client, applyRenderJob],
+  );
+
+  const handleRerunStep = useCallback(
+    async (projectId: string, step: RerunStepName, input?: StepRerunInput): Promise<void> => {
+      if (!client.rerunStep) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.rerunStep(projectId, step, input);
+        if (res.project) {
+          setActiveProject(res.project);
+        }
+        if (res.render_job) {
+          applyRenderJob(res.render_job);
+        }
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, applyRenderJob],
+  );
+
   const handleDeleteProject = useCallback(
     async (projectId: string): Promise<boolean> => {
       setBusy(true);
@@ -512,6 +606,9 @@ export function App({ api }: AppProps) {
             onDeleteProject={handleDeleteProject}
             onRenderFramePreview={handleRenderFramePreview}
             onRenderClipPreview={handleRenderClipPreview}
+            onStartFullRender={client.startFullRender ? handleStartFullRender : undefined}
+            onCancelFullRender={client.cancelFullRender ? handleCancelFullRender : undefined}
+            onRerunStep={client.rerunStep ? handleRerunStep : undefined}
           />
         )}
       </main>
