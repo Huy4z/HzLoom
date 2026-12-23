@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hzloom"
+version = "0.1.0"
+description = "HzLoom 2.0 — Blender-powered music visualization workbench and lightweight AI agent workflow"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "httpx>=0.28.0",
+    "librosa>=0.10.2",
+    "mutagen>=1.47.0",
+    "numpy>=2.0.0",
+    "pillow>=11.0.0",
+    "pydantic>=2.10.0",
+    "python-multipart>=0.0.37",
+    "scipy>=1.14.0",
+    "soundfile>=0.12.1",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+hzloom = "hzloom.cli:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "mypy>=1.14.0",
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hzloom"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "gpu: requires local NVIDIA RTX 4060 + Blender 5.x + FFmpeg NVENC",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+files = ["src/hzloom", "tests"]

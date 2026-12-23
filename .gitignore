@@ -14,3 +14,4 @@ temp/
 *.sqlite-wal
 *.sqlite-shm
 .scratch/
+*.blend[0-9]*
