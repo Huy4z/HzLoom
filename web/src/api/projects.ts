@@ -302,7 +302,28 @@ export interface SongProject {
   uses_default_music_icon: boolean;
   needs_cover_reminder: boolean;
   cover_reminder_message: string | null;
+  can_undo_ai_tune?: boolean;
   asset_urls: ProjectAssetUrls;
+}
+
+export type AiTuneStatus = "applied" | "rejected" | "unconfigured" | "error";
+
+export interface AiTuneResponse {
+  status: AiTuneStatus;
+  applied: boolean;
+  message: string;
+  patch: Record<string, unknown>;
+  changed_fields: string[];
+  can_undo: boolean;
+  suggest_preview: boolean;
+  project: SongProject;
+}
+
+export interface AiTuneUndoResponse {
+  reverted: boolean;
+  message: string;
+  can_undo: boolean;
+  project: SongProject;
 }
 
 export interface ProjectListResponse {
@@ -360,6 +381,8 @@ export interface ProjectApiClient {
   updateLlmConfig?: (patch: UpdateLlmConfigInput) => Promise<LlmConfigPublicView>;
   testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
   kickstartProject?: (projectId: string) => Promise<SongProject>;
+  tuneProject?: (projectId: string, instruction: string) => Promise<AiTuneResponse>;
+  undoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse>;
   getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
   saveNotes?: (projectId: string, content: string) => Promise<PublishingNotesResponse>;
 }
@@ -537,6 +560,26 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         { method: "POST" },
       );
       return parseJsonOrThrow<SongProject>(res);
+    },
+
+    async tuneProject(projectId, instruction) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ instruction }),
+        },
+      );
+      return parseJsonOrThrow<AiTuneResponse>(res);
+    },
+
+    async undoAiTune(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune/undo`),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<AiTuneUndoResponse>(res);
     },
 
     async getNotes(projectId) {
