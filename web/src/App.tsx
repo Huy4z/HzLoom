@@ -2,11 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createHttpProjectApiClient,
+  type ClipPreviewInput,
+  type FramePreviewInput,
   type LlmConfigPublicView,
   type LlmTestInput,
   type LlmTestResult,
+  type PreviewArtifactResponse,
   type ProjectApiClient,
   type SongProject,
+  type TemplateSummary,
   type UpdateLlmConfigInput,
   type UpdateProjectPatch,
   type UploadAssetsInput,
@@ -33,6 +37,7 @@ export function App({ api }: AppProps) {
   const client = useMemo(() => api ?? createHttpProjectApiClient(), [api]);
 
   const [projects, setProjects] = useState<SongProject[]>([]);
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [totalProjects, setTotalProjects] = useState<number>(0);
   const [activeProject, setActiveProject] = useState<SongProject | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(true);
@@ -61,8 +66,12 @@ export function App({ api }: AppProps) {
       setLoadingList(true);
       setError(null);
       try {
-        const res = await client.listProjects({ limit: PAGE_SIZE, offset: 0 });
+        const [res, tplRes] = await Promise.all([
+          client.listProjects({ limit: PAGE_SIZE, offset: 0 }),
+          client.listTemplates ? client.listTemplates().catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+        ]);
         if (cancelled) return;
+        setTemplates(tplRes.items);
         setProjects(res.items);
         setTotalProjects(res.total);
         if (res.items.length > 0) {
@@ -242,6 +251,46 @@ export function App({ api }: AppProps) {
     [client, runProjectMutation],
   );
 
+  const handleRenderFramePreview = useCallback(
+    async (
+      projectId: string,
+      input: FramePreviewInput,
+    ): Promise<PreviewArtifactResponse | null> => {
+      if (!client.renderFramePreview) return null;
+      setBusy(true);
+      setError(null);
+      try {
+        return await client.renderFramePreview(projectId, input);
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const handleRenderClipPreview = useCallback(
+    async (
+      projectId: string,
+      input: ClipPreviewInput,
+    ): Promise<PreviewArtifactResponse | null> => {
+      if (!client.renderClipPreview) return null;
+      setBusy(true);
+      setError(null);
+      try {
+        return await client.renderClipPreview(projectId, input);
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+
   const handleKickstart = useCallback(
     async (projectId: string): Promise<boolean> => {
       if (!client.kickstartProject) return false;
@@ -400,6 +449,7 @@ export function App({ api }: AppProps) {
         ) : (
           <ProjectWorkspace
             project={activeProject}
+            templates={templates}
             busy={busy}
             notesContent={activeNotes}
             llmConfigured={Boolean(llmConfig?.configured)}
@@ -409,6 +459,8 @@ export function App({ api }: AppProps) {
             onKickstart={client.kickstartProject ? handleKickstart : undefined}
             onSaveNotes={client.saveNotes ? handleSaveNotes : undefined}
             onDeleteProject={handleDeleteProject}
+            onRenderFramePreview={handleRenderFramePreview}
+            onRenderClipPreview={handleRenderClipPreview}
           />
         )}
       </main>

@@ -11,6 +11,148 @@ export type CoverSource = "none" | "uploaded" | "embedded";
 export type BackgroundSource = "none" | "uploaded" | "cover_reuse";
 export type MetadataSource = "tags" | "filename_fallback" | "manual";
 
+export type BackgroundMode = "artwork" | "blurred_cover";
+export type CoverShape = "square" | "circle" | "hidden";
+export type SpectrumStyle = "bars" | "waveform" | "radial" | "particles";
+export type TextOverlayStyle = "hud" | "artistic" | "hidden";
+
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface BackgroundComponent {
+  mode: BackgroundMode;
+  blur_strength: number;
+  bass_zoom_strength: number;
+}
+
+export interface CoverComponent {
+  shape: CoverShape;
+  rect: NormalizedRect;
+  show_border: boolean;
+  glow_enabled: boolean;
+}
+
+export interface SpectrumComponent {
+  style: SpectrumStyle;
+  rect: NormalizedRect;
+  primary_color: string;
+  secondary_color: string;
+  sensitivity: number;
+}
+
+export interface TextOverlayComponent {
+  style: TextOverlayStyle;
+  rect: NormalizedRect;
+  title?: string | null;
+  artist?: string | null;
+  genre?: string | null;
+  primary_color: string;
+  show_progress: boolean;
+}
+
+export interface EffectsComponent {
+  bloom_intensity: number;
+  floating_particles: boolean;
+  bass_shake: number;
+  chromatic_aberration: number;
+}
+
+export interface VisualComponents {
+  background: BackgroundComponent;
+  cover: CoverComponent;
+  spectrum: SpectrumComponent;
+  text_overlay: TextOverlayComponent;
+  effects: EffectsComponent;
+}
+
+export const DEFAULT_VISUAL_COMPONENTS: VisualComponents = {
+  background: {
+    mode: "blurred_cover",
+    blur_strength: 0.65,
+    bass_zoom_strength: 0.8,
+  },
+  cover: {
+    shape: "square",
+    rect: { x: 0.028, y: 0.395, w: 0.253125, h: 0.45 },
+    show_border: true,
+    glow_enabled: true,
+  },
+  spectrum: {
+    style: "waveform",
+    rect: { x: 0.415, y: 0.435, w: 0.53, h: 0.343 },
+    primary_color: "#FF0A28",
+    secondary_color: "#38E4FF",
+    sensitivity: 1.0,
+  },
+  text_overlay: {
+    style: "hud",
+    rect: { x: 0.392, y: 0.112, w: 0.576, h: 0.78 },
+    title: null,
+    artist: null,
+    genre: null,
+    primary_color: "#F5F8FF",
+    show_progress: true,
+  },
+  effects: {
+    bloom_intensity: 0.34,
+    floating_particles: true,
+    bass_shake: 0.45,
+    chromatic_aberration: 0.012,
+  },
+};
+
+export interface TemplateSummary {
+  template_id: string;
+  version: string;
+  name: string;
+  description: string;
+  style_tags: string[];
+  aspect_ratio: string;
+  default_resolution: [number, number];
+  default_fps: number;
+  default_components: VisualComponents;
+}
+
+export interface TemplateListResponse {
+  items: TemplateSummary[];
+}
+
+export interface FramePreviewInput {
+  frame_time_sec?: number;
+  width?: number;
+  height?: number;
+  force?: boolean;
+}
+
+export interface ClipPreviewInput {
+  start_sec?: number;
+  duration_sec?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  force?: boolean;
+}
+
+export interface PreviewArtifactResponse {
+  kind: "frame" | "clip";
+  cache_key: string;
+  cache_hit: boolean;
+  filename: string;
+  url: string;
+  width: number;
+  height: number;
+  fps?: number | null;
+  frame_time_sec?: number | null;
+  start_sec?: number | null;
+  duration_sec?: number | null;
+  elapsed_sec: number;
+  created_at: string;
+}
+
 export const AUDIO_ACCEPT = ".wav,.mp3,.flac,.m4a,.ogg,audio/*";
 export const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,image/*";
 
@@ -145,7 +287,7 @@ export interface SongProject {
   updated_at: string;
   archived: boolean;
   template_id: string;
-  visual_components?: Record<string, unknown> | null;
+  visual_components?: VisualComponents | null;
   recommended_preview_window?: ClimaxWindow | null;
   track: ProjectTrackInfo;
   assets: ProjectAssets;
@@ -181,6 +323,8 @@ export interface CreateProjectInput {
 export interface UpdateProjectPatch {
   name?: string;
   template_id?: string;
+  visual_components?: VisualComponents;
+  reset_components_to_template?: boolean;
   track?: {
     title?: string;
     artist?: string;
@@ -196,6 +340,7 @@ export interface UploadAssetsInput {
 }
 
 export interface ProjectApiClient {
+  listTemplates?: () => Promise<TemplateListResponse>;
   listProjects: (params?: ListProjectsParams) => Promise<ProjectListResponse>;
   createProject: (input?: CreateProjectInput) => Promise<SongProject>;
   getProject: (projectId: string) => Promise<SongProject>;
@@ -203,6 +348,14 @@ export interface ProjectApiClient {
   uploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<SongProject>;
   analyzeProject: (projectId: string) => Promise<SongProject>;
   deleteProject: (projectId: string) => Promise<void>;
+  renderFramePreview?: (
+    projectId: string,
+    input?: FramePreviewInput,
+  ) => Promise<PreviewArtifactResponse>;
+  renderClipPreview?: (
+    projectId: string,
+    input?: ClipPreviewInput,
+  ) => Promise<PreviewArtifactResponse>;
   getLlmConfig?: () => Promise<LlmConfigPublicView>;
   updateLlmConfig?: (patch: UpdateLlmConfigInput) => Promise<LlmConfigPublicView>;
   testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
@@ -254,6 +407,11 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
   const url = (path: string) => `${baseUrl}${path}`;
 
   return {
+    async listTemplates() {
+      const res = await fetch(url("/api/templates"));
+      return parseJsonOrThrow<TemplateListResponse>(res);
+    },
+
     async listProjects(params) {
       const search = new URLSearchParams();
       if (params?.limit !== undefined) {
@@ -324,6 +482,30 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       if (!res.ok) {
         await parseJsonOrThrow(res);
       }
+    },
+
+    async renderFramePreview(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/frame`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewArtifactResponse>(res);
+    },
+
+    async renderClipPreview(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/clip`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewArtifactResponse>(res);
     },
 
     async getLlmConfig() {

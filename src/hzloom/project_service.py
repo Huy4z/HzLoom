@@ -36,6 +36,8 @@ from hzloom.project_models import (
     utc_now,
 )
 from hzloom.project_store import ProjectStore
+from hzloom.template_registry import TemplatePackError, load_template_pack
+from hzloom.visual_components import VisualComponents
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
@@ -124,6 +126,13 @@ class ProjectService:
             stale_relpaths.append(old_relpath)
         return saved_path
 
+    def _default_components_for_template(self, template_id: str) -> VisualComponents:
+        try:
+            pack = load_template_pack(template_id)
+            return pack.manifest.resolved_default_components()
+        except TemplatePackError:
+            return VisualComponents()
+
     def create_project(self, payload: CreateProjectRequest | None = None) -> SongProject:
         req = payload or CreateProjectRequest()
         name = (req.name or "").strip() or "Untitled Track"
@@ -131,6 +140,7 @@ class ProjectService:
             project_id=_generate_project_id(name),
             name=name,
             template_id=req.template_id,
+            visual_components=self._default_components_for_template(req.template_id),
         )
         return self._store.create(project)
 
@@ -164,6 +174,11 @@ class ProjectService:
             updates["name"] = patch.name
         if patch.template_id is not None:
             updates["template_id"] = patch.template_id
+        if patch.visual_components is not None:
+            updates["visual_components"] = patch.visual_components
+        elif patch.reset_components_to_template:
+            target_template = patch.template_id or project.template_id
+            updates["visual_components"] = self._default_components_for_template(target_template)
         if patch.track is not None:
             track_updates: dict[str, object] = {}
             if patch.track.title is not None:

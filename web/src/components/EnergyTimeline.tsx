@@ -1,11 +1,23 @@
+import type { MouseEvent as ReactMouseEvent } from "react";
 import type { AudioOverview } from "../api/projects";
 import { formatTimecode } from "../utils/format";
 
-interface EnergyTimelineProps {
-  overview: AudioOverview;
+export interface PreviewWindowSelection {
+  startSec: number;
+  durationSec: number;
 }
 
-export function EnergyTimeline({ overview }: EnergyTimelineProps) {
+interface EnergyTimelineProps {
+  overview: AudioOverview;
+  selectedWindow?: PreviewWindowSelection;
+  onSelectWindow?: (next: PreviewWindowSelection) => void;
+}
+
+export function EnergyTimeline({
+  overview,
+  selectedWindow,
+  onSelectWindow,
+}: EnergyTimelineProps) {
   const points = overview.loudness_curve.length > 0 ? overview.loudness_curve : [0.2, 0.4, 0.3];
   const bass = overview.bass_curve.length === points.length ? overview.bass_curve : [];
   const duration = Math.max(overview.duration_sec, 0.1);
@@ -22,6 +34,24 @@ export function EnergyTimeline({ overview }: EnergyTimelineProps) {
   const climaxRightPct = Math.min(1, Math.max(climaxLeftPct, overview.climax.end_sec / duration));
   const climaxX = padX + climaxLeftPct * plotW;
   const climaxW = Math.max(6, (climaxRightPct - climaxLeftPct) * plotW);
+
+  const selStart = selectedWindow ? selectedWindow.startSec : overview.climax.start_sec;
+  const selDur = selectedWindow ? selectedWindow.durationSec : overview.climax.duration_sec;
+  const selLeftPct = Math.min(1, Math.max(0, selStart / duration));
+  const selRightPct = Math.min(1, Math.max(selLeftPct, (selStart + selDur) / duration));
+  const selX = padX + selLeftPct * plotW;
+  const selW = Math.max(8, (selRightPct - selLeftPct) * plotW);
+
+  function handleTimelineClick(event: ReactMouseEvent<SVGSVGElement>) {
+    if (!onSelectWindow) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const clickedSec = ratio * duration;
+    const maxStart = Math.max(0, duration - selDur);
+    const nextStart = Math.round(Math.min(maxStart, Math.max(0, clickedSec - selDur / 2)) * 10) / 10;
+    onSelectWindow({ startSec: nextStart, durationSec: selDur });
+  }
 
   const barStep = plotW / Math.max(points.length, 1);
   const barW = Math.max(1.5, barStep * 0.68);
@@ -51,9 +81,10 @@ export function EnergyTimeline({ overview }: EnergyTimelineProps) {
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="energy-timeline__svg"
+        className={`energy-timeline__svg ${onSelectWindow ? "energy-timeline__svg--interactive" : ""}`}
         role="img"
         aria-label="音频响度能量概览与高潮区间"
+        onClick={handleTimelineClick}
       >
         <defs>
           <linearGradient id="climaxShade" x1="0" y1="0" x2="0" y2="1">
@@ -89,6 +120,22 @@ export function EnergyTimeline({ overview }: EnergyTimelineProps) {
           stroke="rgba(255, 34, 68, 0.75)"
           strokeWidth="1.2"
         />
+
+        {/* User-selected 5-8s preview window */}
+        {selectedWindow && (
+          <rect
+            data-testid="preview-window-selection"
+            x={selX}
+            y={padTop - 6}
+            width={selW}
+            height={plotH + 10}
+            rx="4"
+            fill="rgba(56, 228, 255, 0.16)"
+            stroke="#38E4FF"
+            strokeWidth="1.8"
+            strokeDasharray="4 2"
+          />
+        )}
 
         {/* Loudness bars */}
         {points.map((val, idx) => {

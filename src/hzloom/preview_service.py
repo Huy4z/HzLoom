@@ -1,0 +1,510 @@
+"""On-demand TruePreview service with content-hash caching and injectable Render Runner."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+from hzloom.ffmpeg_encoder import encode_frames_nvenc
+from hzloom.media_assets import MediaValidationError, guess_media_type
+from hzloom.models import AudioFeatures, PreviewRenderConfig
+from hzloom.overlay import build_overlay_assets
+from hzloom.project_models import SongProject, utc_now
+from hzloom.project_service import AssetNotFoundError
+from hzloom.project_store import ProjectStore
+from hzloom.renderer import (
+    load_template_pack,
+    render_frame_sequence,
+    render_single_frame,
+)
+from hzloom.visual_components import VisualComponents
+
+PreviewKind = Literal["frame", "clip"]
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+class FramePreviewRequest(BaseModel):
+    """Request payload for on-demand single-frame Blender TruePreview."""
+
+    frame_time_sec: float | None = Field(default=None, ge=0.0)
+    width: int = Field(default=1280, ge=320, le=3840)
+    height: int = Field(default=720, ge=180, le=2160)
+    force: bool = False
+
+
+class ClipPreviewRequest(BaseModel):
+    """Request payload for on-demand 5-8s audio-synced Blender TruePreview clip."""
+
+    start_sec: float | None = Field(default=None, ge=0.0)
+    duration_sec: float = Field(default=5.0, ge=1.0, le=8.0)
+    width: int = Field(default=1280, ge=320, le=3840)
+    height: int = Field(default=720, ge=180, le=2160)
+    fps: int = Field(default=30, ge=15, le=60)
+    force: bool = False
+
+
+class PreviewArtifactResponse(BaseModel):
+    """API response describing a rendered or cached TruePreview artifact."""
+
+    kind: PreviewKind
+    cache_key: str
+    cache_hit: bool
+    filename: str
+    url: str
+    width: int
+    height: int
+    fps: int | None = None
+    frame_time_sec: float | None = None
+    start_sec: float | None = None
+    duration_sec: float | None = None
+    elapsed_sec: float = Field(ge=0.0)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class PreviewRenderError(RuntimeError):
+    """Raised when Blender/FFmpeg preview rendering fails."""
+
+
+class PreviewRunner(Protocol):
+    """External render boundary for TruePreview (real Blender 5.x or test double)."""
+
+    def render_frame(
+        self,
+        *,
+        project_id: str,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cover_path: Path | None,
+        background_path: Path | None,
+        output_png: Path,
+        frame_time_sec: float,
+        width: int,
+        height: int,
+    ) -> None: ...
+
+    def render_clip(
+        self,
+        *,
+        project_id: str,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cover_path: Path | None,
+        background_path: Path | None,
+        output_mp4: Path,
+        start_sec: float,
+        duration_sec: float,
+        width: int,
+        height: int,
+        fps: int,
+    ) -> None: ...
+
+
+class BlenderPreviewRunner:
+    """Real Ubuntu Blender 5.x GPU + FFmpeg NVENC preview runner."""
+
+    def render_frame(
+        self,
+        *,
+        project_id: str,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cover_path: Path | None,
+        background_path: Path | None,
+        output_png: Path,
+        frame_time_sec: float,
+        width: int,
+        height: int,
+    ) -> None:
+        del project_id, audio_path
+        pack = load_template_pack(template_id)
+        features = AudioFeatures.model_validate_json(
+            audio_features_path.read_text(encoding="utf-8")
+        )
+        cfg = PreviewRenderConfig(
+            template_id=template_id,
+            width=width,
+            height=height,
+            fps=features.fps,
+            start_sec=max(0.0, frame_time_sec),
+            duration_sec=1.0,
+            cover_path=str(cover_path) if cover_path else None,
+            background_path=str(background_path) if background_path else None,
+        )
+        work_dir = Path(tempfile.mkdtemp(prefix="hzloom_frame_", dir=str(output_png.parent)))
+        try:
+            hud_assets = build_overlay_assets(
+                output_dir=work_dir / "hud",
+                metadata=features.metadata,
+                bpm=features.bpm,
+                config=cfg,
+                components=components,
+                layout=pack.manifest.layout,
+                custom_fonts=pack.resolved_fonts,
+                custom_vectors=pack.resolved_vectors,
+            )
+            render_single_frame(
+                features=features,
+                audio_features_json=audio_features_path,
+                hud_assets=hud_assets,
+                output_png=output_png,
+                config=cfg,
+                components=components,
+                frame_time_sec=frame_time_sec,
+            )
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+    def render_clip(
+        self,
+        *,
+        project_id: str,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cover_path: Path | None,
+        background_path: Path | None,
+        output_mp4: Path,
+        start_sec: float,
+        duration_sec: float,
+        width: int,
+        height: int,
+        fps: int,
+    ) -> None:
+        del project_id
+        pack = load_template_pack(template_id)
+        features = AudioFeatures.model_validate_json(
+            audio_features_path.read_text(encoding="utf-8")
+        )
+        cfg = PreviewRenderConfig(
+            template_id=template_id,
+            width=width,
+            height=height,
+            fps=fps,
+            start_sec=start_sec,
+            duration_sec=duration_sec,
+            cover_path=str(cover_path) if cover_path else None,
+            background_path=str(background_path) if background_path else None,
+        )
+        work_dir = Path(tempfile.mkdtemp(prefix="hzloom_clip_", dir=str(output_mp4.parent)))
+        try:
+            hud_assets = build_overlay_assets(
+                output_dir=work_dir / "hud",
+                metadata=features.metadata,
+                bpm=features.bpm,
+                config=cfg,
+                components=components,
+                layout=pack.manifest.layout,
+                custom_fonts=pack.resolved_fonts,
+                custom_vectors=pack.resolved_vectors,
+            )
+            frames_dir = work_dir / "frames"
+            render_frame_sequence(
+                features=features,
+                audio_features_json=audio_features_path,
+                hud_assets=hud_assets,
+                frames_dir=frames_dir,
+                config=cfg,
+                components=components,
+            )
+            encode_frames_nvenc(
+                frames_dir=frames_dir,
+                audio_path=audio_path,
+                output_mp4=output_mp4,
+                fps=fps,
+                start_sec=start_sec,
+                duration_sec=duration_sec,
+            )
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _file_fingerprint(path: Path | None) -> str:
+    if path is None or not path.is_file():
+        return "none"
+    stat = path.stat()
+    return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
+
+
+def compute_preview_cache_key(
+    *,
+    kind: PreviewKind,
+    project: SongProject,
+    audio_path: Path,
+    cover_path: Path | None,
+    background_path: Path | None,
+    params: dict[str, object],
+) -> str:
+    """Compute a deterministic 16-char content hash for preview cache lookup."""
+    payload = {
+        "kind": kind,
+        "template_id": project.template_id,
+        "visual_components": project.visual_components.model_dump(mode="json"),
+        "track": {
+            "title": project.track.title,
+            "artist": project.track.artist,
+            "genre": project.track.genre,
+        },
+        "assets": {
+            "audio": _file_fingerprint(audio_path),
+            "cover": _file_fingerprint(cover_path),
+            "background": _file_fingerprint(background_path),
+        },
+        "params": params,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+class PreviewService:
+    """Coordinates on-demand TruePreview rendering and hash-based cache reuse."""
+
+    def __init__(
+        self,
+        store: ProjectStore,
+        *,
+        runner: PreviewRunner | None = None,
+    ) -> None:
+        self._store = store
+        self._runner: PreviewRunner = runner or BlenderPreviewRunner()
+
+    def _resolve_inputs(
+        self, project_id: str
+    ) -> tuple[SongProject, Path, Path, Path | None, Path | None]:
+        project = self._store.get(project_id)
+        if not project.assets.audio_relpath:
+            raise MediaValidationError("Upload an audio file before generating previews")
+        if not project.audio_features_relpath:
+            raise MediaValidationError("Run audio analysis before generating previews")
+
+        audio_path = self._store.resolve_asset_path(project_id, project.assets.audio_relpath)
+        features_path = self._store.resolve_asset_path(project_id, project.audio_features_relpath)
+        if not audio_path.is_file() or not features_path.is_file():
+            raise MediaValidationError("Required audio or analysis file is missing on disk")
+
+        cover_path: Path | None = None
+        if project.assets.cover_relpath:
+            cand = self._store.resolve_asset_path(project_id, project.assets.cover_relpath)
+            if cand.is_file():
+                cover_path = cand
+
+        bg_path: Path | None = None
+        eff_bg = project.assets.effective_background_relpath
+        if eff_bg:
+            cand = self._store.resolve_asset_path(project_id, eff_bg)
+            if cand.is_file():
+                bg_path = cand
+
+        return project, audio_path, features_path, cover_path, bg_path
+
+    def _mark_preview_ready(self, project_id: str) -> None:
+        latest = self._store.get(project_id)
+        next_status = latest.status if latest.status == "rendered" else "preview_ready"
+        next_steps = latest.steps.model_copy(update={"preview": "completed"})
+        self._store.save(
+            latest.model_copy(update={"status": next_status, "steps": next_steps})
+        )
+
+    def render_frame_preview(
+        self,
+        project_id: str,
+        req: FramePreviewRequest | None = None,
+    ) -> PreviewArtifactResponse:
+        request = req or FramePreviewRequest()
+        project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
+
+        duration = (
+            project.audio_overview.duration_sec
+            if project.audio_overview is not None
+            else (project.track.duration_sec or 10.0)
+        )
+        default_time = (
+            project.audio_overview.climax.start_sec
+            + project.audio_overview.climax.duration_sec * 0.45
+            if project.audio_overview is not None
+            else duration * 0.5
+        )
+        raw_time = request.frame_time_sec if request.frame_time_sec is not None else default_time
+        frame_time = round(min(max(0.0, raw_time), max(0.0, duration - 0.05)), 3)
+
+        cache_key = compute_preview_cache_key(
+            kind="frame",
+            project=project,
+            audio_path=audio_path,
+            cover_path=cover_path,
+            background_path=bg_path,
+            params={
+                "frame_time_sec": frame_time,
+                "width": request.width,
+                "height": request.height,
+            },
+        )
+        filename = f"frame_{cache_key}.png"
+        output_png = self._store.resolve_asset_path(project_id, f"previews/{filename}")
+        url = f"/api/projects/{project_id}/previews/{filename}"
+
+        if output_png.is_file() and not request.force:
+            return PreviewArtifactResponse(
+                kind="frame",
+                cache_key=cache_key,
+                cache_hit=True,
+                filename=filename,
+                url=url,
+                width=request.width,
+                height=request.height,
+                frame_time_sec=frame_time,
+                elapsed_sec=0.0,
+            )
+
+        t0 = time.perf_counter()
+        try:
+            output_png.parent.mkdir(parents=True, exist_ok=True)
+            self._runner.render_frame(
+                project_id=project_id,
+                template_id=project.template_id,
+                components=project.visual_components,
+                audio_path=audio_path,
+                audio_features_path=features_path,
+                cover_path=cover_path,
+                background_path=bg_path,
+                output_png=output_png,
+                frame_time_sec=frame_time,
+                width=request.width,
+                height=request.height,
+            )
+        except Exception as exc:
+            raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
+
+        elapsed = round(time.perf_counter() - t0, 3)
+        self._mark_preview_ready(project_id)
+        return PreviewArtifactResponse(
+            kind="frame",
+            cache_key=cache_key,
+            cache_hit=False,
+            filename=filename,
+            url=url,
+            width=request.width,
+            height=request.height,
+            frame_time_sec=frame_time,
+            elapsed_sec=elapsed,
+        )
+
+    def render_clip_preview(
+        self,
+        project_id: str,
+        req: ClipPreviewRequest | None = None,
+    ) -> PreviewArtifactResponse:
+        request = req or ClipPreviewRequest()
+        project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
+
+        duration = (
+            project.audio_overview.duration_sec
+            if project.audio_overview is not None
+            else (project.track.duration_sec or 10.0)
+        )
+        default_start = (
+            project.audio_overview.climax.start_sec
+            if project.audio_overview is not None
+            else 0.0
+        )
+        start_sec = round(
+            min(
+                max(0.0, request.start_sec if request.start_sec is not None else default_start),
+                max(0.0, duration - 0.5),
+            ),
+            3,
+        )
+        effective_dur = round(min(request.duration_sec, max(0.5, duration - start_sec)), 3)
+
+        cache_key = compute_preview_cache_key(
+            kind="clip",
+            project=project,
+            audio_path=audio_path,
+            cover_path=cover_path,
+            background_path=bg_path,
+            params={
+                "start_sec": start_sec,
+                "duration_sec": effective_dur,
+                "width": request.width,
+                "height": request.height,
+                "fps": request.fps,
+            },
+        )
+        filename = f"clip_{cache_key}.mp4"
+        output_mp4 = self._store.resolve_asset_path(project_id, f"previews/{filename}")
+        url = f"/api/projects/{project_id}/previews/{filename}"
+
+        if output_mp4.is_file() and not request.force:
+            return PreviewArtifactResponse(
+                kind="clip",
+                cache_key=cache_key,
+                cache_hit=True,
+                filename=filename,
+                url=url,
+                width=request.width,
+                height=request.height,
+                fps=request.fps,
+                start_sec=start_sec,
+                duration_sec=effective_dur,
+                elapsed_sec=0.0,
+            )
+
+        t0 = time.perf_counter()
+        try:
+            output_mp4.parent.mkdir(parents=True, exist_ok=True)
+            self._runner.render_clip(
+                project_id=project_id,
+                template_id=project.template_id,
+                components=project.visual_components,
+                audio_path=audio_path,
+                audio_features_path=features_path,
+                cover_path=cover_path,
+                background_path=bg_path,
+                output_mp4=output_mp4,
+                start_sec=start_sec,
+                duration_sec=effective_dur,
+                width=request.width,
+                height=request.height,
+                fps=request.fps,
+            )
+        except Exception as exc:
+            raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc
+
+        elapsed = round(time.perf_counter() - t0, 3)
+        self._mark_preview_ready(project_id)
+        return PreviewArtifactResponse(
+            kind="clip",
+            cache_key=cache_key,
+            cache_hit=False,
+            filename=filename,
+            url=url,
+            width=request.width,
+            height=request.height,
+            fps=request.fps,
+            start_sec=start_sec,
+            duration_sec=effective_dur,
+            elapsed_sec=elapsed,
+        )
+
+    def resolve_preview_file(self, project_id: str, filename: str) -> tuple[Path, str]:
+        if not _SAFE_FILENAME_RE.fullmatch(filename):
+            raise AssetNotFoundError(f"Invalid preview filename: {filename!r}")
+        path = self._store.resolve_asset_path(project_id, f"previews/{filename}")
+        if not path.is_file():
+            raise AssetNotFoundError(f"Preview file not found: {filename}")
+        return path, guess_media_type(path)
