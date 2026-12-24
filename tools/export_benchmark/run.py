@@ -28,6 +28,13 @@ from hzloom.project_store import FilesystemProjectStore
 from hzloom.render_service import FullRenderRequest, RenderService
 
 REPO = Path(__file__).resolve().parents[2]
+BENCHMARK_ENV = (
+    "HZLOOM_BENCH_TRACE",
+    "HZLOOM_BENCH_FRAMES",
+    "HZLOOM_BENCH_NO_PNG",
+    "HZLOOM_BENCH_VERIFY",
+    "HZLOOM_BENCH_PNG_COMPRESSION",
+)
 
 
 def timed_subprocess(
@@ -58,10 +65,16 @@ def save_capture(root: Path, kwargs: dict[str, Any]) -> None:
 
 
 def capture_blender(
-    root: Path, original: Callable[..., GpuProbeResult], *args: Any, **kwargs: Any
+    root: Path,
+    capture_durations: list[int],
+    original: Callable[..., GpuProbeResult],
+    *args: Any,
+    **kwargs: Any,
 ) -> GpuProbeResult:
     if not (root / "job.json").exists():
+        started = time.perf_counter_ns()
         save_capture(root, kwargs)
+        capture_durations.append(time.perf_counter_ns() - started)
     return original(*args, **kwargs)
 
 
@@ -93,6 +106,7 @@ def time_export(
     store = FilesystemProjectStore(run / "projects")
     service = RenderService(store=store)
     timings: list[dict[str, Any]] = []
+    capture_durations: list[int] = []
     encoder = SimpleNamespace(
         run=lambda command, **kwargs: timed_subprocess(timings, command, **kwargs)
     )
@@ -102,7 +116,7 @@ def time_export(
         patch.object(
             renderer,
             "_run_blender_job",
-            lambda *a, **kw: capture_blender(root, original_run, *a, **kw),
+            lambda *a, **kw: capture_blender(root, capture_durations, original_run, *a, **kw),
         ),
         patch.object(
             renderer,
@@ -128,6 +142,7 @@ def time_export(
         "started_ns": started,
         "ended_ns": ended,
         "subprocesses": timings,
+        "fixture_capture_ns": sum(capture_durations),
     }
     (run / "timings.json").write_text(json.dumps(record, indent=2))
     if state.status != "completed":
@@ -169,7 +184,9 @@ def diagnostic(root: Path, run: Path, output: Path, limit: int, no_png: bool) ->
     total = max(1, round(payload["duration_sec"] * payload["config"]["fps"]))
     if not 1 <= limit <= total:
         raise ValueError(f"Requested {limit} diagnostic frames from a {total}-frame job")
-    output.mkdir()
+    output.mkdir(exist_ok=True)
+    if any(output.iterdir()):
+        raise ValueError(f"Diagnostic output must be empty: {output}")
     payload["output_dir"] = str(output.resolve())
     payload["resume"] = False
     os.environ["HZLOOM_BENCH_FRAMES"] = str(limit)
@@ -205,6 +222,8 @@ def main() -> None:
     parser.add_argument("--png-compression", type=int, choices=range(101), metavar="0..100")
     parser.add_argument("--revision", default="HEAD", help="Commit to benchmark during setup")
     args = parser.parse_args()
+    for name in BENCHMARK_ENV:
+        os.environ.pop(name, None)
     root = args.root.resolve()
     if args.action == "setup":
         root.mkdir(parents=True, exist_ok=False)
@@ -239,18 +258,22 @@ def main() -> None:
     if not args.name or Path(args.name).name != args.name or args.name in {".", ".."}:
         parser.error("--name must be a directory name inside the benchmark root")
     run = root / args.name
+    if args.action == "diagnostic":
+        if args.verify_render and not args.no_png:
+            parser.error("--verify-render requires --no-png")
+        if args.png_compression is not None and args.no_png:
+            parser.error("--png-compression requires PNG output")
+        out = args.diagnostic_output or run / "png"
+        if out.exists() and (not out.is_dir() or any(out.iterdir())):
+            parser.error("--diagnostic-output must be an empty directory")
     run.mkdir()
     os.environ["HZLOOM_BENCH_TRACE"] = str(run / "frames.json")
     if args.action == "export":
         run_export(root, run, args.preset, args.encode_only)
     else:
         if args.verify_render:
-            if not args.no_png:
-                parser.error("--verify-render requires --no-png")
             os.environ["HZLOOM_BENCH_VERIFY"] = "1"
         if args.png_compression is not None:
-            if args.no_png:
-                parser.error("--png-compression requires PNG output")
             os.environ["HZLOOM_BENCH_PNG_COMPRESSION"] = str(args.png_compression)
         diagnostic(root, run, args.diagnostic_output or run / "png", args.frames, args.no_png)
 
