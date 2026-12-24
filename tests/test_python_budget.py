@@ -39,3 +39,12 @@ def test_function_span_and_branch_count_are_independent_limits() -> None:
     branches = "def render():\n" + ("    if a:\n        pass\n" * 13)
     assert any(x.rule == "function length" for x in inspect_source("tools/x.py", long))
     assert any(x.rule == "branches" for x in inspect_source("tests/test_x.py", branches))
+
+
+def test_module_control_depth_and_generic_packages_are_checked() -> None:
+    deep = "".join("    " * i + "if True:\n" for i in range(5)) + "    " * 5 + "pass\n"
+    findings = inspect_source("src/hzloom/utils/scene.py", deep)
+    assert {(item.rule, item.actual) for item in findings} == {
+        ("module name", 1),
+        ("control depth", 5),
+    }

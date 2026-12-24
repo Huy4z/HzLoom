@@ -64,9 +64,51 @@ jobs:
           fi
           make check
 
+  gpu-evidence:
+    name: gpu-evidence
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out for change detection only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a trusted real GPU result for rendering changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only "$BASE_SHA"...HEAD > "$RUNNER_TEMP/hzloom-changed"
+          if ! grep -Eq '^(templates/|src/hzloom/(blender[^/]*|renderer|render_service|preview_service|escape_hatch_service|ffmpeg_encoder|overlay|hud|visual_components|template_registry|audio|pipeline)(/|\.py$)|uv\.lock$|pyproject\.toml$|\.python-version$)' "$RUNNER_TEMP/hzloom-changed"; then
+            echo 'No production rendering changes require a GPU result.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          run_ids=$(gh api --method GET "$repo/actions/workflows/gpu-verification.yml/runs" \
+            -f head_sha="$HEAD_SHA" -f status=success -f event=workflow_dispatch \
+            --jq '.workflow_runs[] | select(.head_branch=="main" or (.head_branch | startswith("hzloom-gpu-candidate/"))) | .id')
+          proof=""
+          for run_id in $run_ids; do
+            proof=$(gh api "$repo/actions/runs/$run_id/jobs" \
+              --jq '.jobs[] | select(.name=="gpu-verification" and .conclusion=="success") | .html_url')
+            if [ -n "$proof" ]; then break; fi
+          done
+          if [ -z "$proof" ]; then
+            echo "::error::No successful controlled GPU job for $HEAD_SHA. Verify a protected candidate at this SHA on a reserved runner, then re-run checks."
+            exit 1
+          fi
+          printf 'GPU verification for `%s`: %s\n' "$HEAD_SHA" "$proof" >> "$GITHUB_STEP_SUMMARY"
+
   software-required:
     name: software-required
-    needs: software
+    needs: [software, gpu-evidence]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -75,8 +117,9 @@ jobs:
       - name: Require every software matrix job to pass
         env:
           MATRIX_RESULT: ${{ needs.software.result }}
+          GPU_RESULT: ${{ needs.gpu-evidence.result }}
         run: |
-          if [ "$MATRIX_RESULT" != "success" ]; then
-            echo "software matrix result: $MATRIX_RESULT"
+          if [ "$MATRIX_RESULT" != "success" ] || { [ "$GPU_RESULT" != "success" ] && [ "$GPU_RESULT" != "skipped" ]; }; then
+            echo "software matrix: $MATRIX_RESULT; GPU evidence: $GPU_RESULT"
             exit 1
           fi

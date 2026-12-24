@@ -36,15 +36,36 @@ def stop_started(processes: list[subprocess.Popen[bytes]]) -> None:
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             continue
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and any(exit_status(p) is None for p in processes):
+        time.sleep(0.05)
     for process in processes:
+        # The leader has not been reaped. Finish any descendants before releasing the group ID.
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+
+def exit_status(process: subprocess.Popen[bytes]) -> int | None:
+    # Keep the child unreaped until cleanup so its process group ID cannot be reused.
+    result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+    return result.si_status if result is not None else None
+
+
+def wait_for_api(process: subprocess.Popen[bytes], api_port: int) -> None:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = exit_status(process)
+        if status is not None:
+            raise RuntimeError(f"API exited ({status}) before starting on port {api_port}")
+        try:
+            with socket.create_connection(("127.0.0.1", api_port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"API did not start on port {api_port} within 30 seconds")
 
 
 def launch(processes: list[subprocess.Popen[bytes]]) -> None:
@@ -70,7 +91,9 @@ def launch(processes: list[subprocess.Popen[bytes]]) -> None:
     vite = ROOT / "web/node_modules/vite/bin/vite.js"
     if not vite.is_file():
         raise ValueError("web dependencies are missing; run make setup")
-    processes.append(start([sys.executable, "-m", "hzloom.api"], ROOT, env))
+    api = start([sys.executable, "-m", "hzloom.api"], ROOT, env)
+    processes.append(api)
+    wait_for_api(api, api_port)
     processes.append(
         start(
             ["node", str(vite), "--host", "127.0.0.1", "--port", str(web_port), "--strictPort"],
@@ -92,10 +115,9 @@ def main() -> int:
         launch(processes)
         while True:
             for service, process in zip(("API", "web"), processes, strict=True):
-                if process.poll() is not None:
-                    raise RuntimeError(
-                        f"{service} exited ({process.returncode}); see its log above"
-                    )
+                status = exit_status(process)
+                if status is not None:
+                    raise RuntimeError(f"{service} exited ({status}); see its log above")
             time.sleep(0.2)
     except KeyboardInterrupt:
         return 0

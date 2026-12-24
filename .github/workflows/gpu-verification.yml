@@ -19,9 +19,9 @@ concurrency:
 jobs:
   gpu-verification:
     name: gpu-verification
-    # Explicit opt-in input and main-only dispatch; the protected environment below
-    # must also be configured with required reviewers and main-only deployment rules.
-    if: ${{ inputs.gpu_idle == true && github.ref == 'refs/heads/main' }}
+    # Explicit opt-in input and restricted-ref dispatch; the protected environment below
+    # must require reviewers and allow only main or maintainer-controlled candidate refs.
+    if: ${{ inputs.gpu_idle == true && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hzloom-gpu-candidate/')) }}
     environment:
       name: gpu-verification
     runs-on:

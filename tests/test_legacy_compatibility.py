@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -101,7 +102,7 @@ def test_interrupted_export_detects_complete_and_missing_frames(
     assert (state["status"], state["completed_frames"], state["total_frames"]) == (
         "cancelled",
         3,
-        30,
+        24,
     )
     frames = PROJECTS / "legacy-partial-render" / state["frames_dir_relpath"]
     assert {path.name for path in frames.glob("*.png") if is_valid_png_frame(path)} == {
@@ -111,9 +112,13 @@ def test_interrupted_export_detects_complete_and_missing_frames(
     }
     with Image.open(frames / "frame_00001.png") as image:
         image.load()
-    response = legacy_client.post(f"{url}/steps/encode/rerun", json={"preset": "1080p30"})
+        assert image.size == (640, 360)
+    response = legacy_client.post(
+        f"{url}/steps/encode/rerun",
+        json={"preset": "1080p30", "width": 640, "height": 360, "fps": 24},
+    )
     assert response.status_code == 400
-    assert "missing 27 valid PNG frames" in response.json()["detail"]
+    assert "missing 21 valid PNG frames" in response.json()["detail"]
 
 
 def test_built_in_template_listing_and_cli_are_compatible(legacy_client: TestClient) -> None:
@@ -134,13 +139,50 @@ def test_built_in_template_listing_and_cli_are_compatible(legacy_client: TestCli
     )
 
 
-def test_old_openapi_operations_keep_their_statuses(legacy_client: TestClient) -> None:
+def assert_contract(old: Any, new: Any, where: str, *, request: bool) -> None:
+    if not isinstance(old, dict):
+        assert new == old, where
+        return
+    assert isinstance(new, dict), where
+    for key, value in old.items():
+        if key in {"title", "description", "summary", "examples", "example"}:
+            continue
+        if key == "required" and isinstance(value, list):
+            current = set(new.get(key, []))
+            expected = set(value)
+            assert current <= expected if request else expected <= current, where
+        else:
+            assert key in new, f"{where}: missing {key}"
+            assert_contract(value, new[key], f"{where}/{key}", request=request)
+    if request and "required" not in old:
+        assert not new.get("required"), f"{where}: became required"
+
+
+def assert_operation(old: dict[str, Any], new: dict[str, Any], label: str) -> None:
+    expected = {(p["name"], p["in"]): p for p in old.get("parameters", [])}
+    actual = {(p["name"], p["in"]): p for p in new.get("parameters", [])}
+    for key, parameter in expected.items():
+        assert key in actual, (label, key)
+        assert_contract(parameter, actual[key], f"{label}/{key}", request=True)
+    assert not any(p.get("required") for key, p in actual.items() if key not in expected), label
+    if "requestBody" in old:
+        assert_contract(old["requestBody"], new["requestBody"], label, request=True)
+    else:
+        assert not new.get("requestBody", {}).get("required"), label
+    assert_contract(old["responses"], new["responses"], label, request=False)
+
+
+def test_old_openapi_operations_keep_their_request_and_response_contracts(
+    legacy_client: TestClient,
+) -> None:
     recorded = FIXTURES.parent / "reference-media" / "old-http-openapi.json"
-    old = json.loads(recorded.read_text())["paths"]
-    new = legacy_client.get("/openapi.json").json()["paths"]
-    for path, methods in old.items():
+    old = json.loads(recorded.read_text())
+    new = legacy_client.get("/openapi.json").json()
+    for path, methods in old["paths"].items():
         for method, operation in methods.items():
-            assert set(operation["responses"]) <= set(new[path][method]["responses"]), (
-                method,
-                path,
-            )
+            assert_operation(operation, new["paths"][path][method], f"{method.upper()} {path}")
+    # Component names in the saved operations refer to these public request/response shapes.
+    actual = new["components"]["schemas"]
+    for key, schema in old["components"]["schemas"].items():
+        is_request = key.startswith(("Body_", "Update", "Create")) or key.endswith("Request")
+        assert_contract(schema, actual[key], key, request=is_request)

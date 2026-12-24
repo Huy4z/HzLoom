@@ -17,13 +17,20 @@ def main() -> None:
         print("Keeping configured Git hooks. The project check is in .githooks/pre-commit.")
         return
     hooks = private_git / "hooks"
+    if hooks.is_symlink():
+        print("Keeping the shared hooks directory. Use .githooks/pre-commit explicitly.")
+        return
     hooks.mkdir(exist_ok=True)
     hook = hooks / "pre-commit"
     try:
         with hook.open("xb") as target:
-            target.write((root / ".githooks/pre-commit").read_bytes())
+            target.write(
+                b'#!/bin/sh\nexec "$(git rev-parse --show-toplevel)/.githooks/pre-commit" "$@"\n'
+            )
     except FileExistsError:
-        print("Keeping the existing pre-commit hook. The project check is in .githooks/pre-commit.")
+        print(
+            "Keeping the existing pre-commit hook. Add .githooks/pre-commit to it to enable checks."
+        )
         return
     hook.chmod(0o755)
 

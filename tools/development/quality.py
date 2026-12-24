@@ -6,12 +6,13 @@ import argparse
 import json
 import os
 import subprocess
+import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from python_budget import Finding, inspect_source, is_python, regressions
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("HZLOOM_CHECK_ROOT", str(Path(__file__).resolve().parents[2])))
 BUDGET = "tools/development/python-budget.json"
 WEB_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json"}
 
@@ -29,7 +30,10 @@ def trusted_ref() -> str:
     requested = os.environ.get("HZLOOM_CHECK_BASE")
     if requested:
         return git("merge-base", "HEAD", requested).strip()
-    return git("merge-base", "HEAD", "origin/main", check=False).strip() or "HEAD"
+    base = git("merge-base", "HEAD", "origin/main", check=False).strip()
+    if not base:
+        raise ValueError("no trusted base; set HZLOOM_CHECK_BASE to the verified target commit")
+    return base
 
 
 def all_findings(root: Path, names: set[str]) -> list[Finding]:
@@ -112,6 +116,22 @@ def check_source(root: Path, names: set[str], changed: set[str], base: str, writ
     return check_budget(root, names, base) and lint and formatted
 
 
+def staged_check(base: str) -> bool:
+    tree = os.environ.get("HZLOOM_CHECK_TREE") or git("write-tree").strip()
+    names = paths(git("ls-tree", "-rz", "--name-only", tree))
+    changed = paths(git("diff", "--name-only", "--diff-filter=ACMR", "-z", "HEAD", tree))
+    if not changed:
+        return True
+    with TemporaryDirectory(prefix="hzloom-staged-") as directory:
+        root = Path(directory)
+        archive = root / "staged.tar"
+        with archive.open("wb") as output:
+            subprocess.run(["git", "archive", tree], cwd=ROOT, stdout=output, check=True)
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(root, filter="data")
+        return check_source(root, names, changed, base, False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -119,18 +139,16 @@ def main() -> int:
     mode.add_argument("--write", action="store_true")
     args = parser.parse_args()
     base = trusted_ref()
-    tracked = paths(git("ls-files", "-z"))
     if args.staged:
-        changed = paths(git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"))
-        if not changed:
-            return 0
-        with TemporaryDirectory(prefix="hzloom-staged-") as directory:
-            git("checkout-index", "--all", f"--prefix={directory}/")
-            return int(not check_source(Path(directory), tracked, changed, base, False))
+        return int(not staged_check(base))
+    tracked = paths(git("ls-files", "-z"))
     untracked = paths(git("ls-files", "-z", "--others", "--exclude-standard"))
     changed = paths(git("diff", "--name-only", "--diff-filter=ACMR", "-z", base)) | untracked
     return int(not check_source(ROOT, tracked | untracked, changed, base, args.write))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"quality check: {exc}; fix the error and re-run make lint") from None

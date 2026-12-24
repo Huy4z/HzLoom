@@ -1,26 +1,16 @@
 {
-  "fixture_set": "legacy-329f6f3",
   "baseline_commit": "329f6f32cc69a429accc8a84f4cc726de850f3c6",
   "baseline_short": "329f6f3",
-  "provenance": "Sanitized JSON contract cases checked against 329f6f3. Audio, edited scene, and the first interrupted-export frame are retained historical smoke test files.",
-  "sanitized": true,
-  "contains_real_music": false,
-  "contains_real_video": false,
-  "contains_secrets": false,
-  "project_ids": [
-    "legacy-draft-minimal",
-    "legacy-analyzed",
-    "legacy-archived",
-    "legacy-manual-scene",
-    "legacy-partial-render"
-  ],
   "categories": {
-    "draft_minimal": "draft missing optional fields",
     "analyzed": "analyzed project with audio, features, cover, background, notes",
     "archived": "archived project using anime-ambient and cover reuse",
+    "draft_minimal": "draft missing optional fields",
     "manual_scene": "portable historical edited Blender scene",
     "partially_rendered": "cancelled export with 3 valid PNGs and a truncated frame"
   },
+  "contains_real_music": false,
+  "contains_real_video": false,
+  "contains_secrets": false,
   "files": {
     "cases/legacy-analyzed/audio_features.json": "104b0435fa8e299b8e4d4f0160785d30200d51bf9b776fdc08fa8ca96ab90c5d",
     "cases/legacy-analyzed/inputs/audio.wav": "e5df5fd63f28ed744f998d89f821dcf324e1aae51341e95b6de0933ae5d8cc46",
@@ -50,11 +40,21 @@
     "cases/legacy-partial-render/inputs/audio.wav": "e5df5fd63f28ed744f998d89f821dcf324e1aae51341e95b6de0933ae5d8cc46",
     "cases/legacy-partial-render/inputs/cover.png": "67b4bdd3c2bbcb9fd79806070e9c7d9bfe4e895676141f62a41e5c1e41b2441a",
     "cases/legacy-partial-render/notes.md": "67ff7204a9a9b87aa8cc6d556f244c9bf5ce255ef964e1997902ebb3b2bd4e6f",
-    "cases/legacy-partial-render/project.json": "61333654a8028c1c81459821522204b50b6aa858786ca6c6015b15877edd1a88",
+    "cases/legacy-partial-render/project.json": "8200d58a3966d111298ee781acca7b050891f5f27b0be5590ace1b8a81fdd322",
     "cases/legacy-partial-render/render/frames_1080p30/.render_fingerprint": "26cf6bbceb9b6f1afd5d9ef4dabb3b9ef10c687bec3e359949fb00eae6f295f2",
-    "cases/legacy-partial-render/render/frames_1080p30/frame_00001.png": "64913ef686363947a4abbf128dbd22992cded05544b5aaa88413a882ec976c06",
-    "cases/legacy-partial-render/render/frames_1080p30/frame_00002.png": "f458d0f3265e0618300f1a1db984790e201238a27b4f981328aa9ca7d5f66425",
-    "cases/legacy-partial-render/render/frames_1080p30/frame_00003.png": "b8f0ab470196e0b9b9f5c39703b50a9e865936cedda797a56c980d1fdf1dae1e",
+    "cases/legacy-partial-render/render/frames_1080p30/frame_00001.png": "8cb8136aaaa44a348fc2d5121109e49ef807ec3a7bcfc3756e8ff58c8c516774",
+    "cases/legacy-partial-render/render/frames_1080p30/frame_00002.png": "e0ead771c09f77f8eb5ef4e184981e5b218fe069e1921c9f28883b72a6747a8d",
+    "cases/legacy-partial-render/render/frames_1080p30/frame_00003.png": "baaf78137a79ab38f61b5d15b550eb95e6317072ec550b4c42b652539b7dfd19",
     "cases/legacy-partial-render/render/frames_1080p30/frame_00004.png": "d0d16f2e7f031532ef310a119bfdbcc961bfa5cdf9af6d92f8a67fde4bfc4ead"
-  }
+  },
+  "fixture_set": "legacy-329f6f3",
+  "project_ids": [
+    "legacy-draft-minimal",
+    "legacy-analyzed",
+    "legacy-archived",
+    "legacy-manual-scene",
+    "legacy-partial-render"
+  ],
+  "provenance": "Sanitized JSON contract cases checked against 329f6f3. Audio, edited scene, and the three complete interrupted-export frames are retained historical smoke test files.",
+  "sanitized": true
 }

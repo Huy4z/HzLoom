@@ -38,7 +38,7 @@ class Finding:
         return f"{self.path}:{self.name}:{self.rule}"
 
 
-def control_metrics(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
+def control_metrics(body: list[ast.stmt]) -> tuple[int, int]:
     max_depth = 0
     branches = 0
 
@@ -58,7 +58,7 @@ def control_metrics(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[i
             )
             visit(child, depth, chained)
 
-    for statement in function.body:
+    for statement in body:
         visit(statement, 0)
     return max_depth, branches
 
@@ -68,7 +68,8 @@ def inspect_source(path: str, source: str) -> list[Finding]:
     lines = len(source.splitlines())
     if lines > 600:
         findings.append(Finding(path, "", "file length", 601, lines, 600))
-    if GENERIC_MODULE.fullmatch(Path(path).stem):
+    location = Path(path)
+    if any(GENERIC_MODULE.fullmatch(part) for part in (*location.parts[:-1], location.stem)):
         findings.append(Finding(path, "", "module name", 1, 1, 0))
 
     def visit(node: ast.AST, prefix: str) -> None:
@@ -76,7 +77,7 @@ def inspect_source(path: str, source: str) -> list[Finding]:
             prefix = f"{prefix}.{node.name}" if prefix else node.name
         if isinstance(node, FUNCTIONS):
             start = min([node.lineno, *(x.lineno for x in node.decorator_list)])
-            depth, branches = control_metrics(node)
+            depth, branches = control_metrics(node.body)
             for rule, actual, limit in (
                 ("function length", (node.end_lineno or node.lineno) - start + 1, 60),
                 ("control depth", depth, 4),
@@ -87,7 +88,13 @@ def inspect_source(path: str, source: str) -> list[Finding]:
         for child in ast.iter_child_nodes(node):
             visit(child, prefix)
 
-    visit(ast.parse(source, filename=path), "")
+    tree = ast.parse(source, filename=path)
+    depth, branches = control_metrics(tree.body)
+    if depth > 4:
+        findings.append(Finding(path, "<module>", "control depth", 1, depth, 4))
+    if branches > 12:
+        findings.append(Finding(path, "<module>", "branches", 1, branches, 12))
+    visit(tree, "")
     return findings
 
 

@@ -1,5 +1,7 @@
 """CPU checks of fixed outputs retained from earlier real Blender runs."""
 
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 
@@ -38,6 +40,17 @@ def test_reference_image_has_expected_size_and_content(name: str) -> None:
 
 
 def test_saved_manual_edit_is_visible_in_retained_video(tmp_path: Path) -> None:
+    path = MEDIA / "hand-edited.mp4"
+    media = probe_media(path)
+    validate_mp4_spec(
+        media,
+        expected_width=640,
+        expected_height=360,
+        expected_fps=24,
+        expected_duration_sec=1.0,
+    )
+    assert media.nb_video_frames == 24
+    assert media.av_sync_delta_sec is not None and media.av_sync_delta_sec <= 0.02
     shot = tmp_path / "manual-marker.png"
     subprocess.run(
         [
@@ -49,7 +62,7 @@ def test_saved_manual_edit_is_visible_in_retained_video(tmp_path: Path) -> None:
             "-threads",
             "1",
             "-i",
-            str(MEDIA / "hand-edited.mp4"),
+            str(path),
             "-frames:v",
             "1",
             "-threads",
@@ -64,3 +77,12 @@ def test_saved_manual_edit_is_visible_in_retained_video(tmp_path: Path) -> None:
         rgb = image.convert("RGB").crop((w // 3, h // 3, 2 * w // 3, 2 * h // 3))
         red, green, blue = ImageStat.Stat(rgb).mean
     assert green > 150 and green > red + 60 and green > blue + 60
+
+
+def test_reference_media_matches_retained_hashes() -> None:
+    recorded = json.loads((MEDIA / "MANIFEST.json").read_text())
+    assert recorded == {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in MEDIA.iterdir()
+        if path.is_file() and path.name != "MANIFEST.json"
+    }
