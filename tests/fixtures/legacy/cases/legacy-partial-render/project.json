@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0",
+  "project_id": "legacy-partial-render",
+  "version": 6,
+  "name": "Legacy legacy-partial-render",
+  "status": "preview_ready",
+  "created_at": "2026-12-01T00:00:00Z",
+  "updated_at": "2026-12-01T00:20:00Z",
+  "archived": false,
+  "template_id": "cyber-hud",
+  "visual_components": {
+    "background": {
+      "mode": "blurred_cover",
+      "blur_strength": 0.65,
+      "bass_zoom_strength": 0.8
+    },
+    "cover": {
+      "shape": "square",
+      "rect": {
+        "x": 0.028,
+        "y": 0.395,
+        "w": 0.253125,
+        "h": 0.45
+      },
+      "show_border": true,
+      "glow_enabled": true
+    },
+    "spectrum": {
+      "style": "waveform",
+      "rect": {
+        "x": 0.415,
+        "y": 0.435,
+        "w": 0.53,
+        "h": 0.343
+      },
+      "primary_color": "#FF0A28",
+      "secondary_color": "#38E4FF",
+      "sensitivity": 1.0
+    },
+    "text_overlay": {
+      "style": "hud",
+      "rect": {
+        "x": 0.392,
+        "y": 0.112,
+        "w": 0.576,
+        "h": 0.78
+      },
+      "title": null,
+      "artist": null,
+      "genre": null,
+      "primary_color": "#F5F8FF",
+      "show_progress": true
+    },
+    "effects": {
+      "bloom_intensity": 0.34,
+      "floating_particles": true,
+      "bass_shake": 0.45,
+      "chromatic_aberration": 0.012
+    }
+  },
+  "recommended_preview_window": {
+    "start_sec": 0.2,
+    "end_sec": 0.8,
+    "duration_sec": 0.6,
+    "energy_score": 0.82
+  },
+  "track": {
+    "title": "Fixture Test Tone",
+    "artist": "Synthetic Signal",
+    "genre": "TestTone",
+    "duration_sec": 1.0,
+    "sample_rate": 44100,
+    "channels": 2,
+    "has_embedded_cover": false,
+    "source_filename": "Synthetic Signal - Fixture Test Tone.wav",
+    "metadata_source": "filename_fallback"
+  },
+  "assets": {
+    "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+    "audio_relpath": "inputs/audio.wav",
+    "cover_filename": "cover.png",
+    "cover_relpath": "inputs/cover.png",
+    "cover_source": "uploaded",
+    "background_filename": null,
+    "background_relpath": null,
+    "background_source": "none"
+  },
+  "audio_overview": {
+    "bpm": 120.0,
+    "duration_sec": 1.0,
+    "fps": 30,
+    "num_frames": 30,
+    "bands_count": 8,
+    "climax": {
+      "start_sec": 0.2,
+      "end_sec": 0.8,
+      "duration_sec": 0.6,
+      "energy_score": 0.82
+    },
+    "loudness_curve": [
+      0.25,
+      0.35,
+      0.45,
+      0.55,
+      0.65,
+      0.75,
+      0.25,
+      0.35,
+      0.45,
+      0.55
+    ],
+    "bass_curve": [
+      0.15,
+      0.25,
+      0.35,
+      0.45,
+      0.55,
+      0.15,
+      0.25,
+      0.35,
+      0.45,
+      0.55
+    ],
+    "cover_palette": [
+      "#336699",
+      "#CCCCCC",
+      "#101820"
+    ],
+    "beat_count": 3,
+    "stems_enabled": false,
+    "stems_available": [],
+    "analyzed_at": "2026-12-01T00:10:00Z"
+  },
+  "audio_features_relpath": "audio_features.json",
+  "steps": {
+    "upload": "completed",
+    "analyze": "completed",
+    "ai_kickstart": "pending",
+    "preview": "completed",
+    "render": "pending"
+  },
+  "ai_kickstart": {
+    "status": "not_run",
+    "source": "none",
+    "rationale": "",
+    "model": null,
+    "warning": null,
+    "updated_at": null
+  },
+  "pipeline_logs": [
+    {
+      "timestamp": "2026-12-01T00:10:00Z",
+      "step": "analyze",
+      "level": "info",
+      "message": "Legacy fixture audio analysis completed."
+    },
+    {
+      "timestamp": "2026-12-01T00:50:00Z",
+      "step": "render",
+      "level": "info",
+      "message": "启动全片渲染 1080p30（1920x1080 @ 30fps，共 30 帧）"
+    },
+    {
+      "timestamp": "2026-12-01T00:51:00Z",
+      "step": "render",
+      "level": "warning",
+      "message": "渲染任务已取消，已完成的 PNG 帧已保留用于下次断点续渲"
+    }
+  ],
+  "escape_hatch": {
+    "scene_blend_relpath": null,
+    "is_custom_edited": false,
+    "exported_sha256": null,
+    "exported_mtime_ns": null,
+    "exported_size_bytes": null,
+    "exported_at": null,
+    "last_detected_sha256": null,
+    "last_detected_mtime_ns": null,
+    "last_detected_at": null,
+    "use_custom_scene_for_render": false
+  },
+  "render_state": {
+    "job_id": "render-legacy0001",
+    "status": "cancelled",
+    "preset": "1080p30",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "total_frames": 30,
+    "completed_frames": 3,
+    "skipped_frames": 0,
+    "progress_pct": 8.5,
+    "stage_message": "渲染任务已取消（已落盘帧已保留，可断点续渲）",
+    "error": null,
+    "output_relpath": null,
+    "output_url": null,
+    "frames_dir_relpath": "render/frames_1080p30",
+    "resumed": false,
+    "started_at": "2026-12-01T00:50:00Z",
+    "finished_at": "2026-12-01T00:51:00Z"
+  },
+  "last_ai_tune_snapshot": null,
+  "notes_relpath": "notes.md"
+}
