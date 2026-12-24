@@ -1,0 +1,83 @@
+name: GPU verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      gpu_idle:
+        description: "Confirm the dedicated NVIDIA GPU is idle and reserved for this verification."
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hzloom-gpu-verification
+  cancel-in-progress: false
+
+jobs:
+  gpu-verification:
+    name: gpu-verification
+    # Explicit opt-in input and main-only dispatch; the protected environment below
+    # must also be configured with required reviewers and main-only deployment rules.
+    if: ${{ inputs.gpu_idle == true && github.ref == 'refs/heads/main' }}
+    environment:
+      name: gpu-verification
+    runs-on:
+      - self-hosted
+      - linux
+      - hzloom-gpu
+    steps:
+      - name: Check out exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checked-out exact SHA
+        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+
+      - name: Set up Python 3.14.4
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14.4"
+
+      - name: Set up Node.js 26.15.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+
+      - name: Set up uv 0.14.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.14.4"
+          enable-cache: false
+
+      - name: Set up dependencies
+        run: make setup
+
+      - name: Run GPU verification
+        env:
+          HZLOOM_GPU_IDLE: "1"
+        run: make check-gpu
+
+      - name: Record result for exact SHA
+        if: always()
+        env:
+          GPU_VERIFICATION_RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "artifacts/$GITHUB_SHA"
+          printf '{"sha":"%s","status":"%s"}\n' "$GITHUB_SHA" "$GPU_VERIFICATION_RESULT" \
+            > "artifacts/$GITHUB_SHA/result.json"
+
+      - name: Upload GPU verification result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gpu-verification-result-${{ github.sha }}
+          path: artifacts/${{ github.sha }}/
+          if-no-files-found: error

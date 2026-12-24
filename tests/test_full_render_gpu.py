@@ -15,7 +15,7 @@ from hzloom.ffmpeg_encoder import probe_media, validate_mp4_spec, verify_mp4_dec
 from hzloom.project_models import CreateProjectRequest
 from hzloom.project_service import ProjectService, UploadedPayload
 from hzloom.project_store import FilesystemProjectStore
-from hzloom.render_service import FullRenderRequest, RenderService
+from hzloom.render_service import FullRenderRequest, RenderJobResponse, RenderService
 
 
 def _synth_wav_bytes(duration_sec: float = 2.0, sr: int = 44100) -> bytes:
@@ -28,7 +28,9 @@ def _synth_wav_bytes(duration_sec: float = 2.0, sr: int = 44100) -> bytes:
     return buf.getvalue()
 
 
-def _wait_render(render_service: RenderService, project_id: str, timeout_sec: float = 180.0):
+def _wait_render(
+    render_service: RenderService, project_id: str, timeout_sec: float = 180.0
+) -> RenderJobResponse:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
         status = render_service.get_render_status(project_id)

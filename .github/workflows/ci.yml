@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  software:
+    name: software (${{ matrix.python-version }}, node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.12"
+            node-version: "20"
+          - python-version: "3.14.4"
+            node-version: "26.15.0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+
+      - name: Set up uv 0.14.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: ${{ matrix.python-version }}
+          enable-cache: false
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Set up dependencies
+        run: make setup
+
+      - name: Run software checks
+        env:
+          # Trusted base SHA from the GitHub event payload, not a computed checkout value.
+          HZLOOM_CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "${HZLOOM_CHECK_BASE:-}" ] || [ "$HZLOOM_CHECK_BASE" = "0000000000000000000000000000000000000000" ]; then
+            unset HZLOOM_CHECK_BASE
+          fi
+          make check
+
+  software-required:
+    name: software-required
+    needs: software
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require every software matrix job to pass
+        env:
+          MATRIX_RESULT: ${{ needs.software.result }}
+        run: |
+          if [ "$MATRIX_RESULT" != "success" ]; then
+            echo "software matrix result: $MATRIX_RESULT"
+            exit 1
+          fi

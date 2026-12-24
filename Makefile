@@ -5,19 +5,21 @@ setup:
 	python3 tools/development/check_environment.py
 	uv sync --locked
 	npm --prefix web ci
+	python3 tools/development/install_hook.py
 
 dev:
 	uv run --locked python tools/development/dev.py
 
 lint:
 	uv run --locked ruff check src tests tools
+	uv run --locked python tools/development/quality.py
 
 format:
-	uv run --locked ruff format src tests tools
+	uv run --locked python tools/development/quality.py --write
 
 check: lint
-	uv run --locked mypy src
-	uv run --locked pytest -m "not gpu"
+	uv run --locked mypy
+	uv run --locked python -m pytest -m "not gpu"
 	npm --prefix web test
 	npm --prefix web run build
 

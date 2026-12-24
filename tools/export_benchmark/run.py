@@ -206,6 +206,33 @@ def diagnostic(root: Path, run: Path, output: Path, limit: int, no_png: bool) ->
     print(f"{run.name}: rendered {limit} frames", flush=True)
 
 
+def setup_benchmark(root: Path, revision_name: str, duration: float, source: Path) -> None:
+    root.mkdir(parents=True, exist_ok=False)
+    tree = root / "tree"
+    tree.mkdir()
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "--verify", f"{revision_name}^{{commit}}"], cwd=REPO, text=True
+    ).strip()
+    archive = subprocess.check_output(["git", "archive", revision, "src", "templates"], cwd=REPO)
+    subprocess.run(["tar", "-xf", "-", "-C", str(tree)], input=archive, check=True)
+    install(tree / "src/hzloom/blender_driver.py")
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("fixture.py")),
+            str(root / "fixture"),
+            str(duration),
+            str(source),
+        ],
+        env={**os.environ, "PYTHONPATH": str(tree / "src")},
+        check=True,
+    )
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    (root / "source.json").write_text(
+        json.dumps({"commit": revision, "source": str(source), "source_sha256": digest})
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -226,32 +253,7 @@ def main() -> None:
         os.environ.pop(name, None)
     root = args.root.resolve()
     if args.action == "setup":
-        root.mkdir(parents=True, exist_ok=False)
-        tree = root / "tree"
-        tree.mkdir()
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "--verify", f"{args.revision}^{{commit}}"], cwd=REPO, text=True
-        ).strip()
-        archive = subprocess.check_output(
-            ["git", "archive", revision, "src", "templates"], cwd=REPO
-        )
-        subprocess.run(["tar", "-xf", "-", "-C", str(tree)], input=archive, check=True)
-        install(tree / "src/hzloom/blender_driver.py")
-        subprocess.run(
-            [
-                sys.executable,
-                str(Path(__file__).with_name("fixture.py")),
-                str(root / "fixture"),
-                str(args.duration),
-                str(args.source),
-            ],
-            env={**os.environ, "PYTHONPATH": str(tree / "src")},
-            check=True,
-        )
-        digest = hashlib.sha256(args.source.read_bytes()).hexdigest()
-        (root / "source.json").write_text(
-            json.dumps({"commit": revision, "source": str(args.source), "source_sha256": digest})
-        )
+        setup_benchmark(root, args.revision, args.duration, args.source)
         return
     if not Path(renderer.__file__).is_relative_to(root / "tree"):
         raise RuntimeError("Set PYTHONPATH to the benchmark tree's src directory")

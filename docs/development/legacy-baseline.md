@@ -18,3 +18,9 @@
 - 完整 HTTP 公开接口快照直接由隔离的 `329f6f3` 运行生成。兼容检查允许新增接口和响应，利用既有 HTTP、命令行和工作台的行为检查保护旧用法。模板继续使用原有 1.0/2.0 清单发现机制。
 
 运行 `uv run --locked pytest -m "not gpu" tests/test_legacy_compatibility.py tests/test_reference_media.py` 复验。参考视频通过 CPU 解码、BT.709、尺寸、帧率、帧数和音视频时长检查。手改片段另外检查绿色物体。今后补拍真机样片须等 GPU 空闲或使用独立机器，并记录素材、Blender、字体和渲染设置。
+
+## 合并与发布检查
+
+正常提交在独立克隆中通过 `make setup` 安装提交检查，不覆盖已有的 hook。关联工作树不会修改共享的 Git 配置；可用 `git -c core.hooksPath=.githooks commit` 为当前提交启用相同的检查。检查读取暂存版本，而不是工作目录里的文件。编程规则的历史例外从受信任的基线读取，可以缩小或删除，不能扩大。格式检查针对改动的 Python 和 Web 源文件，`make format` 可修复这些文件。
+
+GitHub 汇总检查名为 `software-required`，发布工作流后可将该名称设为主分支的必过项。真机检查使用专用 `hzloom-gpu` 标签和受控环境，在主分支手动执行，并记录验收提交。为它分配独立、空闲的 GPU。当前正在出片的机器不要标记为专用验收机，也不要在该机器的渲染期间触发检查。

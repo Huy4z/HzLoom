@@ -8,7 +8,9 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     proxy: {
       "/api": {
-        target: loadEnv(mode, ".", "HZLOOM_DEV_API_TARGET").HZLOOM_DEV_API_TARGET ?? "http://127.0.0.1:8000",
+        target:
+          loadEnv(mode, ".", "HZLOOM_DEV_API_TARGET").HZLOOM_DEV_API_TARGET ??
+          "http://127.0.0.1:8000",
         changeOrigin: true,
       },
     },
