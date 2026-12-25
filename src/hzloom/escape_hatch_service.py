@@ -10,13 +10,13 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from hzloom.asset_leases import acquire_project_input_lease, resolve_analyzed_project_inputs
+from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
 from hzloom.blender_env import build_nvidia_gpu_env, find_blender_executable
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
 from hzloom.overlay import build_overlay_assets
 from hzloom.project_models import EscapeHatchState, PipelineLogEntry, SongProject, utc_now
-from hzloom.project_store import ProjectStore
+from hzloom.project_store import AssetInUseError, ProjectStore
 from hzloom.renderer import export_scene_blend, load_template_pack
 from hzloom.visual_components import VisualComponents
 
@@ -202,23 +202,24 @@ class EscapeHatchService:
         self._runner: EscapeHatchRunner = runner or BlenderEscapeHatchRunner()
         self._launcher: BlenderLauncher = launcher or LocalBlenderLauncher()
 
-    def _resolve_inputs(
-        self, project_id: str
-    ) -> tuple[SongProject, Path, Path, Path | None, Path | None, float]:
-        project, audio_path, features_path, cover_path, bg_path = resolve_analyzed_project_inputs(
+    def _acquire_inputs(self, project_id: str) -> tuple[ResolvedProjectInputs, float]:
+        inputs = acquire_analyzed_project_inputs(
             self._store,
             project_id,
+            holder="Blender 场景装配",
             audio_missing_msg="请先上传音频文件后再导出 Blender 工程",
             features_missing_msg="请先完成音频特征分析后再导出 Blender 工程",
             files_missing_msg="音频或特征分析文件缺失，无法导出 Blender 工程",
+            custom_scene_relpath=SCENE_BLEND_RELPATH,
         )
+        project = inputs.project
         preview_time = (
             project.audio_overview.climax.start_sec
             + project.audio_overview.climax.duration_sec * 0.45
             if project.audio_overview is not None
             else (project.track.duration_sec or 10.0) * 0.5
         )
-        return project, audio_path, features_path, cover_path, bg_path, float(preview_time)
+        return inputs, float(preview_time)
 
     def sync_custom_edit_state(self, project_id: str) -> tuple[SongProject, Path | None]:
         """Inspect scene.blend on disk and persist custom-edited flag if modified."""
@@ -331,25 +332,24 @@ class EscapeHatchService:
                 "如需放弃手改，请显式确认“按 Web 参数重新装配”。"
             )
 
-        project, audio_path, features_path, cover_path, bg_path, preview_time = (
-            self._resolve_inputs(project_id)
-        )
+        active_scene_holder = self._store.blocking_lease_holder(project_id, [SCENE_BLEND_RELPATH])
+        if active_scene_holder is not None:
+            raise AssetInUseError(
+                f"scene.blend 正被「{active_scene_holder}」使用，请等待任务完成后再覆盖"
+            )
+
+        inputs, preview_time = self._acquire_inputs(project_id)
         output_blend = self._store.resolve_asset_path(project_id, SCENE_BLEND_RELPATH)
         hud_dir = self._store.resolve_asset_path(project_id, ESCAPE_HATCH_HUD_RELPATH)
-        with acquire_project_input_lease(
-            self._store,
-            project,
-            holder="Blender 场景装配",
-            custom_scene_relpath=SCENE_BLEND_RELPATH,
-        ):
+        with inputs.lease:
             self._runner.export_scene(
                 project_id=project_id,
-                template_id=project.template_id,
-                components=project.visual_components,
-                audio_path=audio_path,
-                audio_features_path=features_path,
-                cover_path=cover_path,
-                background_path=bg_path,
+                template_id=inputs.project.template_id,
+                components=inputs.project.visual_components,
+                audio_path=inputs.audio_path,
+                audio_features_path=inputs.features_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
                 output_blend=output_blend,
                 hud_dir=hud_dir,
                 preview_time_sec=preview_time,

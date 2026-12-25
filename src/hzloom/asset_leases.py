@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import re
 import secrets
-import tempfile
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -26,47 +24,6 @@ AssetSlot = Literal["audio", "cover", "background"]
 _STAGED_ASSET_RE = re.compile(r"^inputs/(?:audio|cover|background)_[0-9a-f]{12}\.[a-z0-9]+$")
 _STAGED_FEATURES_RE = re.compile(r"^audio_features_[0-9a-f]{12}\.json$")
 _TEMP_FILE_RE = re.compile(r"^\..+\.tmp$")
-
-
-class AssetConflictError(RuntimeError):
-    """Raised when a stale analysis or concurrent upload conflicts with newer assets."""
-
-
-def _fsync_directory(directory: Path) -> None:
-    if not hasattr(os, "O_RDONLY"):
-        return
-    try:
-        dir_fd = os.open(str(directory), os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(dir_fd)
-    except OSError:
-        pass
-    finally:
-        os.close(dir_fd)
-
-
-def atomic_write_bytes(path: Path, content: bytes) -> None:
-    """Write bytes to a sibling temp file, fsync, and atomically replace path."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-        _fsync_directory(path.parent)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def atomic_write_text(path: Path, content: str) -> None:
-    """Write UTF-8 text atomically via sibling temp file and os.replace."""
-    atomic_write_bytes(path, content.encode("utf-8"))
 
 
 def normalize_relpath(relpath: str) -> str:
@@ -125,51 +82,76 @@ def collect_project_input_relpaths(
     return tuple(seen)
 
 
-def acquire_project_input_lease(
+def resolve_optional_existing_asset(
     store: ProjectStore,
-    project: SongProject,
-    *,
-    holder: str,
-    custom_scene_relpath: str | None = None,
-    block_replace: bool = True,
-) -> FileLeaseHandle:
-    """Acquire a shared file lease covering all active inputs of a project task."""
-    relpaths = collect_project_input_relpaths(project, custom_scene_relpath=custom_scene_relpath)
-    return store.acquire_file_lease(
-        project.project_id, relpaths, holder=holder, block_replace=block_replace
-    )
+    project_id: str,
+    relpath: str | None,
+) -> Path | None:
+    """Resolve relpath inside project_id and return it only if the file currently exists."""
+    if not relpath:
+        return None
+    candidate = store.resolve_asset_path(project_id, relpath)
+    return candidate if candidate.is_file() else None
 
 
-def resolve_analyzed_project_inputs(
+@dataclass(frozen=True)
+class ResolvedProjectInputs:
+    """Leased snapshot of an analyzed project's committed input paths."""
+
+    project: SongProject
+    audio_path: Path
+    features_path: Path
+    cover_path: Path | None
+    background_path: Path | None
+    lease: FileLeaseHandle
+
+
+def acquire_analyzed_project_inputs(
     store: ProjectStore,
     project_id: str,
     *,
+    holder: str,
     audio_missing_msg: str,
     features_missing_msg: str,
     files_missing_msg: str,
-) -> tuple[SongProject, Path, Path, Path | None, Path | None]:
-    """Load an analyzed project and resolve its committed audio, features, cover, and backdrop."""
-    project = store.get(project_id)
-    if not project.assets.audio_relpath:
-        raise MediaValidationError(audio_missing_msg)
-    if not project.audio_features_relpath:
-        raise MediaValidationError(features_missing_msg)
-    audio_path = store.resolve_asset_path(project_id, project.assets.audio_relpath)
-    features_path = store.resolve_asset_path(project_id, project.audio_features_relpath)
-    if not audio_path.is_file() or not features_path.is_file():
-        raise MediaValidationError(files_missing_msg)
-    cover_path: Path | None = None
-    if project.assets.cover_relpath:
-        cand = store.resolve_asset_path(project_id, project.assets.cover_relpath)
-        if cand.is_file():
-            cover_path = cand
-    bg_path: Path | None = None
-    eff_bg = project.assets.effective_background_relpath
-    if eff_bg:
-        cand = store.resolve_asset_path(project_id, eff_bg)
-        if cand.is_file():
-            bg_path = cand
-    return project, audio_path, features_path, cover_path, bg_path
+    custom_scene_relpath: str | None = None,
+    block_replace: bool = True,
+) -> ResolvedProjectInputs:
+    """Atomically snapshot a project, lease its active inputs, and resolve existing file paths."""
+    project, lease = store.snapshot_and_lease(
+        project_id,
+        lambda snap: collect_project_input_relpaths(
+            snap, custom_scene_relpath=custom_scene_relpath
+        ),
+        holder=holder,
+        block_replace=block_replace,
+    )
+    try:
+        if not project.assets.audio_relpath:
+            raise MediaValidationError(audio_missing_msg)
+        if not project.audio_features_relpath:
+            raise MediaValidationError(features_missing_msg)
+        audio_path = store.resolve_asset_path(project_id, project.assets.audio_relpath)
+        features_path = store.resolve_asset_path(project_id, project.audio_features_relpath)
+        if not audio_path.is_file() or not features_path.is_file():
+            raise MediaValidationError(files_missing_msg)
+        cover_path = resolve_optional_existing_asset(
+            store, project_id, project.assets.cover_relpath
+        )
+        bg_path = resolve_optional_existing_asset(
+            store, project_id, project.assets.effective_background_relpath
+        )
+    except Exception:
+        lease.release()
+        raise
+    return ResolvedProjectInputs(
+        project=project,
+        audio_path=audio_path,
+        features_path=features_path,
+        cover_path=cover_path,
+        background_path=bg_path,
+        lease=lease,
+    )
 
 
 @dataclass(frozen=True)
@@ -290,20 +272,21 @@ class ProjectFileLeaseRegistry:
                     return lease.holder
         return None
 
-    def defer_cleanup(
+    def run_or_defer_cleanup(
         self,
         project_id: str,
         relpath: str,
-        cleanup: Callable[[], None],
+        immediate_cleanup: Callable[[], None],
+        deferred_cleanup: Callable[[], None],
     ) -> bool:
-        """Run cleanup once all active leases on (project_id, relpath) are released."""
+        """Atomically enqueue deferred_cleanup if leased, else execute immediate_cleanup locked."""
         norm = normalize_relpath(relpath)
         with self._lock:
             if self._is_leased_locked(project_id, norm):
-                self._deferred.setdefault((project_id, norm), []).append(cleanup)
+                self._deferred.setdefault((project_id, norm), []).append(deferred_cleanup)
                 return True
-        cleanup()
-        return False
+            immediate_cleanup()
+            return False
 
 
 def _cleanup_directory_residue(

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from hzloom.asset_leases import (
-    AssetConflictError,
+    FileLeaseHandle,
+    resolve_optional_existing_asset,
     staged_asset_relpath,
     staged_features_relpath,
 )
@@ -23,6 +24,7 @@ from hzloom.media_assets import (
 from hzloom.models import AudioFeatures
 from hzloom.project_models import AudioOverview, SongProject, utc_now
 from hzloom.project_mutations import (
+    CoverStageMode,
     StagedPaletteUpdate,
     StagedUploadRefs,
     build_analyzed_upload_commit,
@@ -38,12 +40,24 @@ class AudioAnalysisError(RuntimeError):
     """Raised when audio probing or FFT analysis fails for an uploaded file."""
 
 
+class AssetConflictError(RuntimeError):
+    """Raised when a stale analysis or concurrent upload conflicts with newer assets."""
+
+
 @dataclass(frozen=True)
 class UploadedPayload:
     """In-memory file upload passed across the HTTP -> ProjectService boundary."""
 
     filename: str
     data: bytes
+
+
+@dataclass(frozen=True)
+class AssetPublishResult:
+    """Outcome of publishing uploaded assets onto a SongProject."""
+
+    project: SongProject
+    should_auto_kickstart: bool
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,30 @@ class _StagedUpload:
     audio_path: Path | None
     cover_path: Path | None
     created_relpaths: tuple[str, ...]
+
+
+@dataclass
+class _UploadContext:
+    store: ProjectStore
+    project_id: str
+    snapshot: SongProject
+    staged: _StagedUpload
+    flags: _ReplaceFlags
+    created: list[str]
+    superseded: list[str] = field(default_factory=list)
+    staged_leases: list[FileLeaseHandle] = field(default_factory=list)
+
+    def protect_staged(self, relpath: str) -> None:
+        self.created.append(relpath)
+        self.staged_leases.append(
+            self.store.acquire_file_lease(
+                self.project_id, [relpath], holder="素材暂存提交", block_replace=False
+            )
+        )
+
+    def release_staged_leases(self) -> None:
+        while self.staged_leases:
+            self.staged_leases.pop().release()
 
 
 def build_audio_overview(features: AudioFeatures) -> AudioOverview:
@@ -101,18 +139,19 @@ def _check_replace_leases(
 ) -> None:
     targets: list[str] = []
     if flags.audio:
-        if project.assets.audio_relpath:
-            targets.append(project.assets.audio_relpath)
-        if project.audio_features_relpath:
-            targets.append(project.audio_features_relpath)
+        for ref in (project.assets.audio_relpath, project.audio_features_relpath):
+            if ref:
+                targets.append(ref)
         if (
             not flags.cover
             and project.assets.cover_source == "embedded"
             and project.assets.cover_relpath
         ):
             targets.append(project.assets.cover_relpath)
-    if flags.cover and project.assets.cover_relpath:
-        targets.append(project.assets.cover_relpath)
+    if flags.cover:
+        for ref in (project.assets.cover_relpath, project.audio_features_relpath):
+            if ref:
+                targets.append(ref)
     if flags.background and project.assets.background_relpath:
         targets.append(project.assets.background_relpath)
     holder = store.blocking_lease_holder(project_id, targets)
@@ -129,7 +168,7 @@ def _stage_cover_asset(
     validated_cover: tuple[str, str] | None,
     audio_path: Path | None,
     created: list[str],
-) -> tuple[str | None, str | None, Path | None, str]:
+) -> tuple[str | None, str | None, Path | None, CoverStageMode]:
     if cover is not None and validated_cover is not None:
         name, ext = validated_cover
         rel = staged_asset_relpath("cover", ext)
@@ -200,50 +239,31 @@ def _stage_uploaded_files(
     return _StagedUpload(refs, audio_path, cover_path, tuple(created))
 
 
-def _effective_cover_for_staged_analysis(
-    store: ProjectStore,
-    project_id: str,
-    snapshot: SongProject,
-    staged: _StagedUpload,
-) -> Path | None:
-    if staged.cover_path is not None:
-        return staged.cover_path
-    if snapshot.assets.cover_source == "uploaded" and snapshot.assets.cover_relpath:
-        candidate = store.resolve_asset_path(project_id, snapshot.assets.cover_relpath)
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _stage_cover_palette_update(
-    store: ProjectStore,
-    project_id: str,
-    snapshot: SongProject,
-    staged: _StagedUpload,
-    created: list[str],
-) -> StagedPaletteUpdate | None:
-    if staged.refs.audio_relpath is not None or staged.refs.cover_mode == "keep":
+def _stage_cover_palette_update(ctx: _UploadContext) -> StagedPaletteUpdate | None:
+    if ctx.staged.refs.audio_relpath is not None or ctx.staged.refs.cover_mode == "keep":
         return None
-    if snapshot.audio_overview is None:
+    if ctx.snapshot.audio_overview is None:
         return None
-    palette = extract_cover_palette(staged.cover_path)
+    palette = extract_cover_palette(ctx.staged.cover_path)
     features_rel: str | None = None
-    if snapshot.audio_features_relpath:
-        existing = store.load_audio_features(project_id, relpath=snapshot.audio_features_relpath)
+    if ctx.snapshot.audio_features_relpath:
+        existing = ctx.store.load_audio_features(
+            ctx.project_id, relpath=ctx.snapshot.audio_features_relpath
+        )
         if existing is not None:
             new_rel = staged_features_relpath()
-            store.save_audio_features(
-                project_id,
+            ctx.store.save_audio_features(
+                ctx.project_id,
                 existing.model_copy(update={"cover_palette": palette}),
                 relpath=new_rel,
             )
-            created.append(new_rel)
+            ctx.protect_staged(new_rel)
             features_rel = new_rel
     return StagedPaletteUpdate(
         palette=palette,
         features_relpath=features_rel,
-        base_audio_relpath=snapshot.assets.audio_relpath,
-        base_features_relpath=snapshot.audio_features_relpath,
+        base_audio_relpath=ctx.snapshot.assets.audio_relpath,
+        base_features_relpath=ctx.snapshot.audio_features_relpath,
     )
 
 
@@ -262,70 +282,58 @@ def _mark_initial_analysis_failed(
     store.update(project_id, _apply, bump_edit_version=False)
 
 
-def _commit_analyzed_upload(
-    store: ProjectStore,
-    analyzer: AudioAnalyzer,
-    project_id: str,
-    snapshot: SongProject,
-    staged: _StagedUpload,
-    flags: _ReplaceFlags,
-    created: list[str],
-    superseded: list[str],
-) -> SongProject:
-    assert staged.audio_path is not None
-    cover_for_analysis = _effective_cover_for_staged_analysis(store, project_id, snapshot, staged)
+def _commit_analyzed_upload(ctx: _UploadContext, analyzer: AudioAnalyzer) -> SongProject:
+    assert ctx.staged.audio_path is not None
+    cover_for_analysis = ctx.staged.cover_path
+    if cover_for_analysis is None and ctx.snapshot.assets.cover_source == "uploaded":
+        cover_for_analysis = resolve_optional_existing_asset(
+            ctx.store, ctx.project_id, ctx.snapshot.assets.cover_relpath
+        )
     try:
-        raw = analyzer(staged.audio_path, cover_path=cover_for_analysis)
+        raw = analyzer(ctx.staged.audio_path, cover_path=cover_for_analysis)
     except Exception as exc:
-        _cleanup_uncommitted(store, project_id, created)
-        created.clear()
-        if snapshot.assets.audio_relpath is None:
-            _mark_initial_analysis_failed(store, project_id, None)
+        ctx.release_staged_leases()
+        _cleanup_uncommitted(ctx.store, ctx.project_id, ctx.created)
+        ctx.created.clear()
+        if ctx.snapshot.assets.audio_relpath is None:
+            _mark_initial_analysis_failed(ctx.store, ctx.project_id, None)
         raise AudioAnalysisError(f"Audio analysis failed: {exc}") from exc
 
-    original_name = staged.refs.audio_filename or staged.audio_path.name
-    features = apply_original_filename_metadata(raw, staged.audio_path, original_name)
+    original_name = ctx.staged.refs.audio_filename or ctx.staged.audio_path.name
+    features = apply_original_filename_metadata(raw, ctx.staged.audio_path, original_name)
     features_rel = staged_features_relpath()
-    store.save_audio_features(project_id, features, relpath=features_rel)
-    created.append(features_rel)
+    ctx.store.save_audio_features(ctx.project_id, features, relpath=features_rel)
+    ctx.protect_staged(features_rel)
     overview = build_audio_overview(features)
 
     def _apply(cur: SongProject) -> SongProject:
-        _check_replace_leases(store, project_id, cur, flags)
-        if cur.assets.audio_relpath != snapshot.assets.audio_relpath:
+        _check_replace_leases(ctx.store, ctx.project_id, cur, ctx.flags)
+        if cur.assets.audio_relpath != ctx.snapshot.assets.audio_relpath:
             raise AssetConflictError("音频素材在上传分析期间已被替换，已丢弃旧上传")
         return build_analyzed_upload_commit(
             cur,
-            staged=staged.refs,
+            staged=ctx.staged.refs,
             features=features,
             features_relpath=features_rel,
             overview=overview,
-            superseded=superseded,
+            superseded=ctx.superseded,
         )
 
-    return store.update(project_id, _apply, bump_edit_version=True)
+    return ctx.store.update(ctx.project_id, _apply, bump_edit_version=True)
 
 
-def _commit_assets_without_analysis(
-    store: ProjectStore,
-    project_id: str,
-    snapshot: SongProject,
-    staged: _StagedUpload,
-    flags: _ReplaceFlags,
-    created: list[str],
-    superseded: list[str],
-) -> SongProject:
-    palette_update = _stage_cover_palette_update(store, project_id, snapshot, staged, created)
+def _commit_assets_without_analysis(ctx: _UploadContext) -> SongProject:
+    palette_update = _stage_cover_palette_update(ctx)
 
     def _apply(cur: SongProject) -> SongProject:
-        _check_replace_leases(store, project_id, cur, flags)
-        if flags.audio and cur.assets.audio_relpath != snapshot.assets.audio_relpath:
+        _check_replace_leases(ctx.store, ctx.project_id, cur, ctx.flags)
+        if ctx.flags.audio and cur.assets.audio_relpath != ctx.snapshot.assets.audio_relpath:
             raise AssetConflictError("音频素材在上传期间已被替换，已丢弃旧上传")
         return build_assets_only_commit(
-            cur, staged=staged.refs, palette_update=palette_update, superseded=superseded
+            cur, staged=ctx.staged.refs, palette_update=palette_update, superseded=ctx.superseded
         )
 
-    return store.update(project_id, _apply, bump_edit_version=True)
+    return ctx.store.update(ctx.project_id, _apply, bump_edit_version=True)
 
 
 def publish_uploaded_assets(
@@ -337,47 +345,49 @@ def publish_uploaded_assets(
     cover: UploadedPayload | None = None,
     background: UploadedPayload | None = None,
     auto_analyze: bool = True,
-) -> tuple[SongProject, bool]:
+) -> AssetPublishResult:
     """Stage new assets/features first, commit references atomically, then defer old cleanup."""
     if audio is None and cover is None and background is None:
         raise MediaValidationError("At least one of audio, cover, or background must be sent")
 
-    snapshot = store.get(project_id)
     flags = _ReplaceFlags(audio is not None, cover is not None, background is not None)
-    _check_replace_leases(store, project_id, snapshot, flags)
-    staged = _stage_uploaded_files(
-        store, project_id, snapshot, audio=audio, cover=cover, background=background
+    snapshot, read_lease = store.snapshot_and_lease(
+        project_id,
+        lambda p: [
+            ref for ref in (p.assets.cover_relpath, p.audio_features_relpath) if ref is not None
+        ],
+        holder="素材替换读取",
+        block_replace=False,
     )
-    created = list(staged.created_relpaths)
-    superseded: list[str] = []
-
+    ctx: _UploadContext | None = None
     try:
+        _check_replace_leases(store, project_id, snapshot, flags)
+        staged = _stage_uploaded_files(
+            store, project_id, snapshot, audio=audio, cover=cover, background=background
+        )
+        ctx = _UploadContext(store, project_id, snapshot, staged, flags, [])
+        for rel in staged.created_relpaths:
+            ctx.protect_staged(rel)
+
         if staged.audio_path is not None and auto_analyze:
-            saved = _commit_analyzed_upload(
-                store, analyzer, project_id, snapshot, staged, flags, created, superseded
-            )
+            saved = _commit_analyzed_upload(ctx, analyzer)
             should_kickstart = True
         else:
-            saved = _commit_assets_without_analysis(
-                store, project_id, snapshot, staged, flags, created, superseded
-            )
+            saved = _commit_assets_without_analysis(ctx)
             should_kickstart = False
     except Exception:
-        _cleanup_uncommitted(store, project_id, created)
+        if ctx is not None:
+            ctx.release_staged_leases()
+            _cleanup_uncommitted(store, project_id, ctx.created)
         raise
+    finally:
+        if ctx is not None:
+            ctx.release_staged_leases()
+        read_lease.release()
 
-    for old_rel in superseded:
+    for old_rel in ctx.superseded:
         store.defer_asset_cleanup(project_id, old_rel)
-    return saved, should_kickstart
-
-
-def _resolve_existing_optional(
-    store: ProjectStore, project_id: str, relpath: str | None
-) -> Path | None:
-    if not relpath:
-        return None
-    candidate = store.resolve_asset_path(project_id, relpath)
-    return candidate if candidate.is_file() else None
+    return AssetPublishResult(project=saved, should_auto_kickstart=should_kickstart)
 
 
 def _run_and_stage_analysis(
@@ -390,11 +400,11 @@ def _run_and_stage_analysis(
     fps: int,
     bands_count: int,
     climax_duration_sec: float,
-) -> tuple[AudioFeatures, str]:
+) -> tuple[AudioFeatures, str, str | None]:
     audio_path = store.resolve_asset_path(project_id, audio_relpath)
     if not audio_path.is_file():
         raise MediaValidationError(f"Stored audio file is missing: {audio_relpath}")
-    cover_path = _resolve_existing_optional(store, project_id, snapshot.assets.cover_relpath)
+    cover_path = resolve_optional_existing_asset(store, project_id, snapshot.assets.cover_relpath)
     try:
         raw_features = analyzer(
             audio_path,
@@ -407,22 +417,73 @@ def _run_and_stage_analysis(
         _mark_initial_analysis_failed(store, project_id, audio_relpath)
         raise AudioAnalysisError(f"Audio analysis failed: {exc}") from exc
 
-    latest = store.get(project_id)
-    if latest.assets.audio_relpath != audio_relpath:
-        raise AssetConflictError("音频素材在分析期间已被替换，已丢弃过期分析结果")
-
-    original_name = latest.assets.audio_filename or audio_path.name
-    features = apply_original_filename_metadata(raw_features, audio_path, original_name)
-    if latest.assets.cover_relpath != snapshot.assets.cover_relpath:
-        fresh_cover = _resolve_existing_optional(store, project_id, latest.assets.cover_relpath)
-        if fresh_cover is not None:
-            features = features.model_copy(
-                update={"cover_palette": extract_cover_palette(fresh_cover)}
-            )
+    latest, cover_lease = store.snapshot_and_lease(
+        project_id,
+        lambda p: [p.assets.cover_relpath] if p.assets.cover_relpath else (),
+        holder="音频特征封面取色",
+        block_replace=False,
+    )
+    try:
+        if latest.assets.audio_relpath != audio_relpath:
+            raise AssetConflictError("音频素材在分析期间已被替换，已丢弃过期分析结果")
+        original_name = latest.assets.audio_filename or audio_path.name
+        features = apply_original_filename_metadata(raw_features, audio_path, original_name)
+        observed_cover = latest.assets.cover_relpath
+        if observed_cover != snapshot.assets.cover_relpath:
+            fresh_cover = resolve_optional_existing_asset(store, project_id, observed_cover)
+            if fresh_cover is not None:
+                features = features.model_copy(
+                    update={"cover_palette": extract_cover_palette(fresh_cover)}
+                )
+    finally:
+        cover_lease.release()
 
     features_relpath = staged_features_relpath()
     store.save_audio_features(project_id, features, relpath=features_relpath)
-    return features, features_relpath
+    return features, features_relpath, observed_cover
+
+
+def _commit_staged_analysis(
+    store: ProjectStore,
+    project_id: str,
+    *,
+    snapshot: SongProject,
+    audio_relpath: str,
+    observed_cover: str | None,
+    features: AudioFeatures,
+    features_relpath: str,
+    superseded: list[str],
+) -> SongProject:
+    overview = build_audio_overview(features)
+    staged_lease = store.acquire_file_lease(
+        project_id, [features_relpath], holder="音频特征暂存提交", block_replace=False
+    )
+
+    def _commit(cur: SongProject) -> SongProject:
+        holder = store.blocking_lease_holder(
+            project_id,
+            [ref for ref in (cur.assets.audio_relpath, cur.audio_features_relpath) if ref],
+        )
+        if holder is not None:
+            raise AssetInUseError(f"素材正被「{holder}」使用，请等待任务完成后再重新分析")
+        if (
+            cur.assets.audio_relpath != audio_relpath
+            or cur.audio_features_relpath != snapshot.audio_features_relpath
+            or cur.assets.cover_relpath != observed_cover
+        ):
+            raise AssetConflictError("工程素材或分析结果在分析期间已更新，已丢弃过期分析结果")
+        if cur.audio_features_relpath and cur.audio_features_relpath != features_relpath:
+            superseded.append(cur.audio_features_relpath)
+        return merge_analysis_result(cur, features.metadata, overview, features_relpath)
+
+    try:
+        return store.update(project_id, _commit, bump_edit_version=False)
+    except Exception:
+        staged_lease.release()
+        _cleanup_uncommitted(store, project_id, [features_relpath])
+        raise
+    finally:
+        staged_lease.release()
 
 
 def publish_audio_analysis(
@@ -434,18 +495,26 @@ def publish_audio_analysis(
     bands_count: int = 64,
     climax_duration_sec: float = 5.0,
 ) -> SongProject:
-    """Analyze the current audio under a read lease and reject stale commits if audio changed."""
-    snapshot = store.get(project_id)
-    audio_relpath = snapshot.assets.audio_relpath
-    if not audio_relpath:
-        raise MediaValidationError("Upload an audio file before running audio analysis")
-
-    leased_paths = [p for p in (audio_relpath, snapshot.assets.cover_relpath) if p]
+    """Analyze the current audio under a read lease and reject stale commits if inputs changed."""
+    snapshot, read_lease = store.snapshot_and_lease(
+        project_id,
+        lambda p: [ref for ref in (p.assets.audio_relpath, p.assets.cover_relpath) if ref],
+        holder="音频特征分析",
+        block_replace=False,
+    )
     superseded: list[str] = []
-    with store.acquire_file_lease(
-        project_id, leased_paths, holder="音频特征分析", block_replace=False
-    ):
-        features, features_relpath = _run_and_stage_analysis(
+    try:
+        audio_relpath = snapshot.assets.audio_relpath
+        if not audio_relpath:
+            raise MediaValidationError("Upload an audio file before running audio analysis")
+        active_holder = store.blocking_lease_holder(
+            project_id,
+            [ref for ref in (audio_relpath, snapshot.audio_features_relpath) if ref],
+        )
+        if active_holder is not None:
+            raise AssetInUseError(f"素材正被「{active_holder}」使用，请等待任务完成后再重新分析")
+
+        features, features_relpath, observed_cover = _run_and_stage_analysis(
             store,
             analyzer,
             project_id,
@@ -455,21 +524,18 @@ def publish_audio_analysis(
             bands_count=bands_count,
             climax_duration_sec=climax_duration_sec,
         )
-        overview = build_audio_overview(features)
-        meta = features.metadata
-
-        def _commit(cur: SongProject) -> SongProject:
-            if cur.assets.audio_relpath != audio_relpath:
-                raise AssetConflictError("音频素材在分析期间已被替换，已丢弃过期分析结果")
-            if cur.audio_features_relpath and cur.audio_features_relpath != features_relpath:
-                superseded.append(cur.audio_features_relpath)
-            return merge_analysis_result(cur, meta, overview, features_relpath)
-
-        try:
-            saved = store.update(project_id, _commit, bump_edit_version=False)
-        except Exception:
-            _cleanup_uncommitted(store, project_id, [features_relpath])
-            raise
+        saved = _commit_staged_analysis(
+            store,
+            project_id,
+            snapshot=snapshot,
+            audio_relpath=audio_relpath,
+            observed_cover=observed_cover,
+            features=features,
+            features_relpath=features_relpath,
+            superseded=superseded,
+        )
+    finally:
+        read_lease.release()
 
     for old_rel in superseded:
         store.defer_asset_cleanup(project_id, old_rel)

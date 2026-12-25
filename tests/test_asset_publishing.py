@@ -307,3 +307,47 @@ def test_delayed_old_analysis_does_not_overwrite_newly_analyzed_audio_features(
     thread.join(timeout=5.0)
     assert stale_status == [409]
     assert client.get(f"/api/projects/{pid}/audio-features").json()["bpm"] == 142.0
+
+
+def test_concurrent_analyze_calls_on_same_audio_reject_stale_completion(tmp_path: Path) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    started, release = threading.Event(), threading.Event()
+    calls = {"count": 0}
+
+    def _analyzer(audio_path: Path, **_kwargs: object) -> AudioFeatures:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            started.set()
+            assert release.wait(timeout=5.0)
+            return _sample_features(title="Slow Run", bpm=95.0)
+        return _sample_features(title="Fast Run", bpm=138.0)
+
+    client = TestClient(
+        create_app(
+            store=store,
+            analyzer=_analyzer,
+            llm_settings_store=FilesystemLlmSettingsStore(tmp_path / "cfg"),
+        )
+    )
+    pid = client.post("/api/projects", json={"name": "Same Audio Race"}).json()["project_id"]
+    client.post(
+        f"/api/projects/{pid}/assets",
+        files={"audio": ("Track.wav", _wav_bytes(), "audio/wav")},
+        data={"auto_analyze": "false"},
+    )
+
+    slow_status: list[int] = []
+    thread = threading.Thread(
+        target=lambda: slow_status.append(client.post(f"/api/projects/{pid}/analyze").status_code)
+    )
+    thread.start()
+    assert started.wait(timeout=5.0)
+
+    fast = client.post(f"/api/projects/{pid}/analyze")
+    assert fast.status_code == 200
+    assert fast.json()["audio_overview"]["bpm"] == 138.0
+
+    release.set()
+    thread.join(timeout=5.0)
+    assert slow_status == [409]
+    assert client.get(f"/api/projects/{pid}/audio-features").json()["bpm"] == 138.0

@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from hzloom.asset_leases import AssetConflictError
+from hzloom.asset_publishing import AssetConflictError
 from hzloom.escape_hatch_service import (
     BlenderLauncher,
     EscapeHatchConflictError,
@@ -112,7 +112,7 @@ def _register_conflict_handlers(app: FastAPI) -> None:
     @app.exception_handler(EscapeHatchConflictError)
     @app.exception_handler(AssetInUseError)
     @app.exception_handler(AssetConflictError)
-    async def _handle_render_conflict(_request: Request, exc: Exception) -> JSONResponse:
+    async def _handle_conflict(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
 
     @app.exception_handler(ProjectEditConflictError)

@@ -18,10 +18,10 @@ from pydantic import BaseModel, Field
 
 from hzloom.asset_leases import (
     FileLeaseHandle,
-    acquire_project_input_lease,
-    resolve_analyzed_project_inputs,
+    ResolvedProjectInputs,
+    acquire_analyzed_project_inputs,
 )
-from hzloom.escape_hatch_service import EscapeHatchService
+from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures, PreviewRenderConfig
@@ -327,22 +327,25 @@ class RenderService:
         self._lock = threading.Lock()
         self._active_jobs: dict[str, _ActiveRenderJob] = {}
 
-    def _resolve_render_inputs(
-        self, project_id: str
-    ) -> tuple[SongProject, Path, Path, Path | None, Path | None, float]:
-        project, audio_path, features_path, cover_path, bg_path = resolve_analyzed_project_inputs(
+    def _acquire_render_inputs(
+        self, project_id: str, job_id: str, custom_scene_blend: Path | None
+    ) -> tuple[ResolvedProjectInputs, float]:
+        inputs = acquire_analyzed_project_inputs(
             self._store,
             project_id,
+            holder=f"全片渲染任务 {job_id}",
             audio_missing_msg="Upload an audio file before starting full render",
             features_missing_msg="Run audio analysis before starting full render",
             files_missing_msg="Required audio or analysis file is missing on disk",
+            custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
         )
+        project = inputs.project
         duration_sec = (
             project.audio_overview.duration_sec
             if project.audio_overview is not None
             else (project.track.duration_sec or 5.0)
         )
-        return project, audio_path, features_path, cover_path, bg_path, float(duration_sec)
+        return inputs, float(duration_sec)
 
     def _append_log_and_update(
         self,
@@ -414,129 +417,130 @@ class RenderService:
         req: FullRenderRequest | None = None,
     ) -> RenderJobResponse:
         request = req or FullRenderRequest()
+        job_id = f"render-{secrets.token_hex(4)}"
         custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
-        project, audio_path, features_path, cover_path, bg_path, duration_sec = (
-            self._resolve_render_inputs(project_id)
-        )
-
-        preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
-        width = request.width or preset_w
-        height = request.height or preset_h
-        fps = request.fps or preset_fps
-        total_frames = max(1, int(round(duration_sec * fps)))
-        frames_relpath = f"render/frames_{request.preset}"
-        frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
-        render_fingerprint = compute_render_fingerprint(
-            preset=request.preset,
-            width=width,
-            height=height,
-            fps=fps,
-            project=project,
-            audio_path=audio_path,
-            cover_path=cover_path,
-            background_path=bg_path,
-            custom_scene_blend=custom_scene_blend,
-        )
-        output_filename = f"final_{request.preset}.mp4"
-        output_relpath = f"output/{output_filename}"
-        output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
-        if request.encode_only:
-            missing = [
-                i
-                for i in range(1, total_frames + 1)
-                if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png")
-            ]
-            if missing:
-                raise MediaValidationError(
-                    f"Cannot re-encode: missing {len(missing)} valid PNG frames in {frames_relpath}"
-                )
-        with self._lock:
-            existing = self._active_jobs.get(project_id)
-            if existing is not None and existing.thread.is_alive():
-                raise RenderConflictError(
-                    f"A render job ({existing.job_id}) is already running for {project_id}"
-                )
-            job_id, cancel_event = f"render-{secrets.token_hex(4)}", threading.Event()
-            initial_state = RenderState(
-                job_id=job_id,
-                status="queued",
+        inputs, duration_sec = self._acquire_render_inputs(project_id, job_id, custom_scene_blend)
+        project = inputs.project
+        try:
+            preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
+            width = request.width or preset_w
+            height = request.height or preset_h
+            fps = request.fps or preset_fps
+            total_frames = max(1, int(round(duration_sec * fps)))
+            frames_relpath = f"render/frames_{request.preset}"
+            frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
+            render_fingerprint = compute_render_fingerprint(
                 preset=request.preset,
                 width=width,
                 height=height,
                 fps=fps,
-                total_frames=total_frames,
-                completed_frames=total_frames if request.encode_only else 0,
-                skipped_frames=total_frames if request.encode_only else 0,
-                progress_pct=85.0 if request.encode_only else 0.0,
-                stage_message=(
-                    "准备重新封装 MP4..." if request.encode_only else "排队中，准备启动渲染..."
-                ),
-                error=None,
-                output_relpath=project.render_state.output_relpath,
-                output_url=project.render_state.output_url,
-                frames_dir_relpath=frames_relpath,
-                resumed=request.encode_only,
-                started_at=utc_now(),
-                finished_at=None,
+                project=project,
+                audio_path=inputs.audio_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
+                custom_scene_blend=custom_scene_blend,
             )
-            mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
-            if custom_scene_blend is not None and not request.encode_only:
-                mode_label += "（基于手改 scene.blend）"
-            start_entry = PipelineLogEntry(
-                step="render",
-                level="info",
-                message=f"启动{mode_label}（{width}x{height} @ {fps}fps，共 {total_frames} 帧）",
-            )
-            saved = self._store.update(
-                project_id,
-                lambda latest: latest.model_copy(
-                    update={
-                        "render_state": initial_state,
-                        "steps": latest.steps.model_copy(update={"render": "running"}),
-                        "pipeline_logs": [*latest.pipeline_logs, start_entry][-80:],
-                    }
-                ),
-                bump_edit_version=False,
-            )
-            worker = threading.Thread(
-                target=self._run_worker,
-                kwargs={
-                    "project_id": project_id,
-                    "job_id": job_id,
-                    "template_id": project.template_id,
-                    "components": project.visual_components,
-                    "audio_path": audio_path,
-                    "features_path": features_path,
-                    "cover_path": cover_path,
-                    "bg_path": bg_path,
-                    "frames_dir": frames_dir,
-                    "render_fingerprint": render_fingerprint,
-                    "output_mp4": output_mp4,
-                    "output_relpath": output_relpath,
-                    "output_filename": output_filename,
-                    "state": initial_state,
-                    "duration_sec": duration_sec,
-                    "resume": request.resume,
-                    "encode_only": request.encode_only,
-                    "custom_scene_blend": custom_scene_blend,
-                    "cancel_event": cancel_event,
-                },
-                daemon=True,
-                name=f"hzloom-render-{project_id}",
-            )
-            scene_rel = project.escape_hatch.scene_blend_relpath if custom_scene_blend else None
-            lease = acquire_project_input_lease(
-                self._store,
-                project,
-                holder=f"全片渲染任务 {job_id}",
-                custom_scene_relpath=scene_rel,
-            )
-            self._active_jobs[project_id] = _ActiveRenderJob(job_id, cancel_event, worker, lease)
-            try:
-                worker.start()
-            except Exception:
-                self._release_job(project_id, job_id)
-                raise
+            output_filename = f"final_{request.preset}.mp4"
+            output_relpath = f"output/{output_filename}"
+            output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
+            if request.encode_only:
+                missing = [
+                    i
+                    for i in range(1, total_frames + 1)
+                    if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png")
+                ]
+                if missing:
+                    raise MediaValidationError(
+                        f"Cannot re-encode: missing {len(missing)} valid PNG frames "
+                        f"in {frames_relpath}"
+                    )
+            with self._lock:
+                existing = self._active_jobs.get(project_id)
+                if existing is not None and existing.thread.is_alive():
+                    raise RenderConflictError(
+                        f"A render job ({existing.job_id}) is already running for {project_id}"
+                    )
+                cancel_event = threading.Event()
+                initial_state = RenderState(
+                    job_id=job_id,
+                    status="queued",
+                    preset=request.preset,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    total_frames=total_frames,
+                    completed_frames=total_frames if request.encode_only else 0,
+                    skipped_frames=total_frames if request.encode_only else 0,
+                    progress_pct=85.0 if request.encode_only else 0.0,
+                    stage_message=(
+                        "准备重新封装 MP4..." if request.encode_only else "排队中，准备启动渲染..."
+                    ),
+                    error=None,
+                    output_relpath=project.render_state.output_relpath,
+                    output_url=project.render_state.output_url,
+                    frames_dir_relpath=frames_relpath,
+                    resumed=request.encode_only,
+                    started_at=utc_now(),
+                    finished_at=None,
+                )
+                mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
+                if custom_scene_blend is not None and not request.encode_only:
+                    mode_label += "（基于手改 scene.blend）"
+                start_entry = PipelineLogEntry(
+                    step="render",
+                    level="info",
+                    message=(
+                        f"启动{mode_label}（{width}x{height} @ {fps}fps，共 {total_frames} 帧）"
+                    ),
+                )
+                saved = self._store.update(
+                    project_id,
+                    lambda latest: latest.model_copy(
+                        update={
+                            "render_state": initial_state,
+                            "steps": latest.steps.model_copy(update={"render": "running"}),
+                            "pipeline_logs": [*latest.pipeline_logs, start_entry][-80:],
+                        }
+                    ),
+                    bump_edit_version=False,
+                )
+                worker = threading.Thread(
+                    target=self._run_worker,
+                    kwargs={
+                        "project_id": project_id,
+                        "job_id": job_id,
+                        "template_id": project.template_id,
+                        "components": project.visual_components,
+                        "audio_path": inputs.audio_path,
+                        "features_path": inputs.features_path,
+                        "cover_path": inputs.cover_path,
+                        "bg_path": inputs.background_path,
+                        "frames_dir": frames_dir,
+                        "render_fingerprint": render_fingerprint,
+                        "output_mp4": output_mp4,
+                        "output_relpath": output_relpath,
+                        "output_filename": output_filename,
+                        "state": initial_state,
+                        "duration_sec": duration_sec,
+                        "resume": request.resume,
+                        "encode_only": request.encode_only,
+                        "custom_scene_blend": custom_scene_blend,
+                        "cancel_event": cancel_event,
+                    },
+                    daemon=True,
+                    name=f"hzloom-render-{project_id}",
+                )
+                self._active_jobs[project_id] = _ActiveRenderJob(
+                    job_id, cancel_event, worker, inputs.lease
+                )
+                try:
+                    worker.start()
+                except Exception:
+                    self._active_jobs.pop(project_id, None)
+                    raise
+        except Exception:
+            inputs.lease.release()
+            raise
         return self._build_response(saved)
 
     def _run_worker(

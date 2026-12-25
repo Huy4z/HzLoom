@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from hzloom.models import AudioFeatures, TrackMetadata
 from hzloom.project_models import (
@@ -46,6 +47,43 @@ def apply_project_patch(
     return project.model_copy(update=updates) if updates else None
 
 
+def _track_info_from_metadata(meta: TrackMetadata, *, has_embedded_cover: bool) -> ProjectTrackInfo:
+    return ProjectTrackInfo(
+        title=meta.title,
+        artist=meta.artist,
+        genre=meta.genre,
+        duration_sec=meta.duration_sec,
+        sample_rate=meta.sample_rate,
+        channels=meta.channels,
+        has_embedded_cover=has_embedded_cover,
+        source_filename=meta.source_filename,
+        metadata_source=meta.metadata_source,
+    )
+
+
+def _analyzed_project_updates(
+    current: SongProject,
+    *,
+    merged_track: ProjectTrackInfo,
+    overview: AudioOverview,
+    features_relpath: str,
+) -> dict[str, object]:
+    next_name = (
+        merged_track.title
+        if current.name == "Untitled Track" and merged_track.title
+        else current.name
+    )
+    return {
+        "archived": False,
+        "name": next_name,
+        "status": "analyzed",
+        "track": merged_track,
+        "audio_overview": overview,
+        "audio_features_relpath": features_relpath,
+        "recommended_preview_window": overview.climax.model_copy(deep=True),
+    }
+
+
 def merge_analysis_result(
     current: SongProject,
     meta: TrackMetadata,
@@ -65,36 +103,17 @@ def merge_analysis_result(
             }
         )
     else:
-        merged_track = ProjectTrackInfo(
-            title=meta.title,
-            artist=meta.artist,
-            genre=meta.genre,
-            duration_sec=meta.duration_sec,
-            sample_rate=meta.sample_rate,
-            channels=meta.channels,
-            has_embedded_cover=has_embedded,
-            source_filename=meta.source_filename,
-            metadata_source=meta.metadata_source,
-        )
-    next_name = (
-        merged_track.title
-        if current.name == "Untitled Track" and merged_track.title
-        else current.name
+        merged_track = _track_info_from_metadata(meta, has_embedded_cover=has_embedded)
+    updates = _analyzed_project_updates(
+        current, merged_track=merged_track, overview=overview, features_relpath=features_relpath
     )
-    return current.model_copy(
-        update={
-            "archived": False,
-            "name": next_name,
-            "status": "analyzed",
-            "track": merged_track,
-            "audio_overview": overview,
-            "audio_features_relpath": features_relpath,
-            "recommended_preview_window": overview.climax.model_copy(deep=True),
-            "steps": current.steps.model_copy(
-                update={"upload": "completed", "analyze": "completed"}
-            ),
-        }
+    updates["steps"] = current.steps.model_copy(
+        update={"upload": "completed", "analyze": "completed"}
     )
+    return current.model_copy(update=updates)
+
+
+CoverStageMode = Literal["uploaded", "embedded", "clear", "keep"]
 
 
 @dataclass(frozen=True)
@@ -105,7 +124,7 @@ class StagedUploadRefs:
     audio_relpath: str | None
     cover_filename: str | None
     cover_relpath: str | None
-    cover_mode: str
+    cover_mode: CoverStageMode
     background_filename: str | None
     background_relpath: str | None
 
@@ -182,41 +201,22 @@ def build_analyzed_upload_commit(
     if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
         if staged.cover_relpath:
             superseded.append(staged.cover_relpath)
-    meta = features.metadata
-    merged_track = ProjectTrackInfo(
-        title=meta.title,
-        artist=meta.artist,
-        genre=meta.genre,
-        duration_sec=meta.duration_sec,
-        sample_rate=meta.sample_rate,
-        channels=meta.channels,
-        has_embedded_cover=next_assets.cover_source == "embedded",
-        source_filename=meta.source_filename,
-        metadata_source=meta.metadata_source,
+    merged_track = _track_info_from_metadata(
+        features.metadata, has_embedded_cover=next_assets.cover_source == "embedded"
     )
-    next_name = (
-        merged_track.title if cur.name == "Untitled Track" and merged_track.title else cur.name
+    updates = _analyzed_project_updates(
+        cur, merged_track=merged_track, overview=overview, features_relpath=features_relpath
     )
-    return cur.model_copy(
+    updates["assets"] = next_assets
+    updates["steps"] = cur.steps.model_copy(
         update={
-            "archived": False,
-            "name": next_name,
-            "status": "analyzed",
-            "assets": next_assets,
-            "track": merged_track,
-            "audio_overview": overview,
-            "audio_features_relpath": features_relpath,
-            "recommended_preview_window": overview.climax.model_copy(deep=True),
-            "steps": cur.steps.model_copy(
-                update={
-                    "upload": "completed",
-                    "analyze": "completed",
-                    "preview": "pending",
-                    "render": "pending",
-                }
-            ),
+            "upload": "completed",
+            "analyze": "completed",
+            "preview": "pending",
+            "render": "pending",
         }
     )
+    return cur.model_copy(update=updates)
 
 
 def _apply_palette_commit(
@@ -251,6 +251,9 @@ def build_assets_only_commit(
     """Commit staged asset replacements without inline audio analysis."""
     next_assets, asset_superseded = merge_staged_assets(cur.assets, staged)
     superseded.extend(asset_superseded)
+    if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
+        if staged.cover_relpath:
+            superseded.append(staged.cover_relpath)
     updates: dict[str, object] = {"archived": False, "assets": next_assets}
 
     if staged.audio_relpath is not None:

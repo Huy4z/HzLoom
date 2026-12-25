@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import math
 import shutil
 import subprocess
 import sys
@@ -12,15 +10,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import numpy as np
 import pytest
-import soundfile as sf
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_asset_publishing import _png_bytes, _sample_features, _wav_bytes
 
 from hzloom.api import create_app
+from hzloom.escape_hatch_service import EscapeHatchRunner
 from hzloom.llm_settings import FilesystemLlmSettingsStore
-from hzloom.models import AudioFeatures, AudioStemsExtension, ClimaxWindow, TrackMetadata
 from hzloom.preview_service import PreviewRunner
 from hzloom.project_models import ProjectAssets, SongProject
 from hzloom.project_store import AssetInUseError, FilesystemProjectStore
@@ -30,51 +27,22 @@ from hzloom.visual_components import VisualComponents
 LEGACY_PROJECTS = Path(__file__).parent / "fixtures" / "legacy" / "cases"
 
 
-def _sample_features(*, title: str = "Track V1", bpm: float = 120.0) -> AudioFeatures:
-    return AudioFeatures(
-        fps=60,
-        num_frames=4,
-        bands_count=8,
-        metadata=TrackMetadata(
-            title=title,
-            artist="Artist",
-            genre="Electronic",
-            duration_sec=6.0,
-            sample_rate=44100,
-            channels=2,
-            has_embedded_cover=False,
-            source_filename=f"{title}.wav",
-            metadata_source="filename_fallback",
-        ),
-        bpm=bpm,
-        beat_times=[0.5, 1.0],
-        climax=ClimaxWindow(start_sec=1.0, end_sec=3.0, duration_sec=2.0, energy_score=0.8),
-        loudness=[0.2, 0.4, 0.8, 0.6],
-        sub_bass=[0.1, 0.3, 0.7, 0.5],
-        bass=[0.2, 0.4, 0.7, 0.5],
-        mids=[0.2, 0.3, 0.6, 0.4],
-        highs=[0.1, 0.2, 0.5, 0.3],
-        onset_strength=[0.0, 0.5, 0.8, 0.2],
-        fft_bands=[[0.2] * 8 for _ in range(4)],
-        fft_peaks=[[0.3] * 8 for _ in range(4)],
-        cover_palette=["#FF2244", "#38E4FF", "#101420"],
-        stems=AudioStemsExtension(),
-    )
-
-
-def _wav_bytes(*, freq: float = 440.0, duration_sec: float = 2.0) -> bytes:
-    sr = 22050
-    t = np.arange(int(sr * duration_sec), dtype=np.float64) / sr
-    sig = (0.3 * np.sin(2.0 * math.pi * freq * t)).astype(np.float32)
-    buf = io.BytesIO()
-    sf.write(buf, np.stack([sig, sig], axis=-1), sr, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
-
-
-def _png_bytes(rgb: tuple[int, int, int]) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", (32, 32), color=rgb).save(buf, format="PNG")
-    return buf.getvalue()
+class _FakeEscapeHatchRunner(EscapeHatchRunner):
+    def export_scene(
+        self,
+        *,
+        project_id: str,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cover_path: Path | None,
+        background_path: Path | None,
+        output_blend: Path,
+        hud_dir: Path,
+        preview_time_sec: float,
+    ) -> None:
+        output_blend.write_bytes(b"REASSEMBLED-BLEND")
 
 
 class _BlockingRenderRunner(FullRenderRunner):
@@ -295,6 +263,7 @@ def test_active_render_blocks_conflicting_asset_replacement_until_released(tmp_p
         data={"auto_analyze": "false"},
     )
     assert blocked.status_code == 409
+    assert client.post(f"/api/projects/{pid}/analyze").status_code == 409
     assert client.get(f"/api/projects/{pid}/files/audio").content == audio_v1
 
     runner.release.set()
@@ -361,6 +330,62 @@ def test_active_preview_blocks_conflicting_asset_replacement_until_finished(tmp_
     )
 
 
+def test_active_render_blocks_cover_only_upload_and_scene_blend_overwrite(tmp_path: Path) -> None:
+    root = tmp_path / "projects"
+    shutil.copytree(LEGACY_PROJECTS, root)
+    store = FilesystemProjectStore(root)
+    runner = _BlockingRenderRunner()
+    client = TestClient(
+        create_app(
+            store=store,
+            analyzer=lambda _p, **_k: _sample_features(title="Manual"),
+            render_runner=runner,
+            escape_hatch_runner=_FakeEscapeHatchRunner(),
+            llm_settings_store=FilesystemLlmSettingsStore(tmp_path / "cfg"),
+        )
+    )
+    pid = "legacy-manual-scene"
+    scene_path = root / pid / "scene.blend"
+    original_scene = scene_path.read_bytes()
+
+    assert client.post(f"/api/projects/{pid}/render", json={"preset": "1080p30"}).status_code == 202
+    assert runner.started.wait(timeout=5.0)
+
+    assert (
+        client.post(
+            f"/api/projects/{pid}/escape-hatch/reassemble",
+            json={"confirm": True},
+        ).status_code
+        == 409
+    )
+    assert scene_path.read_bytes() == original_scene
+    assert (
+        client.post(
+            f"/api/projects/{pid}/assets",
+            files={"cover": ("new.png", _png_bytes((200, 10, 10)), "image/png")},
+            data={"auto_analyze": "false"},
+        ).status_code
+        == 409
+    )
+
+    runner.release.set()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        state = client.get(f"/api/projects/{pid}/render").json()["render_state"]["status"]
+        if state == "completed":
+            break
+        time.sleep(0.02)
+
+    assert (
+        client.post(
+            f"/api/projects/{pid}/escape-hatch/reassemble",
+            json={"confirm": True},
+        ).status_code
+        == 200
+    )
+    assert scene_path.read_bytes() == b"REASSEMBLED-BLEND"
+
+
 def test_subprocess_crash_mid_replacement_reopens_cleanly_on_legacy_project(
     tmp_path: Path,
 ) -> None:
@@ -371,14 +396,19 @@ def test_subprocess_crash_mid_replacement_reopens_cleanly_on_legacy_project(
 
     crash_script = (
         "import os, pathlib\n"
-        "from hzloom.asset_leases import staged_asset_relpath, staged_features_relpath\n"
+        "from hzloom.project_service import ProjectService, UploadedPayload\n"
         "from hzloom.project_store import FilesystemProjectStore\n"
         f"root = pathlib.Path({str(root)!r})\n"
         "store = FilesystemProjectStore(root)\n"
-        "store.save_asset_bytes('legacy-analyzed', staged_asset_relpath('audio', '.wav'), b'NEW')\n"
-        "store.save_asset_bytes('legacy-analyzed', staged_features_relpath(), b'{}')\n"
-        "(root / 'legacy-analyzed' / '.project.json.killed.tmp').write_text('{half', 'utf-8')\n"
-        "os._exit(137)\n"
+        "def _crash_analyzer(audio_path, **kw):\n"
+        "    (root / 'legacy-analyzed' / '.project.json.killed.tmp').write_text('{half', 'utf-8')\n"
+        "    os._exit(137)\n"
+        "svc = ProjectService(store=store, analyzer=_crash_analyzer)\n"
+        "svc.upload_assets(\n"
+        "    'legacy-analyzed',\n"
+        "    audio=UploadedPayload('next.wav', b'RIFF-CRASH'),\n"
+        "    auto_analyze=True,\n"
+        ")\n"
     )
     proc = subprocess.run([sys.executable, "-c", crash_script], check=False)
     assert proc.returncode == 137

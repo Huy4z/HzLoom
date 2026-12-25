@@ -144,7 +144,7 @@ class ProjectService:
         auto_analyze: bool = True,
     ) -> SongProject:
         """Store uploaded audio/cover/background in project scope and optionally analyze audio."""
-        saved, analyzed = publish_uploaded_assets(
+        result = publish_uploaded_assets(
             self._store,
             self._analyzer,
             project_id,
@@ -153,9 +153,9 @@ class ProjectService:
             background=background,
             auto_analyze=auto_analyze,
         )
-        if analyzed:
-            return self._maybe_auto_kickstart(project_id, saved)
-        return saved
+        if result.should_auto_kickstart:
+            return self._maybe_auto_kickstart(project_id, result.project)
+        return result.project
 
     def analyze_project(
         self,

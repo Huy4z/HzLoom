@@ -16,12 +16,11 @@ from pydantic import ValidationError
 from hzloom.asset_leases import (
     FileLeaseHandle,
     ProjectFileLeaseRegistry,
-    atomic_write_bytes,
-    atomic_write_text,
     committed_asset_relpaths,
     normalize_relpath,
     recover_store_root,
 )
+from hzloom.atomic_io import atomic_write_bytes, atomic_write_text
 from hzloom.models import AudioFeatures
 from hzloom.project_models import PROJECT_ID_PATTERN, ProjectStatus, SongProject, utc_now
 
@@ -202,6 +201,20 @@ class ProjectStore(ABC):
         block_replace: bool = False,
     ) -> FileLeaseHandle:
         return FileLeaseHandle()
+
+    def snapshot_and_lease(
+        self,
+        project_id: str,
+        relpath_selector: Callable[[SongProject], Iterable[str]],
+        *,
+        holder: str,
+        block_replace: bool = False,
+    ) -> tuple[SongProject, FileLeaseHandle]:
+        project = self.get(project_id)
+        lease = self.acquire_file_lease(
+            project_id, relpath_selector(project), holder=holder, block_replace=block_replace
+        )
+        return project, lease
 
     def is_file_leased(self, project_id: str, relpath: str) -> bool:
         return False
@@ -499,6 +512,21 @@ class FilesystemProjectStore(ProjectStore):
             project_id, relpaths, holder=holder, block_replace=block_replace
         )
 
+    def snapshot_and_lease(
+        self,
+        project_id: str,
+        relpath_selector: Callable[[SongProject], Iterable[str]],
+        *,
+        holder: str,
+        block_replace: bool = False,
+    ) -> tuple[SongProject, FileLeaseHandle]:
+        with self._lock:
+            project = self.get(project_id)
+            lease = self._leases.acquire(
+                project_id, relpath_selector(project), holder=holder, block_replace=block_replace
+            )
+            return project, lease
+
     def is_file_leased(self, project_id: str, relpath: str) -> bool:
         return self._leases.is_leased(project_id, relpath)
 
@@ -508,20 +536,19 @@ class FilesystemProjectStore(ProjectStore):
     def defer_asset_cleanup(self, project_id: str, relpath: str) -> None:
         norm = normalize_relpath(relpath)
 
-        def _cleanup_if_unreferenced() -> None:
-            with self._lock:
-                try:
-                    current = self.get(project_id)
-                except ProjectNotFoundError:
-                    return
-                if norm in committed_asset_relpaths(current):
-                    return
-                if self._leases.is_leased(project_id, norm):
-                    return
-                target = self._resolve_scoped_path(project_id, norm)
-                target.unlink(missing_ok=True)
+        def _unlink_locked() -> None:
+            try:
+                current = self.get(project_id)
+            except ProjectNotFoundError:
+                return
+            if norm not in committed_asset_relpaths(current):
+                self._resolve_scoped_path(project_id, norm).unlink(missing_ok=True)
 
-        self._leases.defer_cleanup(project_id, norm, _cleanup_if_unreferenced)
+        def _run() -> None:
+            with self._lock:
+                self._leases.run_or_defer_cleanup(project_id, norm, _unlink_locked, _run)
+
+        _run()
 
     def save_asset_bytes(self, project_id: str, relpath: str, data: bytes) -> Path:
         self._ensure_not_leased(project_id, relpath)

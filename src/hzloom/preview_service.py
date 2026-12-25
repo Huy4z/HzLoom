@@ -14,12 +14,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from hzloom.asset_leases import (
-    FileLeaseHandle,
-    acquire_project_input_lease,
-    resolve_analyzed_project_inputs,
-)
-from hzloom.escape_hatch_service import EscapeHatchService
+from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
+from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures, PreviewRenderConfig
@@ -297,15 +293,17 @@ class PreviewService:
         self._store = store
         self._runner: PreviewRunner = runner or BlenderPreviewRunner()
 
-    def _resolve_inputs(
-        self, project_id: str
-    ) -> tuple[SongProject, Path, Path, Path | None, Path | None]:
-        return resolve_analyzed_project_inputs(
+    def _acquire_inputs(
+        self, project_id: str, custom_scene_blend: Path | None
+    ) -> ResolvedProjectInputs:
+        return acquire_analyzed_project_inputs(
             self._store,
             project_id,
+            holder="局部真渲染预览",
             audio_missing_msg="Upload an audio file before generating previews",
             features_missing_msg="Run audio analysis before generating previews",
             files_missing_msg="Required audio or analysis file is missing on disk",
+            custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
         )
 
     def _mark_preview_ready(self, project_id: str) -> None:
@@ -339,65 +337,75 @@ class PreviewService:
             return project, blend_path
         return project, None
 
-    def _preview_lease(
-        self, project: SongProject, custom_scene_blend: Path | None
-    ) -> FileLeaseHandle:
-        scene_rel = project.escape_hatch.scene_blend_relpath if custom_scene_blend else None
-        return acquire_project_input_lease(
-            self._store, project, holder="局部真渲染预览", custom_scene_relpath=scene_rel
-        )
-
-    def _frame_artifact(
+    def _render_frame_uncached(
         self,
+        inputs: ResolvedProjectInputs,
         *,
-        cache_key: str,
-        cache_hit: bool,
-        filename: str,
-        url: str,
+        output_png: Path,
+        frame_time: float,
         width: int,
         height: int,
-        frame_time_sec: float,
-        elapsed_sec: float,
-    ) -> PreviewArtifactResponse:
-        return PreviewArtifactResponse(
-            kind="frame",
-            cache_key=cache_key,
-            cache_hit=cache_hit,
-            filename=filename,
-            url=url,
-            width=width,
-            height=height,
-            frame_time_sec=frame_time_sec,
-            elapsed_sec=elapsed_sec,
-        )
+        custom_scene_blend: Path | None,
+    ) -> float:
+        t0 = time.perf_counter()
+        try:
+            output_png.parent.mkdir(parents=True, exist_ok=True)
+            self._runner.render_frame(
+                project_id=inputs.project.project_id,
+                template_id=inputs.project.template_id,
+                components=inputs.project.visual_components,
+                audio_path=inputs.audio_path,
+                audio_features_path=inputs.features_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
+                output_png=output_png,
+                frame_time_sec=frame_time,
+                width=width,
+                height=height,
+                custom_scene_blend=custom_scene_blend,
+            )
+        except Exception as exc:
+            raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
+        elapsed = round(time.perf_counter() - t0, 3)
+        self._mark_preview_ready(inputs.project.project_id)
+        return elapsed
 
-    def _clip_artifact(
+    def _render_clip_uncached(
         self,
+        inputs: ResolvedProjectInputs,
         *,
-        cache_key: str,
-        cache_hit: bool,
-        filename: str,
-        url: str,
+        output_mp4: Path,
+        start_sec: float,
+        duration_sec: float,
         width: int,
         height: int,
         fps: int,
-        start_sec: float,
-        duration_sec: float,
-        elapsed_sec: float,
-    ) -> PreviewArtifactResponse:
-        return PreviewArtifactResponse(
-            kind="clip",
-            cache_key=cache_key,
-            cache_hit=cache_hit,
-            filename=filename,
-            url=url,
-            width=width,
-            height=height,
-            fps=fps,
-            start_sec=start_sec,
-            duration_sec=duration_sec,
-            elapsed_sec=elapsed_sec,
-        )
+        custom_scene_blend: Path | None,
+    ) -> float:
+        t0 = time.perf_counter()
+        try:
+            output_mp4.parent.mkdir(parents=True, exist_ok=True)
+            self._runner.render_clip(
+                project_id=inputs.project.project_id,
+                template_id=inputs.project.template_id,
+                components=inputs.project.visual_components,
+                audio_path=inputs.audio_path,
+                audio_features_path=inputs.features_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
+                output_mp4=output_mp4,
+                start_sec=start_sec,
+                duration_sec=duration_sec,
+                width=width,
+                height=height,
+                fps=fps,
+                custom_scene_blend=custom_scene_blend,
+            )
+        except Exception as exc:
+            raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc
+        elapsed = round(time.perf_counter() - t0, 3)
+        self._mark_preview_ready(inputs.project.project_id)
+        return elapsed
 
     def render_frame_preview(
         self,
@@ -406,76 +414,58 @@ class PreviewService:
     ) -> PreviewArtifactResponse:
         request = req or FramePreviewRequest()
         _, custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
-        project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
-
-        duration = (
-            project.audio_overview.duration_sec
-            if project.audio_overview is not None
-            else (project.track.duration_sec or 10.0)
-        )
-        default_time = (
-            project.audio_overview.climax.start_sec
-            + project.audio_overview.climax.duration_sec * 0.45
-            if project.audio_overview is not None
-            else duration * 0.5
-        )
-        raw_time = request.frame_time_sec if request.frame_time_sec is not None else default_time
-        frame_time = round(min(max(0.0, raw_time), max(0.0, duration - 0.05)), 3)
-
-        cache_key = compute_preview_cache_key(
-            kind="frame",
-            project=project,
-            audio_path=audio_path,
-            cover_path=cover_path,
-            background_path=bg_path,
-            params={
-                "frame_time_sec": frame_time,
-                "width": request.width,
-                "height": request.height,
-                "custom_scene_blend": _file_fingerprint(custom_scene_blend),
-            },
-        )
-        filename = f"frame_{cache_key}.png"
-        output_png = self._store.resolve_asset_path(project_id, f"previews/{filename}")
-        url = f"/api/projects/{project_id}/previews/{filename}"
-
-        if output_png.is_file() and not request.force:
-            return self._frame_artifact(
-                cache_key=cache_key,
-                cache_hit=True,
-                filename=filename,
-                url=url,
-                width=request.width,
-                height=request.height,
-                frame_time_sec=frame_time,
-                elapsed_sec=0.0,
+        inputs = self._acquire_inputs(project_id, custom_scene_blend)
+        with inputs.lease:
+            project = inputs.project
+            duration = (
+                project.audio_overview.duration_sec
+                if project.audio_overview is not None
+                else (project.track.duration_sec or 10.0)
             )
+            default_time = (
+                project.audio_overview.climax.start_sec
+                + project.audio_overview.climax.duration_sec * 0.45
+                if project.audio_overview is not None
+                else duration * 0.5
+            )
+            raw_time = (
+                request.frame_time_sec if request.frame_time_sec is not None else default_time
+            )
+            frame_time = round(min(max(0.0, raw_time), max(0.0, duration - 0.05)), 3)
 
-        t0 = time.perf_counter()
-        try:
-            output_png.parent.mkdir(parents=True, exist_ok=True)
-            with self._preview_lease(project, custom_scene_blend):
-                self._runner.render_frame(
-                    project_id=project_id,
-                    template_id=project.template_id,
-                    components=project.visual_components,
-                    audio_path=audio_path,
-                    audio_features_path=features_path,
-                    cover_path=cover_path,
-                    background_path=bg_path,
+            cache_key = compute_preview_cache_key(
+                kind="frame",
+                project=project,
+                audio_path=inputs.audio_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
+                params={
+                    "frame_time_sec": frame_time,
+                    "width": request.width,
+                    "height": request.height,
+                    "custom_scene_blend": _file_fingerprint(custom_scene_blend),
+                },
+            )
+            filename = f"frame_{cache_key}.png"
+            output_png = self._store.resolve_asset_path(project_id, f"previews/{filename}")
+            url = f"/api/projects/{project_id}/previews/{filename}"
+            cache_hit = output_png.is_file() and not request.force
+            elapsed = (
+                0.0
+                if cache_hit
+                else self._render_frame_uncached(
+                    inputs,
                     output_png=output_png,
-                    frame_time_sec=frame_time,
+                    frame_time=frame_time,
                     width=request.width,
                     height=request.height,
                     custom_scene_blend=custom_scene_blend,
                 )
-        except Exception as exc:
-            raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
-        elapsed = round(time.perf_counter() - t0, 3)
-        self._mark_preview_ready(project_id)
-        return self._frame_artifact(
+            )
+        return PreviewArtifactResponse(
+            kind="frame",
             cache_key=cache_key,
-            cache_hit=False,
+            cache_hit=cache_hit,
             filename=filename,
             url=url,
             width=request.width,
@@ -491,70 +481,52 @@ class PreviewService:
     ) -> PreviewArtifactResponse:
         request = req or ClipPreviewRequest()
         _, custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
-        project, audio_path, features_path, cover_path, bg_path = self._resolve_inputs(project_id)
-
-        duration = (
-            project.audio_overview.duration_sec
-            if project.audio_overview is not None
-            else (project.track.duration_sec or 10.0)
-        )
-        default_start = (
-            project.audio_overview.climax.start_sec if project.audio_overview is not None else 0.0
-        )
-        start_sec = round(
-            min(
-                max(0.0, request.start_sec if request.start_sec is not None else default_start),
-                max(0.0, duration - 0.5),
-            ),
-            3,
-        )
-        effective_dur = round(min(request.duration_sec, max(0.5, duration - start_sec)), 3)
-
-        cache_key = compute_preview_cache_key(
-            kind="clip",
-            project=project,
-            audio_path=audio_path,
-            cover_path=cover_path,
-            background_path=bg_path,
-            params={
-                "start_sec": start_sec,
-                "duration_sec": effective_dur,
-                "width": request.width,
-                "height": request.height,
-                "fps": request.fps,
-                "custom_scene_blend": _file_fingerprint(custom_scene_blend),
-            },
-        )
-        filename = f"clip_{cache_key}.mp4"
-        output_mp4 = self._store.resolve_asset_path(project_id, f"previews/{filename}")
-        url = f"/api/projects/{project_id}/previews/{filename}"
-
-        if output_mp4.is_file() and not request.force:
-            return self._clip_artifact(
-                cache_key=cache_key,
-                cache_hit=True,
-                filename=filename,
-                url=url,
-                width=request.width,
-                height=request.height,
-                fps=request.fps,
-                start_sec=start_sec,
-                duration_sec=effective_dur,
-                elapsed_sec=0.0,
+        inputs = self._acquire_inputs(project_id, custom_scene_blend)
+        with inputs.lease:
+            project = inputs.project
+            duration = (
+                project.audio_overview.duration_sec
+                if project.audio_overview is not None
+                else (project.track.duration_sec or 10.0)
             )
+            default_start = (
+                project.audio_overview.climax.start_sec
+                if project.audio_overview is not None
+                else 0.0
+            )
+            start_sec = round(
+                min(
+                    max(0.0, request.start_sec if request.start_sec is not None else default_start),
+                    max(0.0, duration - 0.5),
+                ),
+                3,
+            )
+            effective_dur = round(min(request.duration_sec, max(0.5, duration - start_sec)), 3)
 
-        t0 = time.perf_counter()
-        try:
-            output_mp4.parent.mkdir(parents=True, exist_ok=True)
-            with self._preview_lease(project, custom_scene_blend):
-                self._runner.render_clip(
-                    project_id=project_id,
-                    template_id=project.template_id,
-                    components=project.visual_components,
-                    audio_path=audio_path,
-                    audio_features_path=features_path,
-                    cover_path=cover_path,
-                    background_path=bg_path,
+            cache_key = compute_preview_cache_key(
+                kind="clip",
+                project=project,
+                audio_path=inputs.audio_path,
+                cover_path=inputs.cover_path,
+                background_path=inputs.background_path,
+                params={
+                    "start_sec": start_sec,
+                    "duration_sec": effective_dur,
+                    "width": request.width,
+                    "height": request.height,
+                    "fps": request.fps,
+                    "custom_scene_blend": _file_fingerprint(custom_scene_blend),
+                },
+            )
+            filename = f"clip_{cache_key}.mp4"
+            output_mp4 = self._store.resolve_asset_path(project_id, f"previews/{filename}")
+            url = f"/api/projects/{project_id}/previews/{filename}"
+            cache_hit = output_mp4.is_file() and not request.force
+            elapsed = (
+                0.0
+                if cache_hit
+                else self._render_clip_uncached(
+                    inputs,
                     output_mp4=output_mp4,
                     start_sec=start_sec,
                     duration_sec=effective_dur,
@@ -563,13 +535,11 @@ class PreviewService:
                     fps=request.fps,
                     custom_scene_blend=custom_scene_blend,
                 )
-        except Exception as exc:
-            raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc
-        elapsed = round(time.perf_counter() - t0, 3)
-        self._mark_preview_ready(project_id)
-        return self._clip_artifact(
+            )
+        return PreviewArtifactResponse(
+            kind="clip",
             cache_key=cache_key,
-            cache_hit=False,
+            cache_hit=cache_hit,
             filename=filename,
             url=url,
             width=request.width,
