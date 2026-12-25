@@ -37,9 +37,18 @@ def _synth_wav_bytes(duration_sec: float = 1.0, sr: int = 44100) -> bytes:
     return buf.getvalue()
 
 
-def _write_png(path: Path) -> None:
+_PNG_BYTES_CACHE: dict[tuple[int, int], bytes] = {}
+
+
+def _write_png(path: Path, size: tuple[int, int] = (1920, 1080)) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (64, 36), color=(32, 128, 220)).save(path, format="PNG")
+    cached = _PNG_BYTES_CACHE.get(size)
+    if cached is None:
+        buf = io.BytesIO()
+        Image.new("RGB", size, color=(32, 128, 220)).save(buf, format="PNG", compress_level=1)
+        cached = buf.getvalue()
+        _PNG_BYTES_CACHE[size] = cached
+    path.write_bytes(cached)
 
 
 def _create_project(client: TestClient, name: str, duration_sec: float = 1.0) -> str:
@@ -136,18 +145,21 @@ class _ControllableRenderRunner:
 
     def _run_silent_child(self, cancel_event: threading.Event) -> None:
         script = (
-            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+            "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print(f'READY:{os.getpid()}', flush=True); time.sleep(30)"
         )
 
-        def _on_started(pid: int) -> None:
-            self.spawned_pids.append(pid)
+        def _on_line(line: str) -> bool:
+            if line.startswith("READY:"):
+                self.spawned_pids.append(int(line.split(":", 1)[1]))
+            return False
 
         run_monitored_subprocess(
             [sys.executable, "-c", script],
             cancel_event=cancel_event,
             stall_timeout_sec=10.0,
-            terminate_grace_sec=0.15,
-            on_process_started=_on_started,
+            terminate_grace_sec=0.3,
+            on_output_line=_on_line,
         )
 
     def render_frames(
@@ -171,7 +183,7 @@ class _ControllableRenderRunner:
         custom_scene_blend: Path | None = None,
     ) -> tuple[int, int]:
         del template_id, components, audio_path, audio_features_path
-        del cover_path, background_path, width, height, resume, custom_scene_blend
+        del cover_path, background_path, resume, custom_scene_blend
         self._tracker.enter("full_render", project_id)
         try:
             self.render_started.set()
@@ -192,7 +204,7 @@ class _ControllableRenderRunner:
                     raise InterruptedError("Render cancelled")
                 if self.per_frame_delay_sec > 0:
                     time.sleep(self.per_frame_delay_sec)
-                _write_png(frames_dir / f"frame_{idx:05d}.png")
+                _write_png(frames_dir / f"frame_{idx:05d}.png", size=(width, height))
                 on_progress(idx, total, 0)
             return total, 0
         finally:

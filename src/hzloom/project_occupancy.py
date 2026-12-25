@@ -108,6 +108,12 @@ def has_live_persisted_processes(directory: Path) -> bool:
     return any(_record_is_alive(rec) for rec in records)
 
 
+def has_live_tracked_process_kind(directory: Path, kind: str) -> bool:
+    """Check whether a project directory has a live persisted process matching kind."""
+    records = _load_persisted_records(directory)
+    return any(rec.get("kind") == kind and _record_is_alive(rec) for rec in records)
+
+
 @dataclass
 class _OccupancyEntry:
     occupancy_id: str

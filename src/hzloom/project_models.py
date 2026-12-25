@@ -179,10 +179,44 @@ RenderJobPhase = Literal[
     "encoding",
     "verifying",
     "cancelling",
+    "needs_resubmit",
+    "interrupted",
     "completed",
     "cancelled",
     "failed",
 ]
+RenderRecoveryStatus = Literal[
+    "none",
+    "needs_resubmit",
+    "resumable",
+    "encode_ready",
+    "not_resumable",
+    "running_external",
+]
+
+
+class RecoverableRenderJob(BaseModel):
+    """Verifiable persisted render job summary eligible for resume or explicit encode-only."""
+
+    job_id: str
+    preset: RenderPresetId
+    width: int = Field(ge=320, le=3840)
+    height: int = Field(ge=180, le=2160)
+    fps: int = Field(ge=15, le=120)
+    total_frames: int = Field(default=0, ge=0)
+    valid_frames: int = Field(default=0, ge=0)
+    missing_frames: int = Field(default=0, ge=0)
+    invalid_frames: int = Field(default=0, ge=0)
+    frames_dir_relpath: str
+    template_id: str | None = None
+    scene_source: Literal["workbench", "custom_scene"] = "workbench"
+    audio_filename: str | None = None
+    audio_sha256: str | None = None
+    matches_current_inputs: bool = False
+    can_resume: bool = False
+    can_encode_only: bool = False
+    reason: str | None = None
+    updated_at: datetime | None = None
 
 
 class RenderState(BaseModel):
@@ -214,6 +248,14 @@ class RenderState(BaseModel):
     last_progress_at: datetime | None = None
     cancel_requested_at: datetime | None = None
     verification_summary: str | None = None
+    recovery_status: RenderRecoveryStatus = "none"
+    can_resume: bool = False
+    can_encode_only: bool = False
+    valid_frames: int = Field(default=0, ge=0)
+    missing_frames: int = Field(default=0, ge=0)
+    invalid_frames: int = Field(default=0, ge=0)
+    resume_reason: str | None = None
+    recoverable_jobs: list[RecoverableRenderJob] = Field(default_factory=list)
     started_at: datetime | None = None
     finished_at: datetime | None = None
 

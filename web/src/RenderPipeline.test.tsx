@@ -433,4 +433,147 @@ describe("RenderPipelinePanel & full MP4 export workflow (#15)", () => {
     render(<App api={client} />);
     expect(await screen.findByText("校验中")).toBeInTheDocument();
   });
+
+  it("displays recovery status banners (needs_resubmit, resumable, encode_ready, not_resumable) and supports explicit older-job encode-only", async () => {
+    const user = userEvent.setup();
+    const needsResubmitProject = makeProject({
+      render_state: {
+        ...makeProject().render_state!,
+        job_id: "render-qold",
+        status: "cancelled",
+        phase: "needs_resubmit",
+        recovery_status: "needs_resubmit",
+        stage_message: "服务重启时该任务仍在排队，未自动重跑，请重新提交",
+      },
+    });
+    const { unmount } = render(
+      <App
+        api={makeBaseClient(needsResubmitProject, { startFullRender: vi.fn() })}
+      />,
+    );
+    expect(await screen.findAllByText(/需重新提交/)).not.toHaveLength(0);
+    unmount();
+
+    const resumableProject = makeProject({
+      render_state: {
+        ...makeProject().render_state!,
+        job_id: "render-part01",
+        status: "cancelled",
+        phase: "interrupted",
+        recovery_status: "resumable",
+        total_frames: 600,
+        completed_frames: 150,
+        valid_frames: 150,
+        missing_frames: 450,
+        can_resume: true,
+        can_encode_only: false,
+      },
+    });
+    const r2 = render(
+      <App
+        api={makeBaseClient(resumableProject, { startFullRender: vi.fn() })}
+      />,
+    );
+    expect(await screen.findByText(/可续渲，缺 450 帧/)).toBeInTheDocument();
+    r2.unmount();
+
+    const encodeReadyProject = makeProject({
+      render_state: {
+        ...makeProject().render_state!,
+        job_id: "render-full01",
+        status: "cancelled",
+        phase: "interrupted",
+        recovery_status: "encode_ready",
+        total_frames: 600,
+        completed_frames: 600,
+        valid_frames: 600,
+        missing_frames: 0,
+        can_resume: false,
+        can_encode_only: true,
+      },
+    });
+    const r3 = render(
+      <App
+        api={makeBaseClient(encodeReadyProject, { startFullRender: vi.fn() })}
+      />,
+    );
+    expect(
+      await screen.findByText(/帧已齐全，可直接仅编码/),
+    ).toBeInTheDocument();
+    r3.unmount();
+
+    const startFullRender = vi.fn().mockResolvedValue({
+      project_id: "neon-20261223-abc123",
+      render_state: {
+        ...makeProject().render_state!,
+        job_id: "render-reenc",
+        status: "completed",
+        phase: "completed",
+      },
+      steps: { ...makeProject().steps, render: "completed" },
+      pipeline_logs: [],
+    });
+    const mismatchWithOlderJob = makeProject({
+      render_state: {
+        ...makeProject().render_state!,
+        job_id: "render-old01",
+        status: "cancelled",
+        phase: "interrupted",
+        recovery_status: "not_resumable",
+        output_relpath: "output/final_1080p30.mp4",
+        output_url:
+          "/api/projects/neon-20261223-abc123/output/final_1080p30.mp4",
+        can_resume: false,
+        can_encode_only: false,
+        resume_reason: "音频文件或音频分析结果已变更",
+        recoverable_jobs: [
+          {
+            job_id: "render-old01",
+            preset: "1080p30",
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            total_frames: 3600,
+            valid_frames: 3600,
+            missing_frames: 0,
+            invalid_frames: 0,
+            frames_dir_relpath: "render/frames_1080p30__render-old01",
+            template_id: "cyber-hud",
+            scene_source: "workbench",
+            audio_filename: "old-v1.wav",
+            audio_sha256: "abcdef1234567890",
+            matches_current_inputs: false,
+            can_resume: false,
+            can_encode_only: true,
+            reason:
+              "输入已变更（音频文件或音频分析结果已变更）；可显式指定该历史任务并用其原绑定音频仅重编码",
+          },
+        ],
+      },
+    });
+    render(
+      <App api={makeBaseClient(mismatchWithOlderJob, { startFullRender })} />,
+    );
+    expect(
+      await screen.findByText(/不可续渲原因：音频文件或音频分析结果已变更/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "下载上一份可用 MP4" }),
+    ).toHaveAttribute(
+      "href",
+      "/api/projects/neon-20261223-abc123/output/final_1080p30.mp4",
+    );
+    const select = screen.getByLabelText("选择历史完整帧任务仅重编码");
+    expect((select as HTMLSelectElement).value).toBe("render-old01");
+    await user.click(
+      screen.getByRole("button", { name: "使用所选历史任务仅重编码" }),
+    );
+    await waitFor(() => {
+      expect(startFullRender).toHaveBeenCalledWith("neon-20261223-abc123", {
+        preset: "1080p30",
+        encode_only: true,
+        source_job_id: "render-old01",
+      });
+    });
+  });
 });

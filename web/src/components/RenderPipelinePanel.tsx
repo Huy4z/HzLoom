@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   type FullRenderInput,
@@ -6,8 +6,10 @@ import {
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
   type ProjectPipelineSteps,
+  type RecoverableRenderJob,
   type RenderJobPhase,
   type RenderPresetId,
+  type RenderRecoveryStatus,
   type RenderState,
   type RerunStepName,
   type StepRerunInput,
@@ -41,10 +43,44 @@ const PHASE_LABELS: Record<RenderJobPhase, string> = {
   encoding: "编码中",
   verifying: "校验中",
   cancelling: "正在停止",
+  needs_resubmit: "需重新提交",
+  interrupted: "已中断",
   completed: "成片已导出",
   cancelled: "已取消",
   failed: "渲染失败",
 };
+
+function buildRecoveryBannerText(
+  renderState: RenderState | null | undefined,
+  phase: RenderJobPhase,
+): string | null {
+  if (!renderState) return null;
+  const rec: RenderRecoveryStatus = renderState.recovery_status ?? "none";
+  if (phase === "needs_resubmit" || rec === "needs_resubmit") {
+    return `需重新提交：${renderState.stage_message || renderState.resume_reason || "服务重启时任务仍在排队，未自动重跑"}`;
+  }
+  if (rec === "running_external") {
+    return (
+      renderState.resume_reason ??
+      "检测到上一次渲染子进程仍在运行，请等待其退出后再继续操作"
+    );
+  }
+  if (rec === "encode_ready") {
+    const valid = renderState.valid_frames ?? renderState.completed_frames;
+    const total = renderState.total_frames || valid;
+    return `帧已齐全，可直接仅编码（有效 ${valid}/${total} 帧）`;
+  }
+  if (rec === "resumable") {
+    const missing = renderState.missing_frames ?? 0;
+    const valid = renderState.valid_frames ?? renderState.completed_frames;
+    const total = renderState.total_frames || valid + missing;
+    return `可续渲，缺 ${missing} 帧（已有效落盘 ${valid}/${total} 帧）`;
+  }
+  if (rec === "not_resumable") {
+    return `不可续渲原因：${renderState.resume_reason || "当前输入或帧校验不匹配"}`;
+  }
+  return null;
+}
 
 const ACTIVE_PHASES = new Set<RenderJobPhase>([
   "queued",
@@ -88,11 +124,34 @@ export function RenderPipelinePanel({
   const [resume, setResume] = useState<boolean>(true);
   const [confirmingClearFrames, setConfirmingClearFrames] =
     useState<boolean>(false);
+  const encodableOlderJobs: RecoverableRenderJob[] = (
+    renderState?.recoverable_jobs ?? []
+  ).filter((job) => job.can_encode_only);
+  const [selectedSourceJobId, setSelectedSourceJobId] = useState<string>(
+    encodableOlderJobs[0]?.job_id ?? "",
+  );
+
+  useEffect(() => {
+    if (
+      encodableOlderJobs.length > 0 &&
+      !encodableOlderJobs.some((job) => job.job_id === selectedSourceJobId)
+    ) {
+      setSelectedSourceJobId(encodableOlderJobs[0].job_id);
+    } else if (encodableOlderJobs.length === 0 && selectedSourceJobId) {
+      setSelectedSourceJobId("");
+    }
+  }, [encodableOlderJobs, selectedSourceJobId]);
 
   const status = renderState?.status ?? "idle";
   const phase: RenderJobPhase = renderState?.phase ?? status;
   const isActive = ACTIVE_PHASES.has(phase);
   const isCancelling = phase === "cancelling";
+  const recoveryBannerText = !isActive
+    ? buildRecoveryBannerText(renderState, phase)
+    : null;
+  const selectedOlderJob = encodableOlderJobs.find(
+    (job) => job.job_id === selectedSourceJobId,
+  );
   const progressPct = Math.min(
     100,
     Math.max(0, renderState?.progress_pct ?? 0),
@@ -297,6 +356,67 @@ export function RenderPipelinePanel({
         </div>
       )}
 
+      {recoveryBannerText && (
+        <div
+          className="alert alert--reminder"
+          role="status"
+          style={{ marginBottom: "14px" }}
+        >
+          <span>{recoveryBannerText}</span>
+        </div>
+      )}
+
+      {!isActive && encodableOlderJobs.length > 0 && (
+        <div
+          className="actions-row"
+          style={{
+            flexWrap: "wrap",
+            gap: "8px",
+            marginBottom: "14px",
+            alignItems: "flex-end",
+          }}
+        >
+          <label className="field" style={{ flex: "1 1 260px" }}>
+            <span className="field__label">
+              历史完整帧任务（可按原绑定音频仅重编码）
+            </span>
+            <select
+              aria-label="选择历史完整帧任务仅重编码"
+              className="input"
+              value={selectedSourceJobId}
+              onChange={(e) => setSelectedSourceJobId(e.target.value)}
+              disabled={busy}
+            >
+              {encodableOlderJobs.map((job) => (
+                <option key={job.job_id} value={job.job_id}>
+                  {job.job_id} · {job.preset}（{job.valid_frames}/
+                  {job.total_frames} 帧 · {job.audio_filename || "绑定音频"}
+                  {job.matches_current_inputs
+                    ? " · 匹配当前输入"
+                    : " · 历史输入"}
+                  ）
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={!canRender || busy || !selectedOlderJob}
+            onClick={() => {
+              if (!selectedOlderJob) return;
+              void onStartRender({
+                preset: selectedOlderJob.preset,
+                encode_only: true,
+                source_job_id: selectedOlderJob.job_id,
+              });
+            }}
+          >
+            使用所选历史任务仅重编码
+          </button>
+        </div>
+      )}
+
       {/* Live progress bar */}
       {renderState && phase !== "idle" && (
         <div style={{ marginBottom: "14px" }}>
@@ -403,9 +523,12 @@ export function RenderPipelinePanel({
         </div>
       )}
 
-      {/* Preserved previous MP4 when latest export failed or was cancelled */}
+      {/* Preserved previous MP4 when latest export failed, was cancelled, or interrupted */}
       {renderState?.output_url &&
-        (phase === "failed" || phase === "cancelled") && (
+        (phase === "failed" ||
+          phase === "cancelled" ||
+          phase === "interrupted" ||
+          phase === "needs_resubmit") && (
           <div
             className="alert alert--reminder"
             role="status"

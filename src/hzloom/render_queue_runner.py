@@ -25,6 +25,8 @@ from hzloom.project_models import RenderPresetId, RenderState
 from hzloom.project_occupancy import OccupancyHandle
 from hzloom.project_store import ProjectStore
 from hzloom.published_artifacts import staged_output_path
+from hzloom.render_artifacts import cleanup_partial_frames
+from hzloom.render_manifest import purge_invalid_and_partial_frames, update_manifest_status
 from hzloom.render_state_store import update_render_project
 from hzloom.visual_components import VisualComponents
 
@@ -70,15 +72,11 @@ class RenderJobPlan:
     started_execution: threading.Event = field(default_factory=threading.Event)
 
 
-def _prepare_frames_directory(frames_dir: Path, render_fingerprint: str) -> None:
+def _prepare_frames_directory(
+    frames_dir: Path, total_frames: int, expected_size: tuple[int, int]
+) -> None:
     frames_dir.mkdir(parents=True, exist_ok=True)
-    fp_path = frames_dir / ".render_fingerprint"
-    if fp_path.is_file():
-        existing_fp = fp_path.read_text(encoding="utf-8").strip()
-        if existing_fp != render_fingerprint:
-            for stale_png in frames_dir.glob("frame_*.png"):
-                stale_png.unlink(missing_ok=True)
-    fp_path.write_text(render_fingerprint, encoding="utf-8")
+    purge_invalid_and_partial_frames(frames_dir, total_frames, expected_size=expected_size)
 
 
 @dataclass
@@ -358,6 +356,7 @@ def _persist_completed(
     tracker: _ExecutionTracker, verification: OutputVerificationResult
 ) -> RenderState:
     plan = tracker.plan
+    update_manifest_status(plan.frames_dir, "completed", now_fn=tracker.now_fn)
     output_url = f"/api/projects/{plan.project_id}/output/{plan.output_filename}?job={plan.job_id}"
     tracker.persist_state(
         updates={
@@ -383,6 +382,8 @@ def _persist_completed(
 
 
 def _persist_cancelled(tracker: _ExecutionTracker) -> RenderState:
+    cleanup_partial_frames(tracker.plan.frames_dir)
+    update_manifest_status(tracker.plan.frames_dir, "cancelled", now_fn=tracker.now_fn)
     tracker.persist_state(
         updates={
             "status": "cancelled",
@@ -402,6 +403,8 @@ def _persist_cancelled(tracker: _ExecutionTracker) -> RenderState:
 
 
 def _persist_failed(tracker: _ExecutionTracker, exc: Exception, *, prefix: str) -> None:
+    cleanup_partial_frames(tracker.plan.frames_dir)
+    update_manifest_status(tracker.plan.frames_dir, "failed", now_fn=tracker.now_fn)
     tracker.persist_state(
         updates={
             "status": "failed",
@@ -446,7 +449,11 @@ def _run_preparing_and_phases(
         }
     )
     if not plan.encode_only:
-        _prepare_frames_directory(plan.frames_dir, plan.render_fingerprint)
+        _prepare_frames_directory(
+            plan.frames_dir,
+            tracker.state.total_frames,
+            (tracker.state.width, tracker.state.height),
+        )
     _check_aborted(tracker, queue_cancel_event)
     with _runner_context(runner, tracker):
         if not plan.encode_only:
