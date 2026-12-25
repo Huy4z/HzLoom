@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createHttpProjectApiClient,
+  NotesEditConflictError,
+  ProjectEditConflictError,
   type AiTuneResponse,
   type AiTuneUndoResponse,
   type ClipPreviewInput,
@@ -13,6 +15,7 @@ import {
   type LlmTestResult,
   type PreviewArtifactResponse,
   type ProjectApiClient,
+  type PublishingNotesResponse,
   type RenderJobResponse,
   type RerunStepName,
   type SongProject,
@@ -31,6 +34,22 @@ const PAGE_SIZE = 50;
 
 interface AppProps {
   api?: ProjectApiClient;
+}
+
+export interface ProjectConflictState {
+  projectId: string;
+  message: string;
+  expectedEditVersion: number;
+  currentEditVersion: number;
+  latestProject: SongProject;
+}
+
+export interface NotesConflictState {
+  projectId: string;
+  message: string;
+  expectedNotesVersion: number;
+  currentNotesVersion: number;
+  latestNotes: PublishingNotesResponse;
 }
 
 function errorMessage(err: unknown): string {
@@ -54,12 +73,25 @@ export function App({ api }: AppProps) {
   const [llmConfig, setLlmConfig] = useState<LlmConfigPublicView | null>(null);
   const [showLlmSettings, setShowLlmSettings] = useState<boolean>(false);
   const [activeNotes, setActiveNotes] = useState<string>("");
-  const [escapeHatchStatus, setEscapeHatchStatus] = useState<EscapeHatchStatusResponse | null>(
+  const [activeNotesVersion, setActiveNotesVersion] = useState<
+    number | undefined
+  >(undefined);
+  const [projectConflict, setProjectConflict] =
+    useState<ProjectConflictState | null>(null);
+  const [notesConflict, setNotesConflict] = useState<NotesConflictState | null>(
     null,
   );
-  const [escapeHatchNotice, setEscapeHatchNotice] = useState<string | null>(null);
+  const [escapeHatchStatus, setEscapeHatchStatus] =
+    useState<EscapeHatchStatusResponse | null>(null);
+  const [escapeHatchNotice, setEscapeHatchNotice] = useState<string | null>(
+    null,
+  );
 
   const selectSeqRef = useRef(0);
+  const activeProjectIdRef = useRef<string | null>(null);
+  activeProjectIdRef.current = isCreating
+    ? null
+    : (activeProject?.project_id ?? null);
 
   const refreshProjects = useCallback(
     async (limit = Math.max(PAGE_SIZE, projects.length)) => {
@@ -79,7 +111,9 @@ export function App({ api }: AppProps) {
       try {
         const [res, tplRes] = await Promise.all([
           client.listProjects({ limit: PAGE_SIZE, offset: 0 }),
-          client.listTemplates ? client.listTemplates().catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+          client.listTemplates
+            ? client.listTemplates().catch(() => ({ items: [] }))
+            : Promise.resolve({ items: [] }),
         ]);
         if (cancelled) return;
         setTemplates(tplRes.items);
@@ -123,20 +157,27 @@ export function App({ api }: AppProps) {
     const pid = activeProject?.project_id;
     if (!pid || !client.getNotes) {
       setActiveNotes("");
+      setActiveNotesVersion(undefined);
       return;
     }
     void client
       .getNotes(pid)
       .then((res) => {
-        if (!cancelled) setActiveNotes(res.content);
+        if (!cancelled) {
+          setActiveNotes(res.content);
+          setActiveNotesVersion(res.notes_version);
+        }
       })
       .catch(() => {
-        if (!cancelled) setActiveNotes("");
+        if (!cancelled) {
+          setActiveNotes("");
+          setActiveNotesVersion(undefined);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [client, activeProject?.project_id, activeProject?.version]);
+  }, [client, activeProject?.project_id, activeProject?.notes_version]);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,9 +299,13 @@ export function App({ api }: AppProps) {
         const loaded = await client.getProject(projectId);
         if (seq !== selectSeqRef.current) return;
         setActiveProject(loaded);
+        setProjectConflict(null);
+        setNotesConflict(null);
         setIsCreating(false);
         setProjects((prev) =>
-          prev.map((item) => (item.project_id === loaded.project_id ? loaded : item)),
+          prev.map((item) =>
+            item.project_id === loaded.project_id ? loaded : item,
+          ),
         );
       } catch (err) {
         if (seq === selectSeqRef.current) {
@@ -279,7 +324,10 @@ export function App({ api }: AppProps) {
     setBusy(true);
     setError(null);
     try {
-      const res = await client.listProjects({ limit: PAGE_SIZE, offset: projects.length });
+      const res = await client.listProjects({
+        limit: PAGE_SIZE,
+        offset: projects.length,
+      });
       setTotalProjects(res.total);
       setProjects((prev) => {
         const seen = new Set(prev.map((p) => p.project_id));
@@ -344,13 +392,65 @@ export function App({ api }: AppProps) {
   );
 
   const handleUpdateProject = useCallback(
-    (projectId: string, patch: UpdateProjectPatch) =>
-      runProjectMutation(() => client.updateProject(projectId, patch)),
-    [client, runProjectMutation],
+    async (projectId: string, patch: UpdateProjectPatch): Promise<boolean> => {
+      const expectedEditVersion =
+        patch.expected_edit_version ?? activeProject?.edit_version;
+      const versionedPatch: UpdateProjectPatch =
+        expectedEditVersion !== undefined
+          ? { ...patch, expected_edit_version: expectedEditVersion }
+          : patch;
+      setBusy(true);
+      setError(null);
+      try {
+        const updated = await client.updateProject(projectId, versionedPatch);
+        if (activeProjectIdRef.current === projectId) {
+          setProjectConflict(null);
+          setActiveProject(updated);
+        }
+        await refreshProjects();
+        return true;
+      } catch (err) {
+        if (err instanceof ProjectEditConflictError) {
+          if (activeProjectIdRef.current === projectId) {
+            setProjectConflict({
+              projectId,
+              message: err.message,
+              expectedEditVersion: err.expectedEditVersion,
+              currentEditVersion: err.currentEditVersion,
+              latestProject: err.latestProject,
+            });
+          }
+          setProjects((prev) =>
+            prev.map((item) =>
+              item.project_id === err.latestProject.project_id
+                ? err.latestProject
+                : item,
+            ),
+          );
+          return false;
+        }
+        if (activeProjectIdRef.current === projectId) {
+          setError(errorMessage(err));
+        }
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeProject?.edit_version, client, refreshProjects],
   );
 
+  const handleAdoptLatestProject = useCallback(() => {
+    if (!projectConflict) return;
+    if (activeProjectIdRef.current === projectConflict.projectId) {
+      setActiveProject(projectConflict.latestProject);
+    }
+    setProjectConflict(null);
+  }, [projectConflict]);
+
   const handleReanalyze = useCallback(
-    (projectId: string) => runProjectMutation(() => client.analyzeProject(projectId)),
+    (projectId: string) =>
+      runProjectMutation(() => client.analyzeProject(projectId)),
     [client, runProjectMutation],
   );
 
@@ -397,11 +497,15 @@ export function App({ api }: AppProps) {
   const handleKickstart = useCallback(
     async (projectId: string): Promise<boolean> => {
       if (!client.kickstartProject) return false;
-      const ok = await runProjectMutation(() => client.kickstartProject!(projectId));
+      const ok = await runProjectMutation(() =>
+        client.kickstartProject!(projectId),
+      );
       if (ok && client.getNotes) {
         try {
           const notes = await client.getNotes(projectId);
           setActiveNotes(notes.content);
+          setActiveNotesVersion(notes.notes_version);
+          setNotesConflict(null);
         } catch {
           // notes are optional
         }
@@ -412,7 +516,10 @@ export function App({ api }: AppProps) {
   );
 
   const handleTuneProject = useCallback(
-    async (projectId: string, instruction: string): Promise<AiTuneResponse | null> => {
+    async (
+      projectId: string,
+      instruction: string,
+    ): Promise<AiTuneResponse | null> => {
       if (!client.tuneProject) return null;
       setBusy(true);
       setError(null);
@@ -456,26 +563,64 @@ export function App({ api }: AppProps) {
   );
 
   const handleSaveNotes = useCallback(
-    async (projectId: string, content: string): Promise<boolean> => {
+    async (
+      projectId: string,
+      content: string,
+      expectedNotesVersionOverride?: number,
+    ): Promise<boolean> => {
       if (!client.saveNotes) return false;
+      const expectedVersion =
+        expectedNotesVersionOverride ?? activeNotesVersion;
       setBusy(true);
       setError(null);
       try {
-        const saved = await client.saveNotes(projectId, content);
-        setActiveNotes(saved.content);
+        const saved =
+          expectedVersion !== undefined
+            ? await client.saveNotes(projectId, content, expectedVersion)
+            : await client.saveNotes(projectId, content);
+        if (activeProjectIdRef.current === projectId) {
+          setActiveNotes(saved.content);
+          setActiveNotesVersion(saved.notes_version);
+          setNotesConflict(null);
+        }
         return true;
       } catch (err) {
-        setError(errorMessage(err));
+        if (err instanceof NotesEditConflictError) {
+          if (activeProjectIdRef.current === projectId) {
+            setNotesConflict({
+              projectId,
+              message: err.message,
+              expectedNotesVersion: err.expectedNotesVersion,
+              currentNotesVersion: err.currentNotesVersion,
+              latestNotes: err.latestNotes,
+            });
+          }
+          return false;
+        }
+        if (activeProjectIdRef.current === projectId) {
+          setError(errorMessage(err));
+        }
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [client],
+    [activeNotesVersion, client],
   );
 
+  const handleAdoptLatestNotes = useCallback(() => {
+    if (!notesConflict) return;
+    if (activeProjectIdRef.current === notesConflict.projectId) {
+      setActiveNotes(notesConflict.latestNotes.content);
+      setActiveNotesVersion(notesConflict.latestNotes.notes_version);
+    }
+    setNotesConflict(null);
+  }, [notesConflict]);
+
   const handleSaveLlmConfig = useCallback(
-    async (patch: UpdateLlmConfigInput): Promise<LlmConfigPublicView | null> => {
+    async (
+      patch: UpdateLlmConfigInput,
+    ): Promise<LlmConfigPublicView | null> => {
       if (!client.updateLlmConfig) return null;
       setBusy(true);
       setError(null);
@@ -512,7 +657,8 @@ export function App({ api }: AppProps) {
       if (!prev || prev.project_id !== job.project_id) return prev;
       return {
         ...prev,
-        status: job.render_state.status === "completed" ? "rendered" : prev.status,
+        status:
+          job.render_state.status === "completed" ? "rendered" : prev.status,
         render_state: job.render_state,
         steps: job.steps,
         pipeline_logs: job.pipeline_logs,
@@ -532,8 +678,7 @@ export function App({ api }: AppProps) {
     }
     let cancelled = false;
     const timer = window.setInterval(() => {
-      void client
-        .getRenderStatus!(pid)
+      void client.getRenderStatus!(pid)
         .then((job) => {
           if (!cancelled) applyRenderJob(job);
         })
@@ -576,7 +721,11 @@ export function App({ api }: AppProps) {
   );
 
   const handleRerunStep = useCallback(
-    async (projectId: string, step: RerunStepName, input?: StepRerunInput): Promise<void> => {
+    async (
+      projectId: string,
+      step: RerunStepName,
+      input?: StepRerunInput,
+    ): Promise<void> => {
       if (!client.rerunStep) return;
       setBusy(true);
       setError(null);
@@ -634,6 +783,8 @@ export function App({ api }: AppProps) {
         onSelectNew={() => {
           selectSeqRef.current += 1;
           setError(null);
+          setProjectConflict(null);
+          setNotesConflict(null);
           setIsCreating(true);
         }}
         onSelectProject={(id) => {
@@ -645,7 +796,10 @@ export function App({ api }: AppProps) {
       />
 
       <main className="workspace">
-        <div className="actions-row" style={{ justifyContent: "space-between", marginBottom: "12px" }}>
+        <div
+          className="actions-row"
+          style={{ justifyContent: "space-between", marginBottom: "12px" }}
+        >
           <span className={`pill ${llmConfig?.configured ? "pill--ok" : ""}`}>
             {llmConfig?.configured
               ? `AI 模型已连接：${llmConfig.model}`
@@ -675,36 +829,62 @@ export function App({ api }: AppProps) {
         {error && (
           <div className="alert alert--error" role="alert">
             <span>{error}</span>
-            <button type="button" className="btn btn--ghost" onClick={() => setError(null)}>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setError(null)}
+            >
               关闭
             </button>
           </div>
         )}
 
         {isCreating || !activeProject ? (
-          <CreateProjectForm busy={busy} onCreateAndUpload={handleCreateAndUpload} />
+          <CreateProjectForm
+            busy={busy}
+            onCreateAndUpload={handleCreateAndUpload}
+          />
         ) : (
           <ProjectWorkspace
             project={activeProject}
             templates={templates}
             busy={busy}
             notesContent={activeNotes}
+            notesVersion={activeNotesVersion}
+            projectConflict={
+              projectConflict?.projectId === activeProject.project_id
+                ? projectConflict
+                : null
+            }
+            notesConflict={
+              notesConflict?.projectId === activeProject.project_id
+                ? notesConflict
+                : null
+            }
             llmConfigured={Boolean(llmConfig?.configured)}
             onUploadAssets={handleUploadAssets}
             onUpdateProject={handleUpdateProject}
+            onAdoptLatestProject={handleAdoptLatestProject}
             onReanalyze={handleReanalyze}
             onKickstart={client.kickstartProject ? handleKickstart : undefined}
             onTuneProject={client.tuneProject ? handleTuneProject : undefined}
             onUndoAiTune={client.undoAiTune ? handleUndoAiTune : undefined}
             onOpenLlmSettings={
-              client.updateLlmConfig ? () => setShowLlmSettings(true) : undefined
+              client.updateLlmConfig
+                ? () => setShowLlmSettings(true)
+                : undefined
             }
             onSaveNotes={client.saveNotes ? handleSaveNotes : undefined}
+            onAdoptLatestNotes={handleAdoptLatestNotes}
             onDeleteProject={handleDeleteProject}
             onRenderFramePreview={handleRenderFramePreview}
             onRenderClipPreview={handleRenderClipPreview}
-            onStartFullRender={client.startFullRender ? handleStartFullRender : undefined}
-            onCancelFullRender={client.cancelFullRender ? handleCancelFullRender : undefined}
+            onStartFullRender={
+              client.startFullRender ? handleStartFullRender : undefined
+            }
+            onCancelFullRender={
+              client.cancelFullRender ? handleCancelFullRender : undefined
+            }
             onRerunStep={client.rerunStep ? handleRerunStep : undefined}
             escapeHatchStatus={escapeHatchStatus}
             escapeHatchNotice={escapeHatchNotice}
@@ -712,11 +892,17 @@ export function App({ api }: AppProps) {
               client.getEscapeHatchStatus ? handleRefreshEscapeHatch : undefined
             }
             onExportEscapeHatch={
-              client.exportEscapeHatchScene ? handleExportEscapeHatch : undefined
+              client.exportEscapeHatchScene
+                ? handleExportEscapeHatch
+                : undefined
             }
-            onOpenEscapeHatch={client.openEscapeHatchScene ? handleOpenEscapeHatch : undefined}
+            onOpenEscapeHatch={
+              client.openEscapeHatchScene ? handleOpenEscapeHatch : undefined
+            }
             onReassembleEscapeHatch={
-              client.reassembleEscapeHatchScene ? handleReassembleEscapeHatch : undefined
+              client.reassembleEscapeHatchScene
+                ? handleReassembleEscapeHatch
+                : undefined
             }
           />
         )}

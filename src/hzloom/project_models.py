@@ -88,9 +88,7 @@ class AudioOverview(BaseModel):
     climax: ClimaxWindow
     loudness_curve: list[float] = Field(default_factory=list)
     bass_curve: list[float] = Field(default_factory=list)
-    cover_palette: list[HexColor] = Field(
-        default_factory=lambda: ["#FF2244", "#38E4FF", "#101420"]
-    )
+    cover_palette: list[HexColor] = Field(default_factory=lambda: ["#FF2244", "#38E4FF", "#101420"])
     beat_count: int = Field(default=0, ge=0)
     stems_enabled: bool = False
     stems_available: list[str] = Field(default_factory=list)
@@ -137,6 +135,7 @@ class PublishingNotesResponse(BaseModel):
 
     content: str = ""
     notes_relpath: str = "notes.md"
+    notes_version: int = Field(default=1, ge=1)
     updated_at: datetime | None = None
 
 
@@ -144,6 +143,7 @@ class UpdatePublishingNotesRequest(BaseModel):
     """Free-form PublishingNotes update payload (empty text is valid)."""
 
     content: str = Field(default="", max_length=100_000)
+    expected_notes_version: int | None = Field(default=None, ge=1)
 
 
 class EscapeHatchState(BaseModel):
@@ -229,6 +229,9 @@ class SongProject(BaseModel):
     schema_version: str = "1.0"
     project_id: str = Field(pattern=PROJECT_ID_PATTERN)
     version: int = Field(default=1, ge=1)
+    edit_version: int = Field(default=1, ge=1)
+    notes_version: int = Field(default=1, ge=1)
+    notes_updated_at: datetime | None = None
     name: str = Field(min_length=1, max_length=200)
     status: ProjectStatus = "draft"
     created_at: datetime = Field(default_factory=utc_now)
@@ -287,6 +290,7 @@ class UpdateProjectRequest(BaseModel):
     visual_components: VisualComponents | None = None
     reset_components_to_template: bool = False
     track: TrackUpdatePatch | None = None
+    expected_edit_version: int | None = Field(default=None, ge=1)
 
     @field_validator("name", "template_id")
     @classmethod

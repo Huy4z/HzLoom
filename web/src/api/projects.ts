@@ -264,6 +264,7 @@ export interface LlmTestResult {
 export interface PublishingNotesResponse {
   content: string;
   notes_relpath: string;
+  notes_version?: number;
   updated_at: string | null;
 }
 
@@ -298,7 +299,13 @@ export interface EscapeHatchOpenResponse {
   message: string;
 }
 
-export type RenderPresetId = "1080p60" | "1080p30" | "2k60" | "2k30" | "4k60" | "4k30";
+export type RenderPresetId =
+  | "1080p60"
+  | "1080p30"
+  | "2k60"
+  | "2k30"
+  | "4k60"
+  | "4k30";
 export type RenderJobStatus =
   | "idle"
   | "queued"
@@ -346,7 +353,12 @@ export interface RenderJobResponse {
   pipeline_logs: PipelineLogEntry[];
 }
 
-export type RerunStepName = "analyze" | "ai_kickstart" | "preview" | "render" | "encode";
+export type RerunStepName =
+  | "analyze"
+  | "ai_kickstart"
+  | "preview"
+  | "render"
+  | "encode";
 
 export interface StepRerunInput {
   preset?: RenderPresetId;
@@ -375,6 +387,8 @@ export interface SongProject {
   schema_version: string;
   project_id: string;
   version: number;
+  edit_version?: number;
+  notes_version?: number;
   name: string;
   status: ProjectStatus;
   created_at: string;
@@ -441,6 +455,7 @@ export interface UpdateProjectPatch {
   template_id?: string;
   visual_components?: VisualComponents;
   reset_components_to_template?: boolean;
+  expected_edit_version?: number;
   track?: {
     title?: string;
     artist?: string;
@@ -460,8 +475,14 @@ export interface ProjectApiClient {
   listProjects: (params?: ListProjectsParams) => Promise<ProjectListResponse>;
   createProject: (input?: CreateProjectInput) => Promise<SongProject>;
   getProject: (projectId: string) => Promise<SongProject>;
-  updateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<SongProject>;
-  uploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<SongProject>;
+  updateProject: (
+    projectId: string,
+    patch: UpdateProjectPatch,
+  ) => Promise<SongProject>;
+  uploadAssets: (
+    projectId: string,
+    input: UploadAssetsInput,
+  ) => Promise<SongProject>;
   analyzeProject: (projectId: string) => Promise<SongProject>;
   deleteProject: (projectId: string) => Promise<void>;
   renderFramePreview?: (
@@ -473,14 +494,26 @@ export interface ProjectApiClient {
     input?: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse>;
   getLlmConfig?: () => Promise<LlmConfigPublicView>;
-  updateLlmConfig?: (patch: UpdateLlmConfigInput) => Promise<LlmConfigPublicView>;
+  updateLlmConfig?: (
+    patch: UpdateLlmConfigInput,
+  ) => Promise<LlmConfigPublicView>;
   testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
   kickstartProject?: (projectId: string) => Promise<SongProject>;
-  tuneProject?: (projectId: string, instruction: string) => Promise<AiTuneResponse>;
+  tuneProject?: (
+    projectId: string,
+    instruction: string,
+  ) => Promise<AiTuneResponse>;
   undoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse>;
   getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
-  saveNotes?: (projectId: string, content: string) => Promise<PublishingNotesResponse>;
-  startFullRender?: (projectId: string, input?: FullRenderInput) => Promise<RenderJobResponse>;
+  saveNotes?: (
+    projectId: string,
+    content: string,
+    expectedNotesVersion?: number,
+  ) => Promise<PublishingNotesResponse>;
+  startFullRender?: (
+    projectId: string,
+    input?: FullRenderInput,
+  ) => Promise<RenderJobResponse>;
   getRenderStatus?: (projectId: string) => Promise<RenderJobResponse>;
   cancelFullRender?: (projectId: string) => Promise<RenderJobResponse>;
   rerunStep?: (
@@ -488,9 +521,15 @@ export interface ProjectApiClient {
     step: RerunStepName,
     input?: StepRerunInput,
   ) => Promise<StepRerunResponse>;
-  getEscapeHatchStatus?: (projectId: string) => Promise<EscapeHatchStatusResponse>;
-  exportEscapeHatchScene?: (projectId: string) => Promise<EscapeHatchStatusResponse>;
-  openEscapeHatchScene?: (projectId: string) => Promise<EscapeHatchOpenResponse>;
+  getEscapeHatchStatus?: (
+    projectId: string,
+  ) => Promise<EscapeHatchStatusResponse>;
+  exportEscapeHatchScene?: (
+    projectId: string,
+  ) => Promise<EscapeHatchStatusResponse>;
+  openEscapeHatchScene?: (
+    projectId: string,
+  ) => Promise<EscapeHatchOpenResponse>;
   reassembleEscapeHatchScene?: (
     projectId: string,
     confirm: boolean,
@@ -519,16 +558,99 @@ export function formatApiErrorDetail(detail: unknown): string | null {
   return null;
 }
 
+export class ProjectEditConflictError extends Error {
+  readonly status = 409;
+  readonly expectedEditVersion: number;
+  readonly currentEditVersion: number;
+  readonly latestProject: SongProject;
+
+  constructor(
+    message: string,
+    expectedEditVersion: number,
+    currentEditVersion: number,
+    latestProject: SongProject,
+  ) {
+    super(message);
+    this.name = "ProjectEditConflictError";
+    this.expectedEditVersion = expectedEditVersion;
+    this.currentEditVersion = currentEditVersion;
+    this.latestProject = latestProject;
+  }
+}
+
+export class NotesEditConflictError extends Error {
+  readonly status = 409;
+  readonly expectedNotesVersion: number;
+  readonly currentNotesVersion: number;
+  readonly latestNotes: PublishingNotesResponse;
+
+  constructor(
+    message: string,
+    expectedNotesVersion: number,
+    currentNotesVersion: number,
+    latestNotes: PublishingNotesResponse,
+  ) {
+    super(message);
+    this.name = "NotesEditConflictError";
+    this.expectedNotesVersion = expectedNotesVersion;
+    this.currentNotesVersion = currentNotesVersion;
+    this.latestNotes = latestNotes;
+  }
+}
+
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `请求失败 (${response.status})`;
     try {
-      const body = (await response.json()) as { detail?: unknown };
+      const body = (await response.json()) as {
+        detail?: unknown;
+        code?: unknown;
+        expected_edit_version?: unknown;
+        current_edit_version?: unknown;
+        latest_project?: SongProject;
+        expected_notes_version?: unknown;
+        current_notes_version?: unknown;
+        latest_notes?: PublishingNotesResponse;
+      };
       const parsed = formatApiErrorDetail(body.detail);
       if (parsed) {
         message = parsed;
       }
-    } catch {
+      if (
+        response.status === 409 &&
+        body.code === "project_edit_conflict" &&
+        body.latest_project &&
+        typeof body.expected_edit_version === "number" &&
+        typeof body.current_edit_version === "number"
+      ) {
+        throw new ProjectEditConflictError(
+          message,
+          body.expected_edit_version,
+          body.current_edit_version,
+          body.latest_project,
+        );
+      }
+      if (
+        response.status === 409 &&
+        body.code === "notes_edit_conflict" &&
+        body.latest_notes &&
+        typeof body.expected_notes_version === "number" &&
+        typeof body.current_notes_version === "number"
+      ) {
+        throw new NotesEditConflictError(
+          message,
+          body.expected_notes_version,
+          body.current_notes_version,
+          body.latest_notes,
+        );
+      }
+    } catch (err) {
+      if (
+        err instanceof ProjectEditConflictError ||
+        err instanceof NotesEditConflictError
+      ) {
+        throw err;
+      }
       // ignore non-JSON error body
     }
     throw new Error(message);
@@ -554,7 +676,9 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         search.set("offset", String(params.offset));
       }
       const query = search.toString();
-      const res = await fetch(url(query ? `/api/projects?${query}` : "/api/projects"));
+      const res = await fetch(
+        url(query ? `/api/projects?${query}` : "/api/projects"),
+      );
       return parseJsonOrThrow<ProjectListResponse>(res);
     },
 
@@ -568,16 +692,21 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
     },
 
     async getProject(projectId) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}`));
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}`),
+      );
       return parseJsonOrThrow<SongProject>(res);
     },
 
     async updateProject(projectId, patch) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}`), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}`),
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      );
       return parseJsonOrThrow<SongProject>(res);
     },
 
@@ -594,24 +723,33 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       }
       form.append("auto_analyze", String(input.autoAnalyze ?? true));
 
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/assets`), {
-        method: "POST",
-        body: form,
-      });
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/assets`),
+        {
+          method: "POST",
+          body: form,
+        },
+      );
       return parseJsonOrThrow<SongProject>(res);
     },
 
     async analyzeProject(projectId) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/analyze`), {
-        method: "POST",
-      });
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/analyze`),
+        {
+          method: "POST",
+        },
+      );
       return parseJsonOrThrow<SongProject>(res);
     },
 
     async deleteProject(projectId) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}`), {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}`),
+        {
+          method: "DELETE",
+        },
+      );
       if (!res.ok) {
         await parseJsonOrThrow(res);
       }
@@ -693,30 +831,46 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
     },
 
     async getNotes(projectId) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/notes`));
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/notes`),
+      );
       return parseJsonOrThrow<PublishingNotesResponse>(res);
     },
 
-    async saveNotes(projectId, content) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/notes`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
+    async saveNotes(projectId, content, expectedNotesVersion) {
+      const payload: { content: string; expected_notes_version?: number } = {
+        content,
+      };
+      if (expectedNotesVersion !== undefined) {
+        payload.expected_notes_version = expectedNotesVersion;
+      }
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/notes`),
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
       return parseJsonOrThrow<PublishingNotesResponse>(res);
     },
 
     async startFullRender(projectId, input) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/render`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input ?? {}),
-      });
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/render`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
       return parseJsonOrThrow<RenderJobResponse>(res);
     },
 
     async getRenderStatus(projectId) {
-      const res = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/render`));
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/render`),
+      );
       return parseJsonOrThrow<RenderJobResponse>(res);
     },
 
@@ -751,7 +905,9 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
 
     async exportEscapeHatchScene(projectId) {
       const res = await fetch(
-        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch/export`),
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/escape-hatch/export`,
+        ),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -771,7 +927,9 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
 
     async reassembleEscapeHatchScene(projectId, confirm) {
       const res = await fetch(
-        url(`/api/projects/${encodeURIComponent(projectId)}/escape-hatch/reassemble`),
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/escape-hatch/reassemble`,
+        ),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -35,11 +37,55 @@ class InvalidProjectPathError(ProjectStoreError):
     """Raised when a project_id or asset relative path escapes storage isolation."""
 
 
+class ProjectEditConflictError(ProjectStoreError):
+    """Raised when an optimistic project edit targets a stale edit_version."""
+
+    def __init__(self, expected_edit_version: int, current_project: SongProject) -> None:
+        self.expected_edit_version = expected_edit_version
+        self.current_project = current_project
+        super().__init__(
+            f"工程已在别处修改（当前编辑版本 {current_project.edit_version}，"
+            f"提交基于版本 {expected_edit_version}），已保留你的草稿。"
+        )
+
+
+class NotesEditConflictError(ProjectStoreError):
+    """Raised when an optimistic PublishingNotes save targets a stale notes_version."""
+
+    def __init__(
+        self,
+        expected_notes_version: int,
+        current_notes_version: int,
+        current_content: str,
+        notes_relpath: str,
+        updated_at: datetime | None,
+    ) -> None:
+        self.expected_notes_version = expected_notes_version
+        self.current_notes_version = current_notes_version
+        self.current_content = current_content
+        self.notes_relpath = notes_relpath
+        self.updated_at = updated_at
+        super().__init__(
+            f"宣发灵感笔记已在别处修改（当前版本 {current_notes_version}，"
+            f"提交基于版本 {expected_notes_version}），已保留你的草稿。"
+        )
+
+
 def validate_project_id(project_id: str) -> str:
     """Ensure project_id is safe for both filesystem directories and URLs."""
     if not _PROJECT_ID_RE.fullmatch(project_id):
         raise InvalidProjectPathError(f"Invalid project_id: {project_id!r}")
     return project_id
+
+
+@dataclass(frozen=True)
+class StoredNotes:
+    """Atomic snapshot of PublishingNotes content and its independent version."""
+
+    content: str
+    notes_relpath: str
+    notes_version: int
+    updated_at: datetime | None
 
 
 class ProjectStore(ABC):
@@ -56,6 +102,33 @@ class ProjectStore(ABC):
     @abstractmethod
     def save(self, project: SongProject) -> SongProject:
         """Persist updates to an existing SongProject, bumping version and updated_at."""
+
+    @abstractmethod
+    def update(
+        self,
+        project_id: str,
+        mutator: Callable[[SongProject], SongProject | None],
+        *,
+        expected_edit_version: int | None = None,
+        bump_edit_version: bool = False,
+        bump_notes_version: bool = False,
+        notes_content: str | None = None,
+    ) -> SongProject:
+        """Atomically read, check edit_version, mutate, and replace a SongProject."""
+
+    @abstractmethod
+    def read_notes(self, project_id: str) -> StoredNotes:
+        """Atomically read PublishingNotes content alongside its current notes_version."""
+
+    @abstractmethod
+    def update_notes(
+        self,
+        project_id: str,
+        content: str,
+        *,
+        expected_notes_version: int | None = None,
+    ) -> StoredNotes:
+        """Atomically check notes_version, persist notes.md, and bump notes_version."""
 
     @abstractmethod
     def list_projects(
@@ -114,6 +187,21 @@ class ProjectStore(ABC):
         """Load free-form PublishingNotes (`notes.md`), returning empty string if absent."""
 
 
+def _fsync_directory(directory: Path) -> None:
+    if not hasattr(os, "O_RDONLY"):
+        return
+    try:
+        dir_fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
 def _atomic_write_bytes(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -124,6 +212,7 @@ def _atomic_write_bytes(path: Path, content: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)
+        _fsync_directory(path.parent)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -188,7 +277,13 @@ class FilesystemProjectStore(ProjectStore):
             ts = self._next_timestamp()
             stored = project.model_copy(
                 deep=True,
-                update={"version": 1, "created_at": ts, "updated_at": ts},
+                update={
+                    "version": 1,
+                    "edit_version": 1,
+                    "notes_version": 1,
+                    "created_at": ts,
+                    "updated_at": ts,
+                },
             )
             _atomic_write_text(meta_path, stored.model_dump_json(indent=2))
             return stored.model_copy(deep=True)
@@ -200,22 +295,103 @@ class FilesystemProjectStore(ProjectStore):
         return SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
 
     def save(self, project: SongProject) -> SongProject:
+        return self.update(project.project_id, lambda _existing: project)
+
+    def update(
+        self,
+        project_id: str,
+        mutator: Callable[[SongProject], SongProject | None],
+        *,
+        expected_edit_version: int | None = None,
+        bump_edit_version: bool = False,
+        bump_notes_version: bool = False,
+        notes_content: str | None = None,
+    ) -> SongProject:
         with self._lock:
-            existing = self.get(project.project_id)
+            existing = self.get(project_id)
+            if expected_edit_version is not None and existing.edit_version != expected_edit_version:
+                raise ProjectEditConflictError(
+                    expected_edit_version, existing.model_copy(deep=True)
+                )
+            candidate = mutator(existing.model_copy(deep=True))
+            if candidate is None:
+                return existing.model_copy(deep=True)
             ts = self._next_timestamp(floor=existing.updated_at)
-            updated = project.model_copy(
+            extra_updates: dict[str, object] = {
+                "version": existing.version + 1,
+                "edit_version": existing.edit_version + (1 if bump_edit_version else 0),
+                "notes_version": existing.notes_version + (1 if bump_notes_version else 0),
+                "created_at": existing.created_at,
+                "updated_at": ts,
+            }
+            if notes_content is not None:
+                extra_updates["notes_relpath"] = self.save_notes(project_id, notes_content)
+                extra_updates["notes_updated_at"] = ts
+            updated = candidate.model_copy(deep=True, update=extra_updates)
+            _atomic_write_text(
+                self._project_json_path(project_id),
+                updated.model_dump_json(indent=2),
+            )
+            return updated.model_copy(deep=True)
+
+    def read_notes(self, project_id: str) -> StoredNotes:
+        with self._lock:
+            existing = self.get(project_id)
+            content = self.load_notes(project_id)
+            updated_at = existing.notes_updated_at or (existing.updated_at if content else None)
+            return StoredNotes(
+                content=content,
+                notes_relpath=existing.notes_relpath,
+                notes_version=existing.notes_version,
+                updated_at=updated_at,
+            )
+
+    def update_notes(
+        self,
+        project_id: str,
+        content: str,
+        *,
+        expected_notes_version: int | None = None,
+    ) -> StoredNotes:
+        with self._lock:
+            existing = self.get(project_id)
+            if (
+                expected_notes_version is not None
+                and existing.notes_version != expected_notes_version
+            ):
+                current_content = self.load_notes(project_id)
+                updated_at = existing.notes_updated_at or (
+                    existing.updated_at if current_content else None
+                )
+                raise NotesEditConflictError(
+                    expected_notes_version=expected_notes_version,
+                    current_notes_version=existing.notes_version,
+                    current_content=current_content,
+                    notes_relpath=existing.notes_relpath,
+                    updated_at=updated_at,
+                )
+            relpath = self.save_notes(project_id, content)
+            ts = self._next_timestamp(floor=existing.updated_at)
+            updated = existing.model_copy(
                 deep=True,
                 update={
                     "version": existing.version + 1,
-                    "created_at": existing.created_at,
+                    "notes_version": existing.notes_version + 1,
+                    "notes_relpath": relpath,
+                    "notes_updated_at": ts,
                     "updated_at": ts,
                 },
             )
             _atomic_write_text(
-                self._project_json_path(project.project_id),
+                self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),
             )
-            return updated.model_copy(deep=True)
+            return StoredNotes(
+                content=content,
+                notes_relpath=relpath,
+                notes_version=updated.notes_version,
+                updated_at=ts,
+            )
 
     def _iter_filtered(
         self,
@@ -267,9 +443,11 @@ class FilesystemProjectStore(ProjectStore):
         return len(self._iter_filtered(include_archived=include_archived, status=status))
 
     def archive(self, project_id: str) -> SongProject:
-        with self._lock:
-            existing = self.get(project_id)
-            return self.save(existing.model_copy(update={"archived": True, "status": "archived"}))
+        return self.update(
+            project_id,
+            lambda existing: existing.model_copy(update={"archived": True, "status": "archived"}),
+            bump_edit_version=True,
+        )
 
     def delete(self, project_id: str) -> None:
         with self._lock:
