@@ -14,6 +14,8 @@ import {
   type LlmTestInput,
   type LlmTestResult,
   type PreviewArtifactResponse,
+  type PreviewJobListResponse,
+  type PreviewJobResponse,
   type ProjectApiClient,
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
@@ -549,6 +551,111 @@ export function App({ api }: AppProps) {
     [client],
   );
 
+  const handleSubmitFramePreviewJob = useCallback(
+    async (
+      projectId: string,
+      input: FramePreviewInput,
+    ): Promise<PreviewJobResponse | null> => {
+      if (!client.submitFramePreviewJob) return null;
+      setError(null);
+      try {
+        return await client.submitFramePreviewJob(projectId, input);
+      } catch (err) {
+        if (err instanceof ProjectEditConflictError) {
+          if (activeProjectIdRef.current === projectId) {
+            setProjectConflict({
+              projectId,
+              message: err.message,
+              expectedEditVersion: err.expectedEditVersion,
+              currentEditVersion: err.currentEditVersion,
+              latestProject: err.latestProject,
+            });
+          }
+          return null;
+        }
+        setError(errorMessage(err));
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const handleSubmitClipPreviewJob = useCallback(
+    async (
+      projectId: string,
+      input: ClipPreviewInput,
+    ): Promise<PreviewJobResponse | null> => {
+      if (!client.submitClipPreviewJob) return null;
+      setError(null);
+      try {
+        return await client.submitClipPreviewJob(projectId, input);
+      } catch (err) {
+        if (err instanceof ProjectEditConflictError) {
+          if (activeProjectIdRef.current === projectId) {
+            setProjectConflict({
+              projectId,
+              message: err.message,
+              expectedEditVersion: err.expectedEditVersion,
+              currentEditVersion: err.currentEditVersion,
+              latestProject: err.latestProject,
+            });
+          }
+          return null;
+        }
+        setError(errorMessage(err));
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const handleGetPreviewJob = useCallback(
+    async (
+      projectId: string,
+      jobId: string,
+    ): Promise<PreviewJobResponse | null> => {
+      if (!client.getPreviewJob) return null;
+      try {
+        return await client.getPreviewJob(projectId, jobId);
+      } catch {
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const handleListPreviewJobs = useCallback(
+    async (
+      projectId: string,
+      activeOnly = false,
+    ): Promise<PreviewJobListResponse | null> => {
+      if (!client.listPreviewJobs) return null;
+      try {
+        return await client.listPreviewJobs(projectId, activeOnly);
+      } catch {
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const handleCancelPreviewJob = useCallback(
+    async (
+      projectId: string,
+      jobId: string,
+    ): Promise<PreviewJobResponse | null> => {
+      if (!client.cancelPreviewJob) return null;
+      setError(null);
+      try {
+        return await client.cancelPreviewJob(projectId, jobId);
+      } catch (err) {
+        setError(errorMessage(err));
+        return null;
+      }
+    },
+    [client],
+  );
+
   const handleKickstart = useCallback(
     async (projectId: string): Promise<boolean> => {
       if (!client.kickstartProject) return false;
@@ -934,6 +1041,25 @@ export function App({ api }: AppProps) {
             onDeleteProject={handleDeleteProject}
             onRenderFramePreview={handleRenderFramePreview}
             onRenderClipPreview={handleRenderClipPreview}
+            onSubmitFramePreviewJob={
+              client.submitFramePreviewJob
+                ? handleSubmitFramePreviewJob
+                : undefined
+            }
+            onSubmitClipPreviewJob={
+              client.submitClipPreviewJob
+                ? handleSubmitClipPreviewJob
+                : undefined
+            }
+            onGetPreviewJob={
+              client.getPreviewJob ? handleGetPreviewJob : undefined
+            }
+            onListPreviewJobs={
+              client.listPreviewJobs ? handleListPreviewJobs : undefined
+            }
+            onCancelPreviewJob={
+              client.cancelPreviewJob ? handleCancelPreviewJob : undefined
+            }
             onStartFullRender={
               client.startFullRender ? handleStartFullRender : undefined
             }

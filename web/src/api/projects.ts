@@ -127,6 +127,7 @@ export interface FramePreviewInput {
   height?: number;
   force?: boolean;
   use_custom_scene?: boolean;
+  expected_edit_version?: number;
 }
 
 export interface ClipPreviewInput {
@@ -137,6 +138,7 @@ export interface ClipPreviewInput {
   fps?: number;
   force?: boolean;
   use_custom_scene?: boolean;
+  expected_edit_version?: number;
 }
 
 export interface PreviewArtifactResponse {
@@ -153,6 +155,44 @@ export interface PreviewArtifactResponse {
   duration_sec?: number | null;
   elapsed_sec: number;
   created_at: string;
+}
+
+export type PreviewJobStatus =
+  | "queued"
+  | "running"
+  | "cancelling"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface PreviewJobResponse {
+  job_id: string;
+  project_id: string;
+  kind: "frame" | "clip";
+  status: PreviewJobStatus;
+  queue_position: number | null;
+  ahead_count: number;
+  cache_key: string;
+  cache_hit: boolean;
+  coalesced: boolean;
+  force: boolean;
+  source_edit_version: number;
+  use_custom_scene: boolean;
+  frame_time_sec?: number | null;
+  start_sec?: number | null;
+  duration_sec?: number | null;
+  width: number;
+  height: number;
+  fps?: number | null;
+  artifact?: PreviewArtifactResponse | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface PreviewJobListResponse {
+  items: PreviewJobResponse[];
 }
 
 export const AUDIO_ACCEPT = ".wav,.mp3,.flac,.m4a,.ogg,audio/*";
@@ -524,6 +564,26 @@ export interface ProjectApiClient {
     projectId: string,
     input?: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse>;
+  submitFramePreviewJob?: (
+    projectId: string,
+    input?: FramePreviewInput,
+  ) => Promise<PreviewJobResponse>;
+  submitClipPreviewJob?: (
+    projectId: string,
+    input?: ClipPreviewInput,
+  ) => Promise<PreviewJobResponse>;
+  getPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse>;
+  listPreviewJobs?: (
+    projectId: string,
+    activeOnly?: boolean,
+  ) => Promise<PreviewJobListResponse>;
+  cancelPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse>;
   getLlmConfig?: () => Promise<LlmConfigPublicView>;
   updateLlmConfig?: (
     patch: UpdateLlmConfigInput,
@@ -840,6 +900,59 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         },
       );
       return parseJsonOrThrow<PreviewArtifactResponse>(res);
+    },
+
+    async submitFramePreviewJob(projectId, input) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/frame`,
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async submitClipPreviewJob(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/jobs/clip`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async getPreviewJob(projectId, jobId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/${encodeURIComponent(jobId)}`,
+        ),
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async listPreviewJobs(projectId, activeOnly = false) {
+      const qs = activeOnly ? "?active_only=true" : "";
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/jobs${qs}`),
+      );
+      return parseJsonOrThrow<PreviewJobListResponse>(res);
+    },
+
+    async cancelPreviewJob(projectId, jobId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/${encodeURIComponent(jobId)}/cancel`,
+        ),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
     },
 
     async getLlmConfig() {

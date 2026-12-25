@@ -41,8 +41,6 @@
   "src/hzloom/overlay.py:build_overlay_assets:function length": 132,
   "src/hzloom/pipeline.py:run_preview_pipeline:function length": 149,
   "src/hzloom/preview_service.py:BlenderPreviewRunner.render_clip:function length": 65,
-  "src/hzloom/preview_service.py:PreviewService.render_clip_preview:function length": 99,
-  "src/hzloom/preview_service.py:PreviewService.render_frame_preview:function length": 86,
   "src/hzloom/project_service.py::file length": 684,
   "src/hzloom/project_service.py:ProjectService.analyze_project:function length": 108,
   "src/hzloom/project_service.py:ProjectService.tune_project:function length": 84,

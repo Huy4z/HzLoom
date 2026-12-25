@@ -1,4 +1,7 @@
-import type { PreviewArtifactResponse } from "../api/projects";
+import type {
+  PreviewArtifactResponse,
+  PreviewJobResponse,
+} from "../api/projects";
 import { formatTimecode } from "../utils/format";
 
 interface TruePreviewPanelProps {
@@ -9,9 +12,78 @@ interface TruePreviewPanelProps {
   selectedDurationSec: number;
   frameArtifact: PreviewArtifactResponse | null;
   clipArtifact: PreviewArtifactResponse | null;
+  frameJob?: PreviewJobResponse | null;
+  clipJob?: PreviewJobResponse | null;
   onChangeDurationSec: (durationSec: number) => void;
   onRenderFrame: () => void;
   onRenderClip: () => void;
+  onForceRefreshFrame?: () => void;
+  onForceRefreshClip?: () => void;
+  onCancelJob?: (job: PreviewJobResponse) => void;
+}
+
+function isJobActive(job: PreviewJobResponse | null | undefined): boolean {
+  return Boolean(
+    job &&
+      (job.status === "queued" ||
+        job.status === "running" ||
+        job.status === "cancelling"),
+  );
+}
+
+function formatPreviewJobStatus(job: PreviewJobResponse): string {
+  if (job.status === "queued") {
+    const pos = job.queue_position ?? 1;
+    return `排队中 · 第 ${pos} 位（前面还有 ${job.ahead_count} 项）`;
+  }
+  if (job.status === "running") {
+    return "显卡渲染中...";
+  }
+  if (job.status === "cancelling") {
+    return "正在停止预览任务...";
+  }
+  if (job.status === "cancelled") {
+    return "已取消排队";
+  }
+  if (job.status === "failed") {
+    return `预览失败：${job.error ?? "未知错误"}`;
+  }
+  if (job.cache_hit) {
+    return "缓存命中（立即完成）";
+  }
+  return job.coalesced ? "已完成（复用在途任务）" : "已完成";
+}
+
+function PreviewJobBanner({
+  job,
+  onCancelJob,
+}: {
+  job: PreviewJobResponse;
+  onCancelJob?: (job: PreviewJobResponse) => void;
+}) {
+  const canCancel =
+    Boolean(onCancelJob) &&
+    (job.status === "queued" || job.status === "running");
+  return (
+    <div
+      className="preview-meta-row"
+      data-testid={`preview-job-status-${job.kind}`}
+    >
+      <span className="pill">
+        任务 <code>{job.job_id}</code> · {formatPreviewJobStatus(job)}
+      </span>
+      {canCancel && (
+        <button
+          type="button"
+          className="btn btn--ghost btn--danger"
+          data-testid={`cancel-preview-job-${job.kind}`}
+          onClick={() => onCancelJob?.(job)}
+        >
+          {job.status === "queued" ? "取消排队" : "停止预览"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function TruePreviewPanel({
@@ -22,11 +94,18 @@ export function TruePreviewPanel({
   selectedDurationSec,
   frameArtifact,
   clipArtifact,
+  frameJob = null,
+  clipJob = null,
   onChangeDurationSec,
   onRenderFrame,
   onRenderClip,
+  onForceRefreshFrame,
+  onForceRefreshClip,
+  onCancelJob,
 }: TruePreviewPanelProps) {
   const frameTime = selectedStartSec + selectedDurationSec * 0.45;
+  const frameActive = renderingKind === "frame" || isJobActive(frameJob);
+  const clipActive = renderingKind === "clip" || isJobActive(clipJob);
 
   return (
     <section className="card" data-testid="true-preview-panel">
@@ -34,7 +113,8 @@ export function TruePreviewPanel({
         <div>
           <h3 className="card__title">按需局部真渲染预览（TruePreview）</h3>
           <p className="card__subtitle">
-            由本机 Blender 5.x GPU 真实渲染，相同参数与区间自动命中缓存秒级回显。
+            由本机 Blender 5.x GPU
+            共用队列真实渲染，相同参数自动复用或命中缓存。
           </p>
         </div>
 
@@ -61,7 +141,7 @@ export function TruePreviewPanel({
             onClick={onRenderFrame}
             disabled={busy || !canPreview}
           >
-            {renderingKind === "frame" ? "渲染单帧中..." : "单帧快览"}
+            {frameActive ? "渲染单帧中..." : "单帧快览"}
           </button>
 
           <button
@@ -70,61 +150,105 @@ export function TruePreviewPanel({
             onClick={onRenderClip}
             disabled={busy || !canPreview}
           >
-            {renderingKind === "clip" ? "渲染短片中..." : "局部动效预览"}
+            {clipActive ? "渲染短片中..." : "局部动效预览"}
           </button>
         </div>
       </div>
 
       {!canPreview ? (
         <div className="empty-hint">
-          请先上传音频并完成音频特征分析，再触发 Blender 真实单帧或局部动效预览。
+          请先上传音频并完成音频特征分析，再触发 Blender
+          真实单帧或局部动效预览。
         </div>
       ) : (
         <div className="preview-stage">
           <div className="preview-meta-row">
             <span className="pill">
               当前选段：{formatTimecode(selectedStartSec)} →{" "}
-              {formatTimecode(selectedStartSec + selectedDurationSec)}（{selectedDurationSec}s）
+              {formatTimecode(selectedStartSec + selectedDurationSec)}（
+              {selectedDurationSec}s）
             </span>
-            <span className="pill">单帧采样点：{formatTimecode(frameTime)}</span>
+            <span className="pill">
+              单帧采样点：{formatTimecode(frameTime)}
+            </span>
           </div>
 
           <div className="preview-grid">
             <div className="preview-box">
               <div className="preview-box__header">
                 <strong>单帧静态快览</strong>
-                {frameArtifact && (
-                  <span className={`pill ${frameArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}>
-                    {frameArtifact.cache_hit
-                      ? "缓存命中"
-                      : `Blender 实时渲染 · ${frameArtifact.elapsed_sec.toFixed(2)}s`}
-                  </span>
-                )}
+                <div className="actions-row">
+                  {frameArtifact && (
+                    <span
+                      className={`pill ${frameArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
+                    >
+                      {frameArtifact.cache_hit
+                        ? "缓存命中"
+                        : `Blender 实时渲染 · ${frameArtifact.elapsed_sec.toFixed(2)}s`}
+                    </span>
+                  )}
+                  {onForceRefreshFrame && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      data-testid="force-refresh-frame-btn"
+                      onClick={onForceRefreshFrame}
+                      disabled={busy || !canPreview}
+                    >
+                      强制刷新
+                    </button>
+                  )}
+                </div>
               </div>
+              {frameJob && (
+                <PreviewJobBanner job={frameJob} onCancelJob={onCancelJob} />
+              )}
               {frameArtifact ? (
                 <img
+                  key={`${frameArtifact.filename}-${frameArtifact.created_at}`}
                   src={frameArtifact.url}
                   alt="Blender 单帧真渲染预览"
                   className="preview-media"
                 />
               ) : (
-                <div className="empty-hint">点击「单帧快览」查看当前构图与光影的真实静态帧。</div>
+                <div className="empty-hint">
+                  点击「单帧快览」查看当前构图与光影的真实静态帧。
+                </div>
               )}
             </div>
 
             <div className="preview-box">
               <div className="preview-box__header">
                 <strong>局部动效短片（带原声）</strong>
-                {clipArtifact && (
-                  <span className={`pill ${clipArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}>
-                    {clipArtifact.cache_hit
-                      ? "缓存命中"
-                      : `Blender 实时渲染 · ${clipArtifact.elapsed_sec.toFixed(2)}s`}
-                  </span>
-                )}
+                <div className="actions-row">
+                  {clipArtifact && (
+                    <span
+                      className={`pill ${clipArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
+                    >
+                      {clipArtifact.cache_hit
+                        ? "缓存命中"
+                        : `Blender 实时渲染 · ${clipArtifact.elapsed_sec.toFixed(2)}s`}
+                    </span>
+                  )}
+                  {onForceRefreshClip && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      data-testid="force-refresh-clip-btn"
+                      onClick={onForceRefreshClip}
+                      disabled={busy || !canPreview}
+                    >
+                      强制刷新
+                    </button>
+                  )}
+                </div>
               </div>
+              {clipJob && (
+                <PreviewJobBanner job={clipJob} onCancelJob={onCancelJob} />
+              )}
               {clipArtifact ? (
                 <video
+                  key={`${clipArtifact.filename}-${clipArtifact.created_at}`}
                   data-testid="true-preview-video"
                   src={clipArtifact.url}
                   controls
@@ -133,7 +257,8 @@ export function TruePreviewPanel({
                 />
               ) : (
                 <div className="empty-hint">
-                  在上方波形条选择 5–8 秒区间后，点击「局部动效预览」播放带原曲音频的真实短片。
+                  在上方波形条选择 5–8
+                  秒区间后，点击「局部动效预览」播放带原曲音频的真实短片。
                 </div>
               )}
             </div>
