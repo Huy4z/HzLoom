@@ -1,65 +1,39 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import type { NotesConflictState } from "../App";
 
 interface PublishingNotesPanelProps {
-  projectId?: string;
-  content: string;
-  notesVersion?: number;
+  draft: string;
+  dirty: boolean;
+  baseNotesVersion?: number;
   conflict?: NotesConflictState | null;
   busy: boolean;
+  savedNotice: boolean;
+  onChangeDraft: (next: string) => void;
   onSave: (content: string, expectedNotesVersion?: number) => Promise<boolean>;
   onAdoptLatest?: () => void;
 }
 
 export function PublishingNotesPanel({
-  projectId,
-  content,
-  notesVersion,
+  draft,
+  dirty,
+  baseNotesVersion,
   conflict = null,
   busy,
+  savedNotice,
+  onChangeDraft,
   onSave,
   onAdoptLatest,
 }: PublishingNotesPanelProps) {
-  const [draft, setDraft] = useState(content);
-  const [baseNotesVersion, setBaseNotesVersion] = useState<number | undefined>(
-    notesVersion,
-  );
-  const [dirty, setDirty] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [showLatest, setShowLatest] = useState(false);
-  const syncedRef = useRef({ projectId, content, notesVersion });
-
-  useEffect(() => {
-    const prev = syncedRef.current;
-    const switchedProject = prev.projectId !== projectId;
-    const serverChanged =
-      prev.content !== content || prev.notesVersion !== notesVersion;
-    if (!switchedProject && !serverChanged) {
-      return;
-    }
-    if (!switchedProject && dirty) {
-      return;
-    }
-    syncedRef.current = { projectId, content, notesVersion };
-    setDraft(content);
-    setBaseNotesVersion(notesVersion);
-    setDirty(false);
-    if (switchedProject) {
-      setSavedNotice(false);
-    }
-    setShowLatest(false);
-  }, [projectId, content, notesVersion, dirty]);
 
   async function handleSave() {
     const ok = await onSave(draft, baseNotesVersion);
     if (ok) {
-      setDirty(false);
       setShowLatest(false);
     }
-    setSavedNotice(ok);
   }
 
   async function handleReapplyToLatest() {
@@ -69,10 +43,8 @@ export function PublishingNotesPanel({
       conflict.latestNotes.notes_version ?? conflict.currentNotesVersion,
     );
     if (ok) {
-      setDirty(false);
       setShowLatest(false);
     }
-    setSavedNotice(ok);
   }
 
   async function handleCopy() {
@@ -98,7 +70,10 @@ export function PublishingNotesPanel({
           </p>
         </div>
         <div className="actions-row">
-          {savedNotice && <span className="pill pill--ok">已保存</span>}
+          {savedNotice && !dirty && (
+            <span className="pill pill--ok">已保存</span>
+          )}
+          {dirty && <span className="pill pill--accent">笔记有未保存草稿</span>}
           {copiedNotice && <span className="pill pill--accent">已复制</span>}
           <button
             type="button"
@@ -149,7 +124,6 @@ export function PublishingNotesPanel({
                     type="button"
                     className="btn btn--ghost"
                     onClick={() => {
-                      setDirty(false);
                       setShowLatest(false);
                       onAdoptLatest();
                     }}
@@ -189,9 +163,7 @@ export function PublishingNotesPanel({
             placeholder="触发 AI 智能起手后将自动生成 B 站标题、简介、标签与封面构图建议，也可直接手写记录..."
             value={draft}
             onChange={(e) => {
-              setDraft(e.target.value);
-              setDirty(true);
-              setSavedNotice(false);
+              onChangeDraft(e.target.value);
             }}
             disabled={busy}
           />
