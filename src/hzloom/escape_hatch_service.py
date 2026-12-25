@@ -254,24 +254,28 @@ class EscapeHatchService:
                 "last_detected_at": utc_now(),
             }
         )
-        logs = list(project.pipeline_logs)
-        if newly_detected:
-            logs.append(
-                PipelineLogEntry(
-                    step="escape_hatch",
-                    level="info",
-                    message=(
-                        "检测到本地 Blender 手工精修保存，已开启保护模式并默认使用手改工程渲染"
-                    ),
-                )
+        detected_log = (
+            PipelineLogEntry(
+                step="escape_hatch",
+                level="info",
+                message="检测到本地 Blender 手工精修保存，已开启保护模式并默认使用手改工程渲染",
             )
-        saved = self._store.save(
-            project.model_copy(
+            if newly_detected
+            else None
+        )
+        saved = self._store.update(
+            project_id,
+            lambda latest: latest.model_copy(
                 update={
                     "escape_hatch": next_eh,
-                    "pipeline_logs": logs[-80:],
+                    "pipeline_logs": (
+                        [*latest.pipeline_logs, detected_log][-80:]
+                        if detected_log is not None
+                        else latest.pipeline_logs
+                    ),
                 }
-            )
+            ),
+            bump_edit_version=False,
         )
         return saved, blend_path
 
@@ -363,20 +367,20 @@ class EscapeHatchService:
             use_custom_scene_for_render=False,
         )
         action_label = "按 Web 参数重新装配" if force_reassemble else "导出独立 Blender 工程"
-        saved = self._store.save(
-            project.model_copy(
+        entry = PipelineLogEntry(
+            step="escape_hatch",
+            level="info",
+            message=f"已完成{action_label}：{SCENE_BLEND_RELPATH}",
+        )
+        saved = self._store.update(
+            project_id,
+            lambda latest: latest.model_copy(
                 update={
                     "escape_hatch": next_eh,
-                    "pipeline_logs": [
-                        *project.pipeline_logs,
-                        PipelineLogEntry(
-                            step="escape_hatch",
-                            level="info",
-                            message=f"已完成{action_label}：{SCENE_BLEND_RELPATH}",
-                        ),
-                    ][-80:],
+                    "pipeline_logs": [*latest.pipeline_logs, entry][-80:],
                 }
-            )
+            ),
+            bump_edit_version=False,
         )
         return self._to_status_response(
             saved,

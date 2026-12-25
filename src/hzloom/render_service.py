@@ -365,8 +365,7 @@ class RenderService:
         log_level: Literal["info", "warning", "error"] | None = None,
         log_message: str | None = None,
     ) -> SongProject:
-        with self._lock:
-            latest = self._store.get(project_id)
+        def _apply(latest: SongProject) -> SongProject:
             updates: dict[str, object] = {}
             if render_state is not None:
                 updates["render_state"] = render_state
@@ -376,12 +375,13 @@ class RenderService:
                 updates["status"] = project_status
             if log_message is not None:
                 entry = PipelineLogEntry(
-                    step="render",
-                    level=log_level or "info",
-                    message=log_message[:950],
+                    step="render", level=log_level or "info", message=log_message[:950]
                 )
                 updates["pipeline_logs"] = [*latest.pipeline_logs, entry][-80:]
-            return self._store.save(latest.model_copy(update=updates))
+            return latest.model_copy(update=updates)
+
+        with self._lock:
+            return self._store.update(project_id, _apply, bump_edit_version=False)
 
     def _build_response(self, project: SongProject) -> RenderJobResponse:
         return RenderJobResponse(
@@ -391,9 +391,7 @@ class RenderService:
             pipeline_logs=project.pipeline_logs,
         )
 
-    def _resolve_custom_scene(
-        self, project_id: str, use_custom_scene: bool | None
-    ) -> Path | None:
+    def _resolve_custom_scene(self, project_id: str, use_custom_scene: bool | None) -> Path | None:
         project, blend_path = EscapeHatchService(self._store).sync_custom_edit_state(project_id)
         if use_custom_scene is True:
             if blend_path is None or not blend_path.is_file():
@@ -490,24 +488,21 @@ class RenderService:
             mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
             if custom_scene_blend is not None and not request.encode_only:
                 mode_label += "（基于手改 scene.blend）"
-            saved = self._store.save(
-                project.model_copy(
+            start_entry = PipelineLogEntry(
+                step="render",
+                level="info",
+                message=f"启动{mode_label}（{width}x{height} @ {fps}fps，共 {total_frames} 帧）",
+            )
+            saved = self._store.update(
+                project_id,
+                lambda latest: latest.model_copy(
                     update={
                         "render_state": initial_state,
-                        "steps": project.steps.model_copy(update={"render": "running"}),
-                        "pipeline_logs": [
-                            *project.pipeline_logs,
-                            PipelineLogEntry(
-                                step="render",
-                                level="info",
-                                message=(
-                                    f"启动{mode_label}"
-                                    f"（{width}x{height} @ {fps}fps，共 {total_frames} 帧）"
-                                ),
-                            ),
-                        ][-80:],
+                        "steps": latest.steps.model_copy(update={"render": "running"}),
+                        "pipeline_logs": [*latest.pipeline_logs, start_entry][-80:],
                     }
-                )
+                ),
+                bump_edit_version=False,
             )
 
             worker = threading.Thread(

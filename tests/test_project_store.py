@@ -11,7 +11,9 @@ from hzloom.project_models import SongProject
 from hzloom.project_store import (
     FilesystemProjectStore,
     InvalidProjectPathError,
+    NotesEditConflictError,
     ProjectAlreadyExistsError,
+    ProjectEditConflictError,
     ProjectNotFoundError,
     ProjectStore,
 )
@@ -88,9 +90,7 @@ class ProjectStoreContractTests:
 
     def test_save_bumps_version_and_persists_changes(self, store: ProjectStore) -> None:
         created = store.create(SongProject(project_id="track-beta", name="Beta"))
-        updated_input = created.model_copy(
-            update={"name": "Beta Remastered", "status": "analyzed"}
-        )
+        updated_input = created.model_copy(update={"name": "Beta Remastered", "status": "analyzed"})
 
         saved = store.save(updated_input)
         reloaded = store.get("track-beta")
@@ -105,6 +105,54 @@ class ProjectStoreContractTests:
         ghost = SongProject(project_id="ghost-track", name="Ghost")
         with pytest.raises(ProjectNotFoundError):
             store.save(ghost)
+
+    def test_update_enforces_edit_version_and_isolates_background_writes(
+        self, store: ProjectStore
+    ) -> None:
+        store.create(SongProject(project_id="ver-track", name="V1"))
+
+        bg = store.update(
+            "ver-track",
+            lambda cur: cur.model_copy(update={"status": "preview_ready"}),
+            bump_edit_version=False,
+        )
+        assert bg.version == 2
+        assert bg.edit_version == 1
+
+        edited = store.update(
+            "ver-track",
+            lambda cur: cur.model_copy(update={"name": "V2"}),
+            expected_edit_version=1,
+            bump_edit_version=True,
+        )
+        assert edited.edit_version == 2
+
+        with pytest.raises(ProjectEditConflictError) as exc_info:
+            store.update(
+                "ver-track",
+                lambda cur: cur.model_copy(update={"name": "Stale"}),
+                expected_edit_version=1,
+                bump_edit_version=True,
+            )
+        assert exc_info.value.current_project.edit_version == 2
+        assert exc_info.value.current_project.name == "V2"
+
+    def test_read_and_update_notes_enforces_independent_notes_version(
+        self, store: ProjectStore
+    ) -> None:
+        store.create(SongProject(project_id="notes-track", name="Notes"))
+        initial = store.read_notes("notes-track")
+        assert initial.notes_version == 1
+        assert initial.content == ""
+
+        saved = store.update_notes("notes-track", "First draft", expected_notes_version=1)
+        assert saved.notes_version == 2
+        assert store.get("notes-track").edit_version == 1
+
+        with pytest.raises(NotesEditConflictError) as exc_info:
+            store.update_notes("notes-track", "Stale draft", expected_notes_version=1)
+        assert exc_info.value.current_notes_version == 2
+        assert exc_info.value.current_content == "First draft"
 
     def test_list_orders_most_recently_updated_first_and_supports_filtering_and_pagination(
         self, store: ProjectStore
@@ -201,9 +249,7 @@ class ProjectStoreContractTests:
         store.remove_asset("asset-proj", "inputs/audio.wav")
         assert not resolved.exists()
 
-    def test_audio_features_round_trip_preserves_stems_extension(
-        self, store: ProjectStore
-    ) -> None:
+    def test_audio_features_round_trip_preserves_stems_extension(self, store: ProjectStore) -> None:
         store.create(SongProject(project_id="feat-proj", name="Features"))
         assert store.load_audio_features("feat-proj") is None
 

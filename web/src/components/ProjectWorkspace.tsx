@@ -1,4 +1,12 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+
+import type { NotesConflictState, ProjectConflictState } from "../App";
 
 import {
   AUDIO_ACCEPT,
@@ -42,15 +50,33 @@ interface ProjectWorkspaceProps {
   templates: TemplateSummary[];
   busy: boolean;
   notesContent?: string;
+  notesVersion?: number;
+  projectConflict?: ProjectConflictState | null;
+  notesConflict?: NotesConflictState | null;
   llmConfigured?: boolean;
-  onUploadAssets: (projectId: string, input: UploadAssetsInput) => Promise<boolean>;
-  onUpdateProject: (projectId: string, patch: UpdateProjectPatch) => Promise<boolean>;
+  onUploadAssets: (
+    projectId: string,
+    input: UploadAssetsInput,
+  ) => Promise<boolean>;
+  onUpdateProject: (
+    projectId: string,
+    patch: UpdateProjectPatch,
+  ) => Promise<boolean>;
+  onAdoptLatestProject?: () => void;
   onReanalyze: (projectId: string) => Promise<boolean>;
   onKickstart?: (projectId: string) => Promise<boolean>;
-  onTuneProject?: (projectId: string, instruction: string) => Promise<AiTuneResponse | null>;
+  onTuneProject?: (
+    projectId: string,
+    instruction: string,
+  ) => Promise<AiTuneResponse | null>;
   onUndoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse | null>;
   onOpenLlmSettings?: () => void;
-  onSaveNotes?: (projectId: string, content: string) => Promise<boolean>;
+  onSaveNotes?: (
+    projectId: string,
+    content: string,
+    expectedNotesVersion?: number,
+  ) => Promise<boolean>;
+  onAdoptLatestNotes?: () => void;
   onDeleteProject: (projectId: string) => Promise<boolean>;
   onRenderFramePreview: (
     projectId: string,
@@ -60,7 +86,10 @@ interface ProjectWorkspaceProps {
     projectId: string,
     input: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse | null>;
-  onStartFullRender?: (projectId: string, input: FullRenderInput) => Promise<void>;
+  onStartFullRender?: (
+    projectId: string,
+    input: FullRenderInput,
+  ) => Promise<void>;
   onCancelFullRender?: (projectId: string) => Promise<void>;
   onRerunStep?: (
     projectId: string,
@@ -80,15 +109,20 @@ export function ProjectWorkspace({
   templates,
   busy,
   notesContent = "",
+  notesVersion,
+  projectConflict = null,
+  notesConflict = null,
   llmConfigured = false,
   onUploadAssets,
   onUpdateProject,
+  onAdoptLatestProject,
   onReanalyze,
   onKickstart,
   onTuneProject,
   onUndoAiTune,
   onOpenLlmSettings,
   onSaveNotes,
+  onAdoptLatestNotes,
   onDeleteProject,
   onRenderFramePreview,
   onRenderClipPreview,
@@ -105,6 +139,7 @@ export function ProjectWorkspace({
   const [title, setTitle] = useState(project.track.title || project.name);
   const [artist, setArtist] = useState(project.track.artist);
   const [genre, setGenre] = useState(project.track.genre || "Electronic");
+  const [metadataDirty, setMetadataDirty] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -114,39 +149,122 @@ export function ProjectWorkspace({
   );
   const [componentsDirty, setComponentsDirty] = useState(false);
   const [componentsSavedNotice, setComponentsSavedNotice] = useState(false);
+  const [lastSaveScope, setLastSaveScope] = useState<"metadata" | "visual">(
+    "metadata",
+  );
+  const [showLatestComparison, setShowLatestComparison] = useState(false);
+  const pendingSyncScopeRef = useRef<"all" | "metadata" | "visual" | null>(
+    null,
+  );
+  const baseMetadataRef = useRef({
+    title: project.track.title || project.name,
+    artist: project.track.artist,
+    genre: project.track.genre || "Electronic",
+  });
+
+  const syncedRef = useRef({
+    projectId: project.project_id,
+    editVersion: project.edit_version,
+    version: project.version,
+    analyzedAt: project.audio_overview?.analyzed_at ?? null,
+  });
 
   const [previewWindow, setPreviewWindow] = useState<PreviewWindowSelection>({
     startSec: project.audio_overview?.climax.start_sec ?? 0,
-    durationSec: Math.min(8, Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5))),
+    durationSec: Math.min(
+      8,
+      Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5)),
+    ),
   });
-  const [renderingKind, setRenderingKind] = useState<"frame" | "clip" | null>(null);
-  const [frameArtifact, setFrameArtifact] = useState<PreviewArtifactResponse | null>(null);
-  const [clipArtifact, setClipArtifact] = useState<PreviewArtifactResponse | null>(null);
+  const [renderingKind, setRenderingKind] = useState<"frame" | "clip" | null>(
+    null,
+  );
+  const [frameArtifact, setFrameArtifact] =
+    useState<PreviewArtifactResponse | null>(null);
+  const [clipArtifact, setClipArtifact] =
+    useState<PreviewArtifactResponse | null>(null);
 
   useEffect(() => {
-    setTitle(project.track.title || project.name);
-    setArtist(project.track.artist);
-    setGenre(project.track.genre || "Electronic");
-    setSavedNotice(false);
-    setConfirmingDelete(false);
-    setTemplateId(project.template_id);
-    setComponents(project.visual_components ?? DEFAULT_VISUAL_COMPONENTS);
-    setComponentsDirty(false);
-    setPreviewWindow({
-      startSec: project.audio_overview?.climax.start_sec ?? 0,
-      durationSec: Math.min(
-        8,
-        Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5)),
-      ),
-    });
+    const prev = syncedRef.current;
+    const switchedProject = prev.projectId !== project.project_id;
+    const editVersionChanged =
+      project.edit_version !== undefined
+        ? prev.editVersion !== project.edit_version
+        : prev.version !== project.version;
+    const currentAnalyzedAt = project.audio_overview?.analyzed_at ?? null;
+    const analysisChanged = prev.analyzedAt !== currentAnalyzedAt;
+
+    if (!switchedProject && !editVersionChanged && !analysisChanged) {
+      return;
+    }
+
+    const pendingScope = pendingSyncScopeRef.current;
+    pendingSyncScopeRef.current = null;
+    syncedRef.current = {
+      projectId: project.project_id,
+      editVersion: project.edit_version,
+      version: project.version,
+      analyzedAt: currentAnalyzedAt,
+    };
+
+    const nextTitle = project.track.title || project.name;
+    const nextArtist = project.track.artist;
+    const nextGenre = project.track.genre || "Electronic";
+    const syncMetadata =
+      switchedProject ||
+      pendingScope === "all" ||
+      pendingScope === "metadata" ||
+      !metadataDirty;
+    const syncVisual =
+      switchedProject ||
+      pendingScope === "all" ||
+      pendingScope === "visual" ||
+      !componentsDirty;
+
+    if (syncMetadata) {
+      setTitle(nextTitle);
+      setArtist(nextArtist);
+      setGenre(nextGenre);
+      setMetadataDirty(false);
+      baseMetadataRef.current = {
+        title: nextTitle,
+        artist: nextArtist,
+        genre: nextGenre,
+      };
+    }
+    if (syncVisual) {
+      setTemplateId(project.template_id);
+      setComponents(project.visual_components ?? DEFAULT_VISUAL_COMPONENTS);
+      setComponentsDirty(false);
+    }
+    if (switchedProject) {
+      setSavedNotice(false);
+      setConfirmingDelete(false);
+      setShowLatestComparison(false);
+    }
+    if (switchedProject || analysisChanged) {
+      setPreviewWindow({
+        startSec: project.audio_overview?.climax.start_sec ?? 0,
+        durationSec: Math.min(
+          8,
+          Math.max(
+            5,
+            Math.round(project.audio_overview?.climax.duration_sec ?? 5),
+          ),
+        ),
+      });
+    }
   }, [
     project.project_id,
+    project.edit_version,
     project.version,
     project.name,
     project.track,
     project.template_id,
     project.visual_components,
     project.audio_overview,
+    metadataDirty,
+    componentsDirty,
   ]);
 
   useEffect(() => {
@@ -183,7 +301,38 @@ export function ProjectWorkspace({
     setComponentsSavedNotice(false);
   }
 
+  function buildMetadataPatch(
+    baseProject: SongProject,
+    onlyChangedFields = false,
+  ): UpdateProjectPatch {
+    const cleanedTitle = title.trim();
+    const cleanedArtist = artist.trim();
+    const cleanedGenre = genre.trim() || "Electronic";
+    const baseMeta = baseMetadataRef.current;
+    const titleChanged = !onlyChangedFields || cleanedTitle !== baseMeta.title;
+    const artistChanged =
+      !onlyChangedFields || cleanedArtist !== baseMeta.artist;
+    const genreChanged = !onlyChangedFields || cleanedGenre !== baseMeta.genre;
+
+    const trackPatch: NonNullable<UpdateProjectPatch["track"]> = {};
+    if (titleChanged) trackPatch.title = cleanedTitle;
+    if (artistChanged) trackPatch.artist = cleanedArtist;
+    if (genreChanged) trackPatch.genre = cleanedGenre;
+
+    const shouldSyncProjectName =
+      titleChanged &&
+      Boolean(cleanedTitle) &&
+      (baseProject.name === "Untitled Track" ||
+        baseProject.name === baseProject.track.title);
+    return {
+      ...(shouldSyncProjectName ? { name: cleanedTitle } : {}),
+      ...(Object.keys(trackPatch).length > 0 ? { track: trackPatch } : {}),
+    };
+  }
+
   async function handleSaveVisualComponents() {
+    setLastSaveScope("visual");
+    pendingSyncScopeRef.current = "visual";
     const ok = await onUpdateProject(project.project_id, {
       template_id: templateId,
       visual_components: components,
@@ -191,13 +340,16 @@ export function ProjectWorkspace({
     if (ok) {
       setComponentsDirty(false);
       setComponentsSavedNotice(true);
+    } else {
+      pendingSyncScopeRef.current = null;
     }
   }
 
   async function handleRenderFrame() {
     setRenderingKind("frame");
     try {
-      const frameTime = previewWindow.startSec + previewWindow.durationSec * 0.45;
+      const frameTime =
+        previewWindow.startSec + previewWindow.durationSec * 0.45;
       const result = await onRenderFramePreview(project.project_id, {
         frame_time_sec: Math.round(frameTime * 1000) / 1000,
       });
@@ -236,20 +388,56 @@ export function ProjectWorkspace({
 
   async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const cleanedTitle = title.trim();
-    const shouldSyncProjectName =
-      Boolean(cleanedTitle) &&
-      (project.name === "Untitled Track" || project.name === project.track.title);
-    const patch: UpdateProjectPatch = {
-      ...(shouldSyncProjectName ? { name: cleanedTitle } : {}),
-      track: {
-        title: cleanedTitle,
-        artist: artist.trim(),
-        genre: genre.trim() || "Electronic",
-      },
-    };
-    const ok = await onUpdateProject(project.project_id, patch);
+    setLastSaveScope("metadata");
+    pendingSyncScopeRef.current = "metadata";
+    const ok = await onUpdateProject(
+      project.project_id,
+      buildMetadataPatch(project),
+    );
+    if (ok) {
+      setMetadataDirty(false);
+    } else {
+      pendingSyncScopeRef.current = null;
+    }
     setSavedNotice(ok);
+  }
+
+  async function handleReapplyDraftToLatest() {
+    if (!projectConflict) return;
+    const latest = projectConflict.latestProject;
+    const includeMetadata = metadataDirty || lastSaveScope === "metadata";
+    const includeVisual = componentsDirty || lastSaveScope === "visual";
+    const metadataPatch = includeMetadata
+      ? buildMetadataPatch(latest, true)
+      : {};
+    const fallbackMetadataPatch =
+      includeMetadata && !metadataPatch.name && !metadataPatch.track
+        ? buildMetadataPatch(latest, false)
+        : metadataPatch;
+    const patch: UpdateProjectPatch = {
+      ...fallbackMetadataPatch,
+      ...(includeVisual
+        ? { template_id: templateId, visual_components: components }
+        : {}),
+      expected_edit_version:
+        latest.edit_version ?? projectConflict.currentEditVersion,
+    };
+    pendingSyncScopeRef.current =
+      includeMetadata && includeVisual
+        ? "all"
+        : includeVisual
+          ? "visual"
+          : "metadata";
+    const ok = await onUpdateProject(project.project_id, patch);
+    if (ok) {
+      if (includeMetadata) setMetadataDirty(false);
+      if (includeVisual) setComponentsDirty(false);
+      setShowLatestComparison(false);
+      if (includeMetadata) setSavedNotice(true);
+      if (includeVisual) setComponentsSavedNotice(true);
+    } else {
+      pendingSyncScopeRef.current = null;
+    }
   }
 
   const overview = project.audio_overview;
@@ -260,6 +448,98 @@ export function ProjectWorkspace({
 
   return (
     <>
+      {projectConflict && (
+        <section
+          className="alert alert--error"
+          role="alert"
+          data-testid="project-conflict-banner"
+          style={{
+            flexDirection: "column",
+            alignItems: "stretch",
+            gap: "10px",
+          }}
+        >
+          <div>
+            <strong>保存冲突：</strong>
+            <span>{projectConflict.message}</span>
+            <p className="card__subtitle" style={{ margin: "4px 0 0" }}>
+              当前草稿仍保留在输入框与组件面板中，未被覆盖（本地基于版本{" "}
+              {projectConflict.expectedEditVersion}，服务器最新为版本{" "}
+              {projectConflict.currentEditVersion}）。
+            </p>
+          </div>
+          <div className="actions-row" style={{ flexWrap: "wrap", gap: "8px" }}>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setShowLatestComparison((prev) => !prev)}
+            >
+              {showLatestComparison ? "收起最新版本" : "查看最新版本"}
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => void handleReapplyDraftToLatest()}
+              disabled={busy}
+            >
+              把我的改动应用到最新版本
+            </button>
+            {onAdoptLatestProject && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => {
+                  pendingSyncScopeRef.current = "all";
+                  setShowLatestComparison(false);
+                  onAdoptLatestProject();
+                }}
+                disabled={busy}
+              >
+                采用最新版本
+              </button>
+            )}
+          </div>
+          {showLatestComparison && (
+            <div className="card" style={{ margin: 0, padding: "10px 12px" }}>
+              <p style={{ margin: "0 0 6px" }}>
+                <strong>
+                  服务器最新版本（v{projectConflict.currentEditVersion}）：
+                </strong>
+                曲名：
+                {projectConflict.latestProject.track.title ||
+                  projectConflict.latestProject.name}{" "}
+                · 歌手：{projectConflict.latestProject.track.artist || "（空）"}{" "}
+                · 流派：
+                {projectConflict.latestProject.track.genre || "Electronic"} ·
+                模板：
+                {projectConflict.latestProject.template_id}
+                {projectConflict.latestProject.visual_components && (
+                  <>
+                    {" "}
+                    · 频谱：
+                    {
+                      projectConflict.latestProject.visual_components.spectrum
+                        .style
+                    }{" "}
+                    · 封面：
+                    {
+                      projectConflict.latestProject.visual_components.cover
+                        .shape
+                    }
+                  </>
+                )}
+              </p>
+              <p style={{ margin: 0 }}>
+                <strong>当前本地草稿：</strong>
+                曲名：{title || "（空）"} · 歌手：{artist || "（空）"} · 流派：
+                {genre || "Electronic"} · 模板：{templateId} · 频谱：
+                {components.spectrum.style} · 封面：{components.cover.shape}
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="card">
         <div className="card__header">
           <div>
@@ -275,8 +555,12 @@ export function ProjectWorkspace({
             </p>
           </div>
           <div className="actions-row">
-            <span className="pill pill--ok">{formatProjectStatus(project.status)}</span>
-            <span className="pill">{formatMetadataSource(project.track.metadata_source)}</span>
+            <span className="pill pill--ok">
+              {formatProjectStatus(project.status)}
+            </span>
+            <span className="pill">
+              {formatMetadataSource(project.track.metadata_source)}
+            </span>
             {confirmingDelete ? (
               <>
                 <button
@@ -322,7 +606,10 @@ export function ProjectWorkspace({
                 aria-label="立即补充封面图"
                 accept={IMAGE_ACCEPT}
                 onChange={(e) =>
-                  void handleFileSelection(e, (file) => ({ cover: file, autoAnalyze: false }))
+                  void handleFileSelection(e, (file) => ({
+                    cover: file,
+                    autoAnalyze: false,
+                  }))
                 }
                 disabled={busy}
               />
@@ -333,7 +620,10 @@ export function ProjectWorkspace({
         <div className="assets-stage">
           <div className="cover-preview">
             {project.asset_urls.cover ? (
-              <img src={project.asset_urls.cover} alt={`${headingName} 专辑封面`} />
+              <img
+                src={project.asset_urls.cover}
+                alt={`${headingName} 专辑封面`}
+              />
             ) : (
               <DefaultMusicIcon size="lg" testId="default-music-icon" />
             )}
@@ -353,10 +643,13 @@ export function ProjectWorkspace({
                   封面：{formatCoverSource(project.assets.cover_source)}
                 </span>
                 <span className="pill">
-                  背景：{formatBackgroundSource(project.assets.background_source)}
+                  背景：
+                  {formatBackgroundSource(project.assets.background_source)}
                 </span>
                 {project.assets.audio_filename && (
-                  <span className="pill">原曲：{project.assets.audio_filename}</span>
+                  <span className="pill">
+                    原曲：{project.assets.audio_filename}
+                  </span>
                 )}
               </div>
 
@@ -364,7 +657,10 @@ export function ProjectWorkspace({
                 <div className="palette-row" aria-label="提取主色板">
                   {overview.cover_palette.map((hex, idx) => (
                     <span key={`${hex}-${idx}`} className="swatch">
-                      <span className="swatch__dot" style={{ backgroundColor: hex }} />
+                      <span
+                        className="swatch__dot"
+                        style={{ backgroundColor: hex }}
+                      />
                       {hex}
                     </span>
                   ))}
@@ -372,22 +668,35 @@ export function ProjectWorkspace({
               )}
 
               <div className="actions-row">
-                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
-                  <span>{project.assets.cover_relpath ? "替换封面图" : "上传封面图"}</span>
+                <label
+                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                >
+                  <span>
+                    {project.assets.cover_relpath ? "替换封面图" : "上传封面图"}
+                  </span>
                   <input
                     type="file"
                     className="sr-only-input"
                     aria-label="替换封面图"
                     accept={IMAGE_ACCEPT}
                     onChange={(e) =>
-                      void handleFileSelection(e, (file) => ({ cover: file, autoAnalyze: false }))
+                      void handleFileSelection(e, (file) => ({
+                        cover: file,
+                        autoAnalyze: false,
+                      }))
                     }
                     disabled={busy}
                   />
                 </label>
 
-                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
-                  <span>{project.assets.background_relpath ? "替换背景图" : "上传独立背景图"}</span>
+                <label
+                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                >
+                  <span>
+                    {project.assets.background_relpath
+                      ? "替换背景图"
+                      : "上传独立背景图"}
+                  </span>
                   <input
                     type="file"
                     className="sr-only-input"
@@ -403,7 +712,9 @@ export function ProjectWorkspace({
                   />
                 </label>
 
-                <label className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}>
+                <label
+                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                >
                   <span>替换原曲音频</span>
                   <input
                     type="file"
@@ -411,7 +722,10 @@ export function ProjectWorkspace({
                     aria-label="替换原曲音频"
                     accept={AUDIO_ACCEPT}
                     onChange={(e) =>
-                      void handleFileSelection(e, (file) => ({ audio: file, autoAnalyze: true }))
+                      void handleFileSelection(e, (file) => ({
+                        audio: file,
+                        autoAnalyze: true,
+                      }))
                     }
                     disabled={busy}
                   />
@@ -436,7 +750,8 @@ export function ProjectWorkspace({
           <div>
             <h3 className="card__title">音频特征分析与高潮试看区间</h3>
             <p className="card__subtitle">
-              基于多频段 FFT 与节拍包络秒级提取，自动定位最具冲击力的副歌高潮预览段。
+              基于多频段 FFT
+              与节拍包络秒级提取，自动定位最具冲击力的副歌高潮预览段。
             </p>
           </div>
           {project.assets.audio_relpath && (
@@ -456,8 +771,12 @@ export function ProjectWorkspace({
             <div className="metrics-grid">
               <div className="metric-card">
                 <span className="metric-card__label">估算节拍 BPM</span>
-                <span className="metric-card__value">{overview.bpm.toFixed(1)}</span>
-                <span className="metric-card__sub">共检测到 {overview.beat_count} 个节拍点</span>
+                <span className="metric-card__value">
+                  {overview.bpm.toFixed(1)}
+                </span>
+                <span className="metric-card__sub">
+                  共检测到 {overview.beat_count} 个节拍点
+                </span>
               </div>
 
               <div className="metric-card">
@@ -486,7 +805,9 @@ export function ProjectWorkspace({
 
               <div className="metric-card">
                 <span className="metric-card__label">频谱与多轨扩展</span>
-                <span className="metric-card__value">{overview.bands_count} 频段 FFT</span>
+                <span className="metric-card__value">
+                  {overview.bands_count} 频段 FFT
+                </span>
                 <span className="metric-card__sub">
                   {overview.stems_enabled
                     ? `多轨分轨已启用 (${overview.stems_available.join(", ")})`
@@ -535,7 +856,9 @@ export function ProjectWorkspace({
           projectId={project.project_id}
           llmConfigured={llmConfigured}
           canUndo={Boolean(project.can_undo_ai_tune)}
-          canPreview={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          canPreview={Boolean(
+            project.assets.audio_relpath && project.audio_overview,
+          )}
           busy={busy || renderingKind !== null}
           onTune={onTuneProject}
           onUndo={onUndoAiTune}
@@ -546,7 +869,9 @@ export function ProjectWorkspace({
       )}
 
       <TruePreviewPanel
-        canPreview={Boolean(project.assets.audio_relpath && project.audio_overview)}
+        canPreview={Boolean(
+          project.assets.audio_relpath && project.audio_overview,
+        )}
         busy={busy || renderingKind !== null}
         renderingKind={renderingKind}
         selectedStartSec={previewWindow.startSec}
@@ -562,18 +887,26 @@ export function ProjectWorkspace({
 
       {(onExportEscapeHatch || onRefreshEscapeHatch) && (
         <EscapeHatchPanel
-          canExport={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          canExport={Boolean(
+            project.assets.audio_relpath && project.audio_overview,
+          )}
           busy={busy || renderingKind !== null}
           status={escapeHatchStatus ?? null}
           notice={escapeHatchNotice}
           onRefresh={() =>
-            onRefreshEscapeHatch ? onRefreshEscapeHatch(project.project_id) : Promise.resolve()
+            onRefreshEscapeHatch
+              ? onRefreshEscapeHatch(project.project_id)
+              : Promise.resolve()
           }
           onExport={() =>
-            onExportEscapeHatch ? onExportEscapeHatch(project.project_id) : Promise.resolve()
+            onExportEscapeHatch
+              ? onExportEscapeHatch(project.project_id)
+              : Promise.resolve()
           }
           onOpenBlender={() =>
-            onOpenEscapeHatch ? onOpenEscapeHatch(project.project_id) : Promise.resolve()
+            onOpenEscapeHatch
+              ? onOpenEscapeHatch(project.project_id)
+              : Promise.resolve()
           }
           onReassemble={() =>
             onReassembleEscapeHatch
@@ -583,7 +916,8 @@ export function ProjectWorkspace({
           onRenderCustomFrame={async () => {
             setRenderingKind("frame");
             try {
-              const frameTime = previewWindow.startSec + previewWindow.durationSec * 0.45;
+              const frameTime =
+                previewWindow.startSec + previewWindow.durationSec * 0.45;
               const result = await onRenderFramePreview(project.project_id, {
                 frame_time_sec: Math.round(frameTime * 1000) / 1000,
                 use_custom_scene: true,
@@ -607,19 +941,27 @@ export function ProjectWorkspace({
 
       {(onStartFullRender || onCancelFullRender || onRerunStep) && (
         <RenderPipelinePanel
-          canRender={Boolean(project.assets.audio_relpath && project.audio_overview)}
+          canRender={Boolean(
+            project.assets.audio_relpath && project.audio_overview,
+          )}
           busy={busy}
           steps={project.steps}
           renderState={project.render_state}
           pipelineLogs={project.pipeline_logs}
           onStartRender={(input) =>
-            onStartFullRender ? onStartFullRender(project.project_id, input) : Promise.resolve()
+            onStartFullRender
+              ? onStartFullRender(project.project_id, input)
+              : Promise.resolve()
           }
           onCancelRender={() =>
-            onCancelFullRender ? onCancelFullRender(project.project_id) : Promise.resolve()
+            onCancelFullRender
+              ? onCancelFullRender(project.project_id)
+              : Promise.resolve()
           }
           onRerunStep={(step, input) =>
-            onRerunStep ? onRerunStep(project.project_id, step, input) : Promise.resolve()
+            onRerunStep
+              ? onRerunStep(project.project_id, step, input)
+              : Promise.resolve()
           }
         />
       )}
@@ -645,6 +987,7 @@ export function ProjectWorkspace({
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
+                setMetadataDirty(true);
                 setSavedNotice(false);
               }}
               disabled={busy}
@@ -660,6 +1003,7 @@ export function ProjectWorkspace({
               value={artist}
               onChange={(e) => {
                 setArtist(e.target.value);
+                setMetadataDirty(true);
                 setSavedNotice(false);
               }}
               disabled={busy}
@@ -675,6 +1019,7 @@ export function ProjectWorkspace({
               value={genre}
               onChange={(e) => {
                 setGenre(e.target.value);
+                setMetadataDirty(true);
                 setSavedNotice(false);
               }}
               disabled={busy}
@@ -706,7 +1051,11 @@ export function ProjectWorkspace({
                 onClick={() => void onKickstart(project.project_id)}
                 disabled={busy || !overview}
               >
-                {busy ? "执行中..." : llmConfigured ? "运行 AI 智能起手" : "生成确定性默认方案"}
+                {busy
+                  ? "执行中..."
+                  : llmConfigured
+                    ? "运行 AI 智能起手"
+                    : "生成确定性默认方案"}
               </button>
             </div>
           </div>
@@ -722,7 +1071,10 @@ export function ProjectWorkspace({
           )}
 
           {project.pipeline_logs && project.pipeline_logs.length > 0 && (
-            <ul aria-label="流水线日志" style={{ margin: "8px 0 0", paddingLeft: "18px" }}>
+            <ul
+              aria-label="流水线日志"
+              style={{ margin: "8px 0 0", paddingLeft: "18px" }}
+            >
               {project.pipeline_logs.slice(-5).map((entry, idx) => (
                 <li key={`${entry.timestamp}-${idx}`}>
                   [{entry.level}] {entry.message}
@@ -735,9 +1087,15 @@ export function ProjectWorkspace({
 
       {onSaveNotes && (
         <PublishingNotesPanel
+          projectId={project.project_id}
           content={notesContent}
+          notesVersion={notesVersion}
+          conflict={notesConflict}
           busy={busy}
-          onSave={(content) => onSaveNotes(project.project_id, content)}
+          onSave={(content, expectedVersion) =>
+            onSaveNotes(project.project_id, content, expectedVersion)
+          }
+          onAdoptLatest={onAdoptLatestNotes}
         />
       )}
     </>

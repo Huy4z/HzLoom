@@ -322,11 +322,15 @@ class PreviewService:
         return project, audio_path, features_path, cover_path, bg_path
 
     def _mark_preview_ready(self, project_id: str) -> None:
-        latest = self._store.get(project_id)
-        next_status = latest.status if latest.status == "rendered" else "preview_ready"
-        next_steps = latest.steps.model_copy(update={"preview": "completed"})
-        self._store.save(
-            latest.model_copy(update={"status": next_status, "steps": next_steps})
+        self._store.update(
+            project_id,
+            lambda latest: latest.model_copy(
+                update={
+                    "status": latest.status if latest.status == "rendered" else "preview_ready",
+                    "steps": latest.steps.model_copy(update={"preview": "completed"}),
+                }
+            ),
+            bump_edit_version=False,
         )
 
     def _resolve_custom_scene(
@@ -450,9 +454,7 @@ class PreviewService:
             else (project.track.duration_sec or 10.0)
         )
         default_start = (
-            project.audio_overview.climax.start_sec
-            if project.audio_overview is not None
-            else 0.0
+            project.audio_overview.climax.start_sec if project.audio_overview is not None else 0.0
         )
         start_sec = round(
             min(

@@ -66,6 +66,8 @@ from hzloom.project_service import (
 from hzloom.project_store import (
     FilesystemProjectStore,
     InvalidProjectPathError,
+    NotesEditConflictError,
+    ProjectEditConflictError,
     ProjectNotFoundError,
     ProjectStore,
 )
@@ -101,6 +103,78 @@ def _default_config_dir() -> Path:
     if env_dir:
         return Path(env_dir)
     return Path.cwd() / ".hzloom"
+
+
+def _register_conflict_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RenderConflictError)
+    @app.exception_handler(EscapeHatchConflictError)
+    async def _handle_render_conflict(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+
+    @app.exception_handler(ProjectEditConflictError)
+    async def _handle_project_conflict(
+        _request: Request, exc: ProjectEditConflictError
+    ) -> JSONResponse:
+        latest = ProjectDetailResponse.from_project(exc.current_project).model_dump(mode="json")
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "code": "project_edit_conflict",
+                "expected_edit_version": exc.expected_edit_version,
+                "current_edit_version": exc.current_project.edit_version,
+                "latest_project": latest,
+            },
+        )
+
+    @app.exception_handler(NotesEditConflictError)
+    async def _handle_notes_conflict(
+        _request: Request, exc: NotesEditConflictError
+    ) -> JSONResponse:
+        latest = PublishingNotesResponse(
+            content=exc.current_content,
+            notes_relpath=exc.notes_relpath,
+            notes_version=exc.current_notes_version,
+            updated_at=exc.updated_at,
+        ).model_dump(mode="json")
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "code": "notes_edit_conflict",
+                "expected_notes_version": exc.expected_notes_version,
+                "current_notes_version": exc.current_notes_version,
+                "latest_notes": latest,
+            },
+        )
+
+
+def _register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ProjectNotFoundError)
+    @app.exception_handler(InvalidProjectPathError)
+    @app.exception_handler(AssetNotFoundError)
+    async def _handle_not_found(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+
+    @app.exception_handler(MediaValidationError)
+    async def _handle_bad_request(_request: Request, exc: MediaValidationError) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
+
+    @app.exception_handler(AudioAnalysisError)
+    async def _handle_analysis_error(_request: Request, exc: AudioAnalysisError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"detail": str(exc)},
+        )
+
+    @app.exception_handler(PreviewRenderError)
+    async def _handle_preview_error(_request: Request, exc: PreviewRenderError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": str(exc)},
+        )
+
+    _register_conflict_handlers(app)
 
 
 def create_app(
@@ -152,37 +226,7 @@ def create_app(
         allow_headers=["*"],
     )
 
-    @app.exception_handler(ProjectNotFoundError)
-    @app.exception_handler(InvalidProjectPathError)
-    @app.exception_handler(AssetNotFoundError)
-    async def _handle_not_found(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
-
-    @app.exception_handler(MediaValidationError)
-    async def _handle_bad_request(_request: Request, exc: MediaValidationError) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
-
-    @app.exception_handler(AudioAnalysisError)
-    async def _handle_analysis_error(_request: Request, exc: AudioAnalysisError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"detail": str(exc)},
-        )
-
-    @app.exception_handler(PreviewRenderError)
-    async def _handle_preview_error(_request: Request, exc: PreviewRenderError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"detail": str(exc)},
-        )
-
-    @app.exception_handler(RenderConflictError)
-    @app.exception_handler(EscapeHatchConflictError)
-    async def _handle_render_conflict(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": str(exc)},
-        )
+    _register_exception_handlers(app)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -525,7 +569,11 @@ def create_app(
         project_id: str,
         payload: UpdatePublishingNotesRequest,
     ) -> PublishingNotesResponse:
-        return service.save_notes(project_id, payload.content)
+        return service.save_notes(
+            project_id,
+            payload.content,
+            expected_notes_version=payload.expected_notes_version,
+        )
 
     @app.delete("/api/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_project(project_id: str) -> Response:
