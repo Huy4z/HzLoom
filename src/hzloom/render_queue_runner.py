@@ -73,6 +73,7 @@ class RenderJobPlan:
     custom_scene_blend: Path | None
     lease: FileLeaseHandle
     occupancy: OccupancyHandle
+    png_compression: int = 15
     scene_source: SceneSource = "workbench"
     bound_assets_dir: Path | None = None
     pinned_input_hashes: dict[str, str] = field(default_factory=dict)
@@ -357,6 +358,7 @@ def _runner_context(
             terminate_grace_sec=tracker.config.terminate_grace_sec,
             on_process_started=tracker.register_subprocess,
             on_encode_progress=lambda _frame, _sec: tracker.touch_progress(),
+            png_compression=tracker.plan.png_compression,
         )
     return nullcontext()
 

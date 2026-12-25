@@ -152,6 +152,7 @@ def resolve_render_frames_plan(
     inputs: RenderInputSignature,
     audio_path: Path,
     resume: bool,
+    png_compression: int = 15,
     now_fn: Callable[[], datetime] = utc_now,
 ) -> ResolvedFramePlan:
     """Resolve frames directory and write/update its pinned RenderJobManifest for a full render."""
@@ -172,6 +173,7 @@ def resolve_render_frames_plan(
         frames_dir_relpath=frames_relpath,
         render_fingerprint=fingerprint,
         inputs=inputs,
+        png_compression=png_compression,
         bound_audio_filename=bound_audio_name,
         status="in_progress",
         created_at=now,
