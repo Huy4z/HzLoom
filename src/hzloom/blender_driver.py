@@ -25,6 +25,7 @@ _DRIVER_DIR = str(Path(__file__).resolve().parent)
 if _DRIVER_DIR not in sys.path:
     sys.path.insert(0, _DRIVER_DIR)
 
+from template_scene_contract import validate_scene_contract  # noqa: E402
 from timeline_mapping import (  # noqa: E402
     configure_scene_timeline_range,
     default_components_from_legacy_job,
@@ -1427,6 +1428,19 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
                 tc_node.image = ctx.tc_images[nearest]
 
 
+def _validate_driver_scene_contract(scene: Any, job: dict[str, Any]) -> None:
+    comp_ng = scene.compositing_node_group
+    node_names = set(comp_ng.nodes.keys()) if comp_ng is not None else None
+    object_types = {obj.name: obj.type for obj in bpy.data.objects}
+    validate_scene_contract(
+        str(job.get("template_id", "<unknown>")),
+        job.get("scene_contract", {}),
+        job["components"],
+        object_types=object_types,
+        compositor_node_names=node_names,
+    )
+
+
 def run_render_job(job_path: Path) -> None:
     bpy.context.preferences.filepaths.save_version = 0
     job = json.loads(job_path.read_text(encoding="utf-8"))
@@ -1456,6 +1470,7 @@ def run_render_job(job_path: Path) -> None:
         )
         tc_images = {int(k): load_image_srgb(v) for k, v in job.get("timecode_pngs", {}).items()}
     else:
+        _validate_driver_scene_contract(scene, job)
         tc_images, bg_base_strength, bg_base_wash = apply_static_assets_and_theme(scene, job)
     layout = job["layout"]
     components = job["components"]

@@ -1,0 +1,84 @@
+{
+  "schema_version": "2.0",
+  "template_id": "minimal-studio",
+  "version": "1.0.0",
+  "name": "Minimal Studio Vinyl",
+  "description": "Minimal 2.0 reference pack: warm studio artwork backdrop, circular vinyl cover, artistic calligraphy, dynamic radial spectrum, and bundled frame vector with zero optional 3D decorations.",
+  "style_tags": ["minimal", "studio", "warm", "vinyl", "clean"],
+  "aspect_ratio": "16:9",
+  "default_resolution": [1920, 1080],
+  "default_fps": 60,
+  "entry_blend": "master.blend",
+  "build_script": "build_template.py",
+  "render_script": null,
+  "layout": {
+    "hud_panel": { "x": 0.36, "y": 0.14, "w": 0.58, "h": 0.34 },
+    "cover_box": { "x": 0.055, "y": 0.24, "w": 0.26, "h": 0.462222 },
+    "mini_eq_box": { "x": 0.055, "y": 0.74, "w": 0.08, "h": 0.16 },
+    "spectrum_box": { "x": 0.38, "y": 0.54, "w": 0.54, "h": 0.34 },
+    "progress_bar": { "x": 0.38, "y": 0.48, "w": 0.52, "h": 0.004 }
+  },
+  "defaults": {
+    "accent_color": "#F4A261",
+    "secondary_color": "#2EC4B6",
+    "bloom_intensity": 0.28,
+    "chromatic_aberration": 0.004,
+    "bass_shake": 0.14
+  },
+  "default_components": {
+    "background": {
+      "mode": "artwork",
+      "blur_strength": 0.15,
+      "bass_zoom_strength": 0.30
+    },
+    "cover": {
+      "shape": "circle",
+      "rect": { "x": 0.055, "y": 0.24, "w": 0.26, "h": 0.462222 },
+      "show_border": true,
+      "glow_enabled": false
+    },
+    "spectrum": {
+      "style": "radial",
+      "rect": { "x": 0.38, "y": 0.54, "w": 0.54, "h": 0.34 },
+      "primary_color": "#F4A261",
+      "secondary_color": "#2EC4B6",
+      "sensitivity": 1.1
+    },
+    "text_overlay": {
+      "style": "artistic",
+      "rect": { "x": 0.36, "y": 0.14, "w": 0.58, "h": 0.34 },
+      "primary_color": "#FFF6EC",
+      "show_progress": false
+    },
+    "effects": {
+      "bloom_intensity": 0.28,
+      "floating_particles": false,
+      "bass_shake": 0.14,
+      "chromatic_aberration": 0.004
+    }
+  },
+  "assets": {
+    "fonts": {},
+    "vectors": {
+      "foreground_overlay": "assets/vectors/studio_frame.png"
+    },
+    "preview_thumbnail": null
+  },
+  "scene_contract": {
+    "camera": "HZ_Camera",
+    "backdrop": "HZ_Backdrop",
+    "hud_backplate": "HZ_HudBackplate",
+    "cover_art": "HZ_CoverArt",
+    "cover_glow": "HZ_CoverGlow",
+    "particles": "HZ_Particles",
+    "progress_fill": "HZ_ProgressFill",
+    "progress_head": "HZ_ProgressHead",
+    "compositor_hud_node": "HZ_Comp_HudForeground",
+    "compositor_timecode_node": "HZ_Comp_Timecode",
+    "compositor_bloom_node": "HZ_Comp_Bloom",
+    "compositor_streaks_node": "HZ_Comp_Streaks",
+    "compositor_post_glow_node": "HZ_Comp_PostGlow",
+    "compositor_shake_node": "HZ_Comp_CameraShake",
+    "compositor_lens_node": "HZ_Comp_LensDist"
+  }
+}

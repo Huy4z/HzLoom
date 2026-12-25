@@ -301,7 +301,7 @@ def run_ai_kickstart(
     if project.audio_overview is None:
         raise ValueError("Audio analysis must complete before running AI kickstart")
 
-    discovered = discover_templates(templates_root)
+    discovered = discover_templates(templates_root, strict=False)
     if not discovered:
         raise RuntimeError("No valid TemplatePacks found")
     packs: dict[str, TemplatePack] = {p.manifest.template_id: p for p in discovered}
@@ -317,8 +317,7 @@ def run_ai_kickstart(
             model=config.model or None,
             log_level="info",
             log_message=(
-                "未配置 LLM API Key，AI 起手已降级为确定性默认配置"
-                "（工作台纯手动功能 100% 可用）。"
+                "未配置 LLM API Key，AI 起手已降级为确定性默认配置（工作台纯手动功能 100% 可用）。"
             ),
         )
 
@@ -555,7 +554,7 @@ def run_ai_tune(
             changed_fields=[],
         )
 
-    discovered = discover_templates(templates_root)
+    discovered = discover_templates(templates_root, strict=False)
     packs: dict[str, TemplatePack] = {p.manifest.template_id: p for p in discovered}
 
     system_prompt, user_prompt = _build_tune_prompts(project, instruction, packs)

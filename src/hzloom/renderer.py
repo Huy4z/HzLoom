@@ -17,14 +17,13 @@ from hzloom.blender_env import (
     find_blender_executable,
     parse_gpu_probe_stdout,
 )
-from hzloom.hud import CyberHudAssets
 from hzloom.models import (
     AudioFeatures,
     GpuProbeResult,
     PreviewRenderConfig,
     TemplateManifest,
 )
-from hzloom.overlay import compute_cover_bounds, compute_progress_bar_rect
+from hzloom.overlay import OverlayAssets, compute_cover_bounds, compute_progress_bar_rect
 from hzloom.process_control import (
     DEFAULT_STALL_TIMEOUT_SEC,
     DEFAULT_TERMINATE_GRACE_SEC,
@@ -146,7 +145,7 @@ def _build_base_job_payload(
     mode: str,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     config: PreviewRenderConfig,
     pack: TemplatePack,
     components: VisualComponents,
@@ -288,7 +287,7 @@ def export_scene_blend(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     output_blend: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
@@ -343,7 +342,7 @@ def render_single_frame(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     output_png: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
@@ -407,7 +406,7 @@ def render_frame_sequence(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     frames_dir: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,

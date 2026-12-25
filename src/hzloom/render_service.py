@@ -110,7 +110,9 @@ class RenderService:
         env_signature_fn: EnvSignatureFn | None = None,
     ) -> None:
         self._store = store
-        self._runner: FullRenderRunner = runner or BlenderFullRenderRunner()
+        self._runner: FullRenderRunner = runner or BlenderFullRenderRunner(
+            templates_root=templates_root
+        )
         self._now_fn: Callable[[], datetime] = now_fn or utc_now
         self._gpu_queue: SharedGpuQueue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
         self._templates_root = templates_root

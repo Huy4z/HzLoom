@@ -12,7 +12,7 @@ from hzloom.cache_cleanup import DEFAULT_PREVIEW_RETENTION_DAYS
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.gpu_queue import SharedGpuQueue
 from hzloom.models import AudioFeatures, PreviewRenderConfig
-from hzloom.overlay import build_overlay_assets
+from hzloom.overlay import OverlayAssets, build_overlay_assets
 from hzloom.preview_cache import (
     PreviewKind as PreviewKind,
 )
@@ -80,6 +80,34 @@ __all__ = [
 class BlenderPreviewRunner:
     """Real Ubuntu Blender 5.x GPU + FFmpeg NVENC preview runner."""
 
+    def __init__(self, templates_root: str | Path | None = None) -> None:
+        self._templates_root = templates_root
+
+    def _prepare_preview_overlay(
+        self,
+        *,
+        work_dir: Path,
+        template_id: str,
+        audio_features_path: Path,
+        cfg: PreviewRenderConfig,
+        components: VisualComponents,
+    ) -> tuple[AudioFeatures, OverlayAssets]:
+        pack = load_template_pack(template_id, templates_root=self._templates_root)
+        features = AudioFeatures.model_validate_json(
+            audio_features_path.read_text(encoding="utf-8")
+        )
+        hud_assets = build_overlay_assets(
+            output_dir=work_dir / "hud",
+            metadata=features.metadata,
+            bpm=features.bpm,
+            config=cfg,
+            components=components,
+            layout=pack.manifest.layout,
+            custom_fonts=pack.resolved_fonts,
+            custom_vectors=pack.resolved_vectors,
+        )
+        return features, hud_assets
+
     def render_frame(
         self,
         *,
@@ -97,7 +125,6 @@ class BlenderPreviewRunner:
         custom_scene_blend: Path | None = None,
     ) -> None:
         del project_id, audio_path
-        pack = load_template_pack(template_id)
         features = AudioFeatures.model_validate_json(
             audio_features_path.read_text(encoding="utf-8")
         )
@@ -113,15 +140,12 @@ class BlenderPreviewRunner:
         )
         work_dir = Path(tempfile.mkdtemp(prefix="hzloom_frame_", dir=str(output_png.parent)))
         try:
-            hud_assets = build_overlay_assets(
-                output_dir=work_dir / "hud",
-                metadata=features.metadata,
-                bpm=features.bpm,
-                config=cfg,
+            features, hud_assets = self._prepare_preview_overlay(
+                work_dir=work_dir,
+                template_id=template_id,
+                audio_features_path=audio_features_path,
+                cfg=cfg,
                 components=components,
-                layout=pack.manifest.layout,
-                custom_fonts=pack.resolved_fonts,
-                custom_vectors=pack.resolved_vectors,
             )
             render_single_frame(
                 features=features,
@@ -132,6 +156,7 @@ class BlenderPreviewRunner:
                 components=components,
                 frame_time_sec=frame_time_sec,
                 custom_scene_blend=custom_scene_blend,
+                templates_root=self._templates_root,
             )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -155,10 +180,6 @@ class BlenderPreviewRunner:
         custom_scene_blend: Path | None = None,
     ) -> None:
         del project_id
-        pack = load_template_pack(template_id)
-        features = AudioFeatures.model_validate_json(
-            audio_features_path.read_text(encoding="utf-8")
-        )
         cfg = PreviewRenderConfig(
             template_id=template_id,
             width=width,
@@ -171,15 +192,12 @@ class BlenderPreviewRunner:
         )
         work_dir = Path(tempfile.mkdtemp(prefix="hzloom_clip_", dir=str(output_mp4.parent)))
         try:
-            hud_assets = build_overlay_assets(
-                output_dir=work_dir / "hud",
-                metadata=features.metadata,
-                bpm=features.bpm,
-                config=cfg,
+            features, hud_assets = self._prepare_preview_overlay(
+                work_dir=work_dir,
+                template_id=template_id,
+                audio_features_path=audio_features_path,
+                cfg=cfg,
                 components=components,
-                layout=pack.manifest.layout,
-                custom_fonts=pack.resolved_fonts,
-                custom_vectors=pack.resolved_vectors,
             )
             frames_dir = work_dir / "frames"
             render_frame_sequence(
@@ -190,6 +208,7 @@ class BlenderPreviewRunner:
                 config=cfg,
                 components=components,
                 custom_scene_blend=custom_scene_blend,
+                templates_root=self._templates_root,
             )
             encode_frames_nvenc(
                 frames_dir=frames_dir,
@@ -215,9 +234,10 @@ class PreviewService:
         now_fn: Callable[[], datetime] | None = None,
         retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
         sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+        templates_root: str | Path | None = None,
     ) -> None:
         self._store = store
-        self._runner: PreviewRunner = runner or BlenderPreviewRunner()
+        self._runner: PreviewRunner = runner or BlenderPreviewRunner(templates_root=templates_root)
         self._jobs = PreviewJobService(
             store=store,
             runner=self._runner,

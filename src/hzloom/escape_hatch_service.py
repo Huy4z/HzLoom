@@ -143,8 +143,9 @@ class _EscapeExecHooks:
 class BlenderEscapeHatchRunner:
     """Real Ubuntu Blender 5.x runner that assembles and saves a standalone scene.blend."""
 
-    def __init__(self) -> None:
+    def __init__(self, templates_root: str | Path | None = None) -> None:
         self._tls = threading.local()
+        self._templates_root = templates_root
 
     @contextmanager
     def execution_context(
@@ -187,7 +188,7 @@ class BlenderEscapeHatchRunner:
     ) -> None:
         del project_id, audio_path
         hooks = self._current_hooks()
-        pack = load_template_pack(template_id)
+        pack = load_template_pack(template_id, templates_root=self._templates_root)
         features = AudioFeatures.model_validate_json(
             audio_features_path.read_text(encoding="utf-8")
         )
@@ -225,6 +226,7 @@ class BlenderEscapeHatchRunner:
             stall_timeout_sec=hooks.stall_timeout_sec,
             terminate_grace_sec=hooks.terminate_grace_sec,
             on_process_started=hooks.on_process_started,
+            templates_root=self._templates_root,
         )
 
 
@@ -309,9 +311,12 @@ class EscapeHatchService:
         gpu_queue: SharedGpuQueue | None = None,
         sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
         now_fn: Callable[[], datetime] | None = None,
+        templates_root: str | Path | None = None,
     ) -> None:
         self._store = store
-        self._runner: EscapeHatchRunner = runner or BlenderEscapeHatchRunner()
+        self._runner: EscapeHatchRunner = runner or BlenderEscapeHatchRunner(
+            templates_root=templates_root
+        )
         self._launcher: BlenderLauncher = launcher or LocalBlenderLauncher()
         self._now_fn: Callable[[], datetime] = now_fn or utc_now
         self._gpu_queue: SharedGpuQueue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
