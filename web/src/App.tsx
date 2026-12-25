@@ -15,6 +15,8 @@ import {
   type LlmTestResult,
   type PreviewArtifactResponse,
   type ProjectApiClient,
+  type ProjectCacheCleanupInput,
+  type ProjectCacheSummaryResponse,
   type PublishingNotesResponse,
   type RenderJobResponse,
   type RerunStepName,
@@ -86,6 +88,9 @@ export function App({ api }: AppProps) {
   const [escapeHatchNotice, setEscapeHatchNotice] = useState<string | null>(
     null,
   );
+  const [cacheSummary, setCacheSummary] =
+    useState<ProjectCacheSummaryResponse | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
 
   const selectSeqRef = useRef(0);
   const activeProjectIdRef = useRef<string | null>(null);
@@ -199,6 +204,56 @@ export function App({ api }: AppProps) {
       cancelled = true;
     };
   }, [client, activeProject?.project_id, activeProject?.version]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pid = activeProject?.project_id;
+    if (!pid || !client.getProjectCacheSummary) {
+      setCacheSummary(null);
+      setCacheNotice(null);
+      return;
+    }
+    void client
+      .getProjectCacheSummary(pid)
+      .then((res) => {
+        if (!cancelled) setCacheSummary(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCacheSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    client,
+    activeProject?.project_id,
+    activeProject?.version,
+    activeProject?.render_state?.status,
+  ]);
+
+  const handleCleanupCache = useCallback(
+    async (
+      projectId: string,
+      input: ProjectCacheCleanupInput,
+    ): Promise<void> => {
+      if (!client.cleanupProjectCache) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await client.cleanupProjectCache(projectId, input);
+        setCacheNotice(res.warning ?? res.message);
+        if (client.getProjectCacheSummary) {
+          const nextSummary = await client.getProjectCacheSummary(projectId);
+          setCacheSummary(nextSummary);
+        }
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
 
   const handleRefreshEscapeHatch = useCallback(
     async (projectId: string): Promise<void> => {
@@ -886,6 +941,11 @@ export function App({ api }: AppProps) {
               client.cancelFullRender ? handleCancelFullRender : undefined
             }
             onRerunStep={client.rerunStep ? handleRerunStep : undefined}
+            cacheSummary={cacheSummary}
+            cacheNotice={cacheNotice}
+            onCleanupCache={
+              client.cleanupProjectCache ? handleCleanupCache : undefined
+            }
             escapeHatchStatus={escapeHatchStatus}
             escapeHatchNotice={escapeHatchNotice}
             onRefreshEscapeHatch={

@@ -20,6 +20,8 @@ import {
   type FullRenderInput,
   type NormalizedRect,
   type PreviewArtifactResponse,
+  type ProjectCacheCleanupInput,
+  type ProjectCacheSummaryResponse,
   type RerunStepName,
   type SongProject,
   type StepRerunInput,
@@ -96,6 +98,12 @@ interface ProjectWorkspaceProps {
     step: RerunStepName,
     input?: StepRerunInput,
   ) => Promise<void>;
+  cacheSummary?: ProjectCacheSummaryResponse | null;
+  cacheNotice?: string | null;
+  onCleanupCache?: (
+    projectId: string,
+    input: ProjectCacheCleanupInput,
+  ) => Promise<void>;
   escapeHatchStatus?: EscapeHatchStatusResponse | null;
   escapeHatchNotice?: string | null;
   onRefreshEscapeHatch?: (projectId: string) => Promise<void>;
@@ -129,6 +137,9 @@ export function ProjectWorkspace({
   onStartFullRender,
   onCancelFullRender,
   onRerunStep,
+  cacheSummary,
+  cacheNotice,
+  onCleanupCache,
   escapeHatchStatus,
   escapeHatchNotice,
   onRefreshEscapeHatch,
@@ -593,6 +604,15 @@ export function ProjectWorkspace({
           </div>
         </div>
 
+        {confirmingDelete && (
+          <div className="alert alert--reminder" role="status">
+            <span>
+              确认删除该工程？若曾在外部手动打开过 Blender 编辑该工程的
+              scene.blend，请先在外部关闭相关场景后再删除。
+            </span>
+          </div>
+        )}
+
         {project.needs_cover_reminder && (
           <div className="alert alert--reminder" role="status">
             <span>
@@ -962,6 +982,13 @@ export function ProjectWorkspace({
             onRerunStep
               ? onRerunStep(project.project_id, step, input)
               : Promise.resolve()
+          }
+          cacheSummary={cacheSummary}
+          cacheNotice={cacheNotice}
+          onCleanupCache={
+            onCleanupCache
+              ? (input) => onCleanupCache(project.project_id, input)
+              : undefined
           }
         />
       )}

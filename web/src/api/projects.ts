@@ -470,6 +470,37 @@ export interface UploadAssetsInput {
   autoAnalyze?: boolean;
 }
 
+export interface ProjectCacheSummaryResponse {
+  project_id: string;
+  current_previews: string[];
+  total_preview_count: number;
+  expired_preview_count: number;
+  preview_bytes: number;
+  resumable_frame_count: number;
+  resumable_frames_bytes: number;
+  has_resumable_frames: boolean;
+  clear_frames_warning: string | null;
+  preserved_artifacts_note: string;
+}
+
+export interface ProjectCacheCleanupInput {
+  clear_expired_previews?: boolean;
+  clear_unused_previews?: boolean;
+  clear_resumable_frames?: boolean;
+  confirm_lose_resume?: boolean;
+}
+
+export interface ProjectCacheCleanupResponse {
+  project_id: string;
+  removed_previews: string[];
+  kept_current_previews: string[];
+  removed_frame_count: number;
+  freed_bytes: number;
+  requires_rerender: boolean;
+  warning: string | null;
+  message: string;
+}
+
 export interface ProjectApiClient {
   listTemplates?: () => Promise<TemplateListResponse>;
   listProjects: (params?: ListProjectsParams) => Promise<ProjectListResponse>;
@@ -534,6 +565,13 @@ export interface ProjectApiClient {
     projectId: string,
     confirm: boolean,
   ) => Promise<EscapeHatchStatusResponse>;
+  getProjectCacheSummary?: (
+    projectId: string,
+  ) => Promise<ProjectCacheSummaryResponse>;
+  cleanupProjectCache?: (
+    projectId: string,
+    input?: ProjectCacheCleanupInput,
+  ) => Promise<ProjectCacheCleanupResponse>;
 }
 
 export function formatApiErrorDetail(detail: unknown): string | null {
@@ -556,6 +594,19 @@ export function formatApiErrorDetail(detail: unknown): string | null {
     }
   }
   return null;
+}
+
+export class ProjectInUseError extends Error {
+  readonly status = 409;
+  readonly projectId: string;
+  readonly occupancies: string[];
+
+  constructor(message: string, projectId: string, occupancies: string[]) {
+    super(message);
+    this.name = "ProjectInUseError";
+    this.projectId = projectId;
+    this.occupancies = occupancies;
+  }
 }
 
 export class ProjectEditConflictError extends Error {
@@ -605,6 +656,8 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       const body = (await response.json()) as {
         detail?: unknown;
         code?: unknown;
+        project_id?: unknown;
+        occupancies?: unknown;
         expected_edit_version?: unknown;
         current_edit_version?: unknown;
         latest_project?: SongProject;
@@ -615,6 +668,15 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       const parsed = formatApiErrorDetail(body.detail);
       if (parsed) {
         message = parsed;
+      }
+      if (response.status === 409 && body.code === "project_in_use") {
+        const occupancies = Array.isArray(body.occupancies)
+          ? body.occupancies.filter(
+              (item): item is string => typeof item === "string",
+            )
+          : [];
+        const pid = typeof body.project_id === "string" ? body.project_id : "";
+        throw new ProjectInUseError(message, pid, occupancies);
       }
       if (
         response.status === 409 &&
@@ -646,6 +708,7 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       }
     } catch (err) {
       if (
+        err instanceof ProjectInUseError ||
         err instanceof ProjectEditConflictError ||
         err instanceof NotesEditConflictError
       ) {
@@ -937,6 +1000,25 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         },
       );
       return parseJsonOrThrow<EscapeHatchStatusResponse>(res);
+    },
+
+    async getProjectCacheSummary(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/cache`),
+      );
+      return parseJsonOrThrow<ProjectCacheSummaryResponse>(res);
+    },
+
+    async cleanupProjectCache(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/cache/cleanup`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<ProjectCacheCleanupResponse>(res);
     },
   };
 }

@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile, status
+from fastapi import FastAPI, File, Form, Query, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
 
-from hzloom.asset_publishing import AssetConflictError
+from hzloom.api_errors import register_exception_handlers
+from hzloom.cache_cleanup import (
+    DEFAULT_PREVIEW_RETENTION_DAYS,
+    CacheCleanupService,
+    register_cache_routes,
+)
 from hzloom.escape_hatch_service import (
     BlenderLauncher,
-    EscapeHatchConflictError,
     EscapeHatchExportRequest,
     EscapeHatchOpenResponse,
     EscapeHatchReassembleRequest,
@@ -32,13 +37,12 @@ from hzloom.llm_gateway import (
     UpdateLlmConfigRequest,
 )
 from hzloom.llm_settings import FilesystemLlmSettingsStore
-from hzloom.media_assets import MediaValidationError
+from hzloom.media_streaming import register_media_routes
 from hzloom.models import AudioFeatures
 from hzloom.preview_service import (
     ClipPreviewRequest,
     FramePreviewRequest,
     PreviewArtifactResponse,
-    PreviewRenderError,
     PreviewRunner,
     PreviewService,
 )
@@ -57,26 +61,14 @@ from hzloom.project_models import (
     UpdatePublishingNotesRequest,
 )
 from hzloom.project_service import (
-    AssetKind,
-    AssetNotFoundError,
-    AudioAnalysisError,
     AudioAnalyzer,
     ProjectService,
     UploadedPayload,
 )
-from hzloom.project_store import (
-    AssetInUseError,
-    FilesystemProjectStore,
-    InvalidProjectPathError,
-    NotesEditConflictError,
-    ProjectEditConflictError,
-    ProjectNotFoundError,
-    ProjectStore,
-)
+from hzloom.project_store import FilesystemProjectStore, ProjectStore
 from hzloom.render_service import (
     FullRenderRequest,
     FullRenderRunner,
-    RenderConflictError,
     RenderJobResponse,
     RenderService,
     RerunStepName,
@@ -107,80 +99,6 @@ def _default_config_dir() -> Path:
     return Path.cwd() / ".hzloom"
 
 
-def _register_conflict_handlers(app: FastAPI) -> None:
-    @app.exception_handler(RenderConflictError)
-    @app.exception_handler(EscapeHatchConflictError)
-    @app.exception_handler(AssetInUseError)
-    @app.exception_handler(AssetConflictError)
-    async def _handle_conflict(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
-
-    @app.exception_handler(ProjectEditConflictError)
-    async def _handle_project_conflict(
-        _request: Request, exc: ProjectEditConflictError
-    ) -> JSONResponse:
-        latest = ProjectDetailResponse.from_project(exc.current_project).model_dump(mode="json")
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={
-                "detail": str(exc),
-                "code": "project_edit_conflict",
-                "expected_edit_version": exc.expected_edit_version,
-                "current_edit_version": exc.current_project.edit_version,
-                "latest_project": latest,
-            },
-        )
-
-    @app.exception_handler(NotesEditConflictError)
-    async def _handle_notes_conflict(
-        _request: Request, exc: NotesEditConflictError
-    ) -> JSONResponse:
-        latest = PublishingNotesResponse(
-            content=exc.current_content,
-            notes_relpath=exc.notes_relpath,
-            notes_version=exc.current_notes_version,
-            updated_at=exc.updated_at,
-        ).model_dump(mode="json")
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={
-                "detail": str(exc),
-                "code": "notes_edit_conflict",
-                "expected_notes_version": exc.expected_notes_version,
-                "current_notes_version": exc.current_notes_version,
-                "latest_notes": latest,
-            },
-        )
-
-
-def _register_exception_handlers(app: FastAPI) -> None:
-    @app.exception_handler(ProjectNotFoundError)
-    @app.exception_handler(InvalidProjectPathError)
-    @app.exception_handler(AssetNotFoundError)
-    async def _handle_not_found(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
-
-    @app.exception_handler(MediaValidationError)
-    async def _handle_bad_request(_request: Request, exc: MediaValidationError) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
-
-    @app.exception_handler(AudioAnalysisError)
-    async def _handle_analysis_error(_request: Request, exc: AudioAnalysisError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"detail": str(exc)},
-        )
-
-    @app.exception_handler(PreviewRenderError)
-    async def _handle_preview_error(_request: Request, exc: PreviewRenderError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"detail": str(exc)},
-        )
-
-    _register_conflict_handlers(app)
-
-
 def create_app(
     *,
     store: ProjectStore | None = None,
@@ -192,6 +110,8 @@ def create_app(
     llm_settings_store: FilesystemLlmSettingsStore | None = None,
     llm_gateway: LlmGateway | None = None,
     templates_root: str | Path | None = None,
+    now_fn: Callable[[], datetime] | None = None,
+    preview_retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
@@ -204,7 +124,17 @@ def create_app(
         llm_gateway=resolved_llm_gateway,
         templates_root=templates_root,
     )
-    preview_service = PreviewService(store=resolved_store, runner=preview_runner)
+    preview_service = PreviewService(
+        store=resolved_store,
+        runner=preview_runner,
+        now_fn=now_fn,
+        retention_days=preview_retention_days,
+    )
+    cache_service = CacheCleanupService(
+        store=resolved_store,
+        now_fn=now_fn,
+        retention_days=preview_retention_days,
+    )
     render_service = RenderService(store=resolved_store, runner=render_runner)
     escape_hatch_service = EscapeHatchService(
         store=resolved_store,
@@ -230,7 +160,9 @@ def create_app(
         allow_headers=["*"],
     )
 
-    _register_exception_handlers(app)
+    register_exception_handlers(app)
+    register_media_routes(app, resolved_store)
+    register_cache_routes(app, cache_service)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -354,16 +286,6 @@ def create_app(
     def get_audio_features(project_id: str) -> AudioFeatures:
         return service.get_audio_features(project_id)
 
-    @app.get("/api/projects/{project_id}/files/{asset_kind}")
-    def get_asset_file(project_id: str, asset_kind: AssetKind) -> FileResponse:
-        path, media_type = service.resolve_asset_file(project_id, asset_kind)
-        return FileResponse(
-            path=path,
-            media_type=media_type,
-            filename=path.name,
-            content_disposition_type="inline",
-        )
-
     @app.post(
         "/api/projects/{project_id}/preview/frame",
         response_model=PreviewArtifactResponse,
@@ -390,16 +312,6 @@ def create_app(
             preview_service.render_clip_preview,
             project_id,
             payload,
-        )
-
-    @app.get("/api/projects/{project_id}/previews/{filename}")
-    def get_preview_file(project_id: str, filename: str) -> FileResponse:
-        path, media_type = preview_service.resolve_preview_file(project_id, filename)
-        return FileResponse(
-            path=path,
-            media_type=media_type,
-            filename=path.name,
-            content_disposition_type="inline",
         )
 
     @app.post(
@@ -497,16 +409,6 @@ def create_app(
             status="running",
             message="已启动仅重编码 MP4 任务",
             render_job=job,
-        )
-
-    @app.get("/api/projects/{project_id}/output/{filename}")
-    def get_output_file(project_id: str, filename: str) -> FileResponse:
-        path, media_type = render_service.resolve_output_file(project_id, filename)
-        return FileResponse(
-            path=path,
-            media_type=media_type,
-            filename=path.name,
-            content_disposition_type="inline",
         )
 
     @app.get(

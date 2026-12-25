@@ -196,6 +196,29 @@ class RenderState(BaseModel):
     finished_at: datetime | None = None
 
 
+class PublishedPreviewRecord(BaseModel):
+    """Explicitly published TruePreview artifact eligible for public HTTP serving."""
+
+    kind: Literal["frame", "clip"]
+    cache_key: str
+    filename: str
+    relpath: str
+    media_type: Literal["image/png", "video/mp4"]
+    created_at: datetime = Field(default_factory=utc_now)
+    last_accessed_at: datetime | None = None
+
+
+class PublishedOutputRecord(BaseModel):
+    """Explicitly published final MP4 output eligible for public HTTP serving."""
+
+    job_id: str | None = None
+    preset: RenderPresetId | None = None
+    filename: str
+    relpath: str
+    media_type: Literal["video/mp4"] = "video/mp4"
+    published_at: datetime = Field(default_factory=utc_now)
+
+
 class AiTuneSnapshot(BaseModel):
     """Pre-tune project parameter snapshot enabling one-click undo of the last AI tune."""
 
@@ -249,6 +272,10 @@ class SongProject(BaseModel):
     pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
     escape_hatch: EscapeHatchState = Field(default_factory=EscapeHatchState)
     render_state: RenderState = Field(default_factory=RenderState)
+    published_previews: list[PublishedPreviewRecord] = Field(default_factory=list)
+    current_frame_preview: str | None = None
+    current_clip_preview: str | None = None
+    published_outputs: list[PublishedOutputRecord] = Field(default_factory=list)
     last_ai_tune_snapshot: AiTuneSnapshot | None = None
     notes_relpath: str = "notes.md"
 

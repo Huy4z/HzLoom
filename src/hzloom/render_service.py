@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
+import os
 import secrets
 import shutil
 import tempfile
@@ -23,7 +21,7 @@ from hzloom.asset_leases import (
 )
 from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
-from hzloom.media_assets import MediaValidationError, guess_media_type
+from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
 from hzloom.overlay import build_overlay_assets
 from hzloom.project_models import (
@@ -35,44 +33,29 @@ from hzloom.project_models import (
     SongProject,
     utc_now,
 )
-from hzloom.project_service import AssetNotFoundError
+from hzloom.project_occupancy import OccupancyHandle
 from hzloom.project_store import ProjectStore
+from hzloom.published_artifacts import (
+    open_published_output,
+    record_published_output,
+    staged_output_path,
+)
+from hzloom.render_artifacts import (
+    RENDER_PRESETS as RENDER_PRESETS,
+)
+from hzloom.render_artifacts import (
+    compute_render_fingerprint as compute_render_fingerprint,
+)
+from hzloom.render_artifacts import (
+    is_valid_png_frame as is_valid_png_frame,
+)
+from hzloom.render_artifacts import (
+    validate_encode_only_frames,
+)
 from hzloom.renderer import load_template_pack, render_frame_sequence
 from hzloom.visual_components import VisualComponents
 
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_PNG_IEND_TRAILER = b"\x00\x00\x00\x00IEND\xaeB`\x82"
-_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-
 RerunStepName = Literal["analyze", "ai_kickstart", "preview", "render", "encode"]
-
-RENDER_PRESETS: dict[RenderPresetId, tuple[int, int, int, str]] = {
-    "1080p60": (1920, 1080, 60, "1080p 60fps（标准高刷 16:9）"),
-    "1080p30": (1920, 1080, 30, "1080p 30fps（快速档 16:9）"),
-    "2k60": (2560, 1440, 60, "2K 60fps（高清 16:9）"),
-    "2k30": (2560, 1440, 30, "2K 30fps（高清 16:9）"),
-    "4k60": (3840, 2160, 60, "4K 60fps（超清 16:9）"),
-    "4k30": (3840, 2160, 30, "4K 30fps（超清 16:9）"),
-}
-
-
-def is_valid_png_frame(path: Path) -> bool:
-    """Return True if path is a complete, non-truncated PNG file with valid signature and IEND."""
-    if not path.is_file():
-        return False
-    try:
-        size = path.stat().st_size
-        if size < 64:
-            return False
-        with path.open("rb") as fh:
-            header = fh.read(8)
-            if header != _PNG_SIGNATURE:
-                return False
-            fh.seek(-12, 2)
-            trailer = fh.read(12)
-            return trailer == _PNG_IEND_TRAILER
-    except OSError:
-        return False
 
 
 class RenderConflictError(RuntimeError):
@@ -258,59 +241,13 @@ class BlenderFullRenderRunner:
         )
 
 
-def _file_content_fingerprint(path: Path | None) -> str:
-    if path is None or not path.is_file():
-        return "none"
-    stat = path.stat()
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            digest.update(chunk)
-    return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}:{digest.hexdigest()[:16]}"
-
-
-def compute_render_fingerprint(
-    *,
-    preset: RenderPresetId,
-    width: int,
-    height: int,
-    fps: int,
-    project: SongProject,
-    audio_path: Path,
-    cover_path: Path | None,
-    background_path: Path | None,
-    custom_scene_blend: Path | None,
-) -> str:
-    """Compute a deterministic fingerprint of all inputs affecting rendered PNG frames."""
-    payload = {
-        "preset": preset,
-        "width": width,
-        "height": height,
-        "fps": fps,
-        "template_id": project.template_id,
-        "visual_components": project.visual_components.model_dump(mode="json"),
-        "track": {
-            "title": project.track.title,
-            "artist": project.track.artist,
-            "genre": project.track.genre,
-        },
-        "assets": {
-            "audio": _file_content_fingerprint(audio_path),
-            "cover": _file_content_fingerprint(cover_path),
-            "background": _file_content_fingerprint(background_path),
-            "custom_scene_blend": _file_content_fingerprint(custom_scene_blend),
-        },
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
-
-
 @dataclass
 class _ActiveRenderJob:
     job_id: str
     cancel_event: threading.Event
     thread: threading.Thread
     lease: FileLeaseHandle
+    occupancy: OccupancyHandle
 
 
 class RenderService:
@@ -329,23 +266,38 @@ class RenderService:
 
     def _acquire_render_inputs(
         self, project_id: str, job_id: str, custom_scene_blend: Path | None
-    ) -> tuple[ResolvedProjectInputs, float]:
-        inputs = acquire_analyzed_project_inputs(
-            self._store,
+    ) -> tuple[ResolvedProjectInputs, float, threading.Event, OccupancyHandle]:
+        cancel_event = threading.Event()
+        occupancy = self._store.acquire_project_occupancy(
             project_id,
+            kind="render",
             holder=f"全片渲染任务 {job_id}",
-            audio_missing_msg="Upload an audio file before starting full render",
-            features_missing_msg="Run audio analysis before starting full render",
-            files_missing_msg="Required audio or analysis file is missing on disk",
-            custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
+            holder_fn=lambda: (
+                f"全片渲染取消中（任务 {job_id} 等待进程退出）"
+                if cancel_event.is_set()
+                else f"全片渲染任务 {job_id}"
+            ),
         )
+        try:
+            inputs = acquire_analyzed_project_inputs(
+                self._store,
+                project_id,
+                holder=f"全片渲染任务 {job_id}",
+                audio_missing_msg="Upload an audio file before starting full render",
+                features_missing_msg="Run audio analysis before starting full render",
+                files_missing_msg="Required audio or analysis file is missing on disk",
+                custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
+            )
+        except Exception:
+            occupancy.release()
+            raise
         project = inputs.project
         duration_sec = (
             project.audio_overview.duration_sec
             if project.audio_overview is not None
             else (project.track.duration_sec or 5.0)
         )
-        return inputs, float(duration_sec)
+        return inputs, float(duration_sec), cancel_event, occupancy
 
     def _append_log_and_update(
         self,
@@ -356,21 +308,32 @@ class RenderService:
         project_status: Literal["rendered"] | None = None,
         log_level: Literal["info", "warning", "error"] | None = None,
         log_message: str | None = None,
+        published_output: tuple[str, RenderPresetId, str] | None = None,
     ) -> SongProject:
         def _apply(latest: SongProject) -> SongProject:
+            base = (
+                record_published_output(
+                    latest,
+                    job_id=published_output[0],
+                    preset=published_output[1],
+                    filename=published_output[2],
+                )
+                if published_output is not None
+                else latest
+            )
             updates: dict[str, object] = {}
             if render_state is not None:
                 updates["render_state"] = render_state
             if render_step is not None:
-                updates["steps"] = latest.steps.model_copy(update={"render": render_step})
+                updates["steps"] = base.steps.model_copy(update={"render": render_step})
             if project_status is not None:
                 updates["status"] = project_status
             if log_message is not None:
                 entry = PipelineLogEntry(
                     step="render", level=log_level or "info", message=log_message[:950]
                 )
-                updates["pipeline_logs"] = [*latest.pipeline_logs, entry][-80:]
-            return latest.model_copy(update=updates)
+                updates["pipeline_logs"] = [*base.pipeline_logs, entry][-80:]
+            return base.model_copy(update=updates)
 
         with self._lock:
             return self._store.update(project_id, _apply, bump_edit_version=False)
@@ -403,13 +366,14 @@ class RenderService:
     def _release_job(self, project_id: str, job_id: str) -> None:
         with self._lock:
             active = self._active_jobs.get(project_id)
-            lease = (
-                self._active_jobs.pop(project_id).lease
+            popped = (
+                self._active_jobs.pop(project_id)
                 if active is not None and active.job_id == job_id
                 else None
             )
-        if lease is not None:
-            lease.release()
+        if popped is not None:
+            popped.lease.release()
+            popped.occupancy.release()
 
     def start_render(
         self,
@@ -419,7 +383,9 @@ class RenderService:
         request = req or FullRenderRequest()
         job_id = f"render-{secrets.token_hex(4)}"
         custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
-        inputs, duration_sec = self._acquire_render_inputs(project_id, job_id, custom_scene_blend)
+        inputs, duration_sec, cancel_event, occupancy = self._acquire_render_inputs(
+            project_id, job_id, custom_scene_blend
+        )
         project = inputs.project
         try:
             preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
@@ -444,23 +410,13 @@ class RenderService:
             output_relpath = f"output/{output_filename}"
             output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
             if request.encode_only:
-                missing = [
-                    i
-                    for i in range(1, total_frames + 1)
-                    if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png")
-                ]
-                if missing:
-                    raise MediaValidationError(
-                        f"Cannot re-encode: missing {len(missing)} valid PNG frames "
-                        f"in {frames_relpath}"
-                    )
+                validate_encode_only_frames(frames_dir, frames_relpath, total_frames)
             with self._lock:
                 existing = self._active_jobs.get(project_id)
                 if existing is not None and existing.thread.is_alive():
                     raise RenderConflictError(
                         f"A render job ({existing.job_id}) is already running for {project_id}"
                     )
-                cancel_event = threading.Event()
                 initial_state = RenderState(
                     job_id=job_id,
                     status="queued",
@@ -531,7 +487,7 @@ class RenderService:
                     name=f"hzloom-render-{project_id}",
                 )
                 self._active_jobs[project_id] = _ActiveRenderJob(
-                    job_id, cancel_event, worker, inputs.lease
+                    job_id, cancel_event, worker, inputs.lease, occupancy
                 )
                 try:
                     worker.start()
@@ -540,6 +496,7 @@ class RenderService:
                     raise
         except Exception:
             inputs.lease.release()
+            occupancy.release()
             raise
         return self._build_response(saved)
 
@@ -661,10 +618,11 @@ class RenderService:
                 log_message="开始 FFmpeg NVENC 封装（BT.709 + 原曲 AAC 音频）",
             )
 
-            self._runner.encode_mp4(
+            self._encode_and_publish_mp4(
                 frames_dir=frames_dir,
                 audio_path=audio_path,
                 output_mp4=output_mp4,
+                job_id=job_id,
                 fps=current.fps,
                 duration_sec=duration_sec,
                 cancel_event=cancel_event,
@@ -689,6 +647,7 @@ class RenderService:
                 project_status="rendered",
                 log_level="info",
                 log_message=f"全片 MP4 导出成功：{output_relpath}",
+                published_output=(job_id, current.preset, output_filename),
             )
         except InterruptedError:
             current = current.model_copy(
@@ -736,10 +695,38 @@ class RenderService:
                 active.cancel_event.set()
         return self._build_response(project)
 
+    def _encode_and_publish_mp4(
+        self,
+        *,
+        frames_dir: Path,
+        audio_path: Path,
+        output_mp4: Path,
+        job_id: str,
+        fps: int,
+        duration_sec: float,
+        cancel_event: threading.Event,
+    ) -> None:
+        staged_mp4 = staged_output_path(output_mp4, job_id)
+        output_mp4.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._runner.encode_mp4(
+                frames_dir=frames_dir,
+                audio_path=audio_path,
+                output_mp4=staged_mp4,
+                fps=fps,
+                duration_sec=duration_sec,
+                cancel_event=cancel_event,
+            )
+            if cancel_event.is_set():
+                raise InterruptedError("Render cancelled before publishing MP4")
+            os.replace(staged_mp4, output_mp4)
+        except Exception:
+            staged_mp4.unlink(missing_ok=True)
+            raise
+
     def resolve_output_file(self, project_id: str, filename: str) -> tuple[Path, str]:
-        if not _SAFE_FILENAME_RE.fullmatch(filename):
-            raise AssetNotFoundError(f"Invalid output filename: {filename!r}")
-        path = self._store.resolve_asset_path(project_id, f"output/{filename}")
-        if not path.is_file():
-            raise AssetNotFoundError(f"Output file not found: {filename}")
-        return path, guess_media_type(path)
+        media = open_published_output(self._store, project_id, filename)
+        try:
+            return media.path, media.media_type
+        finally:
+            media.lease.release()

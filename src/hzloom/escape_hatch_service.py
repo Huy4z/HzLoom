@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -93,6 +95,15 @@ class EscapeHatchRunner(Protocol):
     ) -> None: ...
 
 
+@dataclass(frozen=True)
+class TrackedBlenderLaunch:
+    """Result of launching a tracked local Blender GUI session."""
+
+    message: str
+    pid: int | None = None
+    is_alive: Callable[[], bool] | None = None
+
+
 class BlenderLauncher(Protocol):
     """External boundary for launching local Blender GUI on scene.blend."""
 
@@ -157,17 +168,61 @@ class BlenderEscapeHatchRunner:
 class LocalBlenderLauncher:
     """Launch local Blender GUI detached on the exported scene.blend."""
 
-    def open_blend(self, blend_path: Path) -> str:
+    def launch_session(self, blend_path: Path) -> TrackedBlenderLaunch:
         blender_exe = find_blender_executable()
         env = build_nvidia_gpu_env()
-        subprocess.Popen(
+        proc = subprocess.Popen(
             [blender_exe, str(blend_path.resolve())],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        return f"已在本地 Blender 中打开 {blend_path.name}"
+        return TrackedBlenderLaunch(
+            message=f"已在本地 Blender 中打开 {blend_path.name}",
+            pid=proc.pid,
+            is_alive=lambda: proc.poll() is None,
+        )
+
+    def open_blend(self, blend_path: Path) -> str:
+        return self.launch_session(blend_path).message
+
+
+def _stat_and_hash_scene(blend_path: Path) -> tuple[int, str] | None:
+    try:
+        return blend_path.stat().st_mtime_ns, compute_file_sha256(blend_path)
+    except FileNotFoundError:
+        return None
+
+
+def _build_detected_state(
+    eh: EscapeHatchState, *, relpath: str, mtime_ns: int, current_sha: str
+) -> tuple[EscapeHatchState, bool] | None:
+    is_modified = eh.is_custom_edited or (
+        eh.exported_sha256 is not None and current_sha != eh.exported_sha256
+    )
+    changed = (
+        eh.scene_blend_relpath != relpath
+        or is_modified != eh.is_custom_edited
+        or eh.last_detected_sha256 != current_sha
+        or eh.last_detected_mtime_ns != mtime_ns
+    )
+    if not changed:
+        return None
+    newly_detected = is_modified and not eh.is_custom_edited
+    next_eh = eh.model_copy(
+        update={
+            "scene_blend_relpath": relpath,
+            "is_custom_edited": is_modified,
+            "use_custom_scene_for_render": True
+            if newly_detected
+            else eh.use_custom_scene_for_render,
+            "last_detected_sha256": current_sha,
+            "last_detected_mtime_ns": mtime_ns,
+            "last_detected_at": utc_now(),
+        }
+    )
+    return next_eh, newly_detected
 
 
 def _build_exported_state(output_blend: Path) -> EscapeHatchState:
@@ -230,33 +285,17 @@ class EscapeHatchService:
         if not blend_path.is_file():
             return project, None
 
-        stat = blend_path.stat()
-        current_sha = compute_file_sha256(blend_path)
-        is_modified = eh.is_custom_edited or (
-            eh.exported_sha256 is not None and current_sha != eh.exported_sha256
+        measured = _stat_and_hash_scene(blend_path)
+        if measured is None:
+            self._store.get(project_id)
+            return project, None
+        mtime_ns, current_sha = measured
+        detected = _build_detected_state(
+            eh, relpath=relpath, mtime_ns=mtime_ns, current_sha=current_sha
         )
-        changed = (
-            eh.scene_blend_relpath != relpath
-            or is_modified != eh.is_custom_edited
-            or eh.last_detected_sha256 != current_sha
-            or eh.last_detected_mtime_ns != stat.st_mtime_ns
-        )
-        if not changed:
+        if detected is None:
             return project, blend_path
-
-        newly_detected = is_modified and not eh.is_custom_edited
-        next_eh = eh.model_copy(
-            update={
-                "scene_blend_relpath": relpath,
-                "is_custom_edited": is_modified,
-                "use_custom_scene_for_render": True
-                if newly_detected
-                else eh.use_custom_scene_for_render,
-                "last_detected_sha256": current_sha,
-                "last_detected_mtime_ns": stat.st_mtime_ns,
-                "last_detected_at": utc_now(),
-            }
-        )
+        next_eh, newly_detected = detected
         detected_log = (
             PipelineLogEntry(
                 step="escape_hatch",
@@ -387,10 +426,33 @@ class EscapeHatchService:
         return self.export_scene(project_id, force_reassemble=True)
 
     def open_in_blender(self, project_id: str) -> EscapeHatchOpenResponse:
-        _, blend_path = self.sync_custom_edit_state(project_id)
-        if blend_path is None or not blend_path.is_file():
-            raise MediaValidationError("尚未导出 scene.blend，请先一键导出独立 Blender 工程")
-        msg = self._launcher.open_blend(blend_path)
+        with self._store.acquire_project_occupancy(
+            project_id, kind="blender_launch", holder="启动本地 Blender"
+        ):
+            _, blend_path = self.sync_custom_edit_state(project_id)
+            if blend_path is None or not blend_path.is_file():
+                raise MediaValidationError("尚未导出 scene.blend，请先一键导出独立 Blender 工程")
+            launch_fn = getattr(self._launcher, "launch_session", None)
+            if callable(launch_fn):
+                launch = launch_fn(blend_path)
+                msg = launch.message
+                if launch.pid is not None:
+                    self._store.register_tracked_process(
+                        project_id,
+                        pid=launch.pid,
+                        kind="blender_session",
+                        holder="Blender 本地编辑会话",
+                        is_alive_override=launch.is_alive,
+                    )
+                elif launch.is_alive is not None:
+                    self._store.acquire_project_occupancy(
+                        project_id,
+                        kind="blender_session",
+                        holder="Blender 本地编辑会话",
+                        is_alive=launch.is_alive,
+                    )
+            else:
+                msg = self._launcher.open_blend(blend_path)
         return EscapeHatchOpenResponse(
             project_id=project_id,
             opened=True,
