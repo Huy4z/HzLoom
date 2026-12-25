@@ -30,6 +30,7 @@ from hzloom.process_control import (
     DEFAULT_TERMINATE_GRACE_SEC,
     run_monitored_subprocess,
 )
+from hzloom.render_artifacts import is_valid_png_frame
 from hzloom.template_registry import (
     TemplatePack,
     discover_templates,
@@ -382,12 +383,15 @@ def render_single_frame(
 
 def _verify_rendered_sequence(frames_dir: Path, config: PreviewRenderConfig) -> list[Path]:
     total_frames = max(1, int(round(config.duration_sec * config.fps)))
+    expected_size = (config.width, config.height)
     frames = [frames_dir / f"frame_{i + 1:05d}.png" for i in range(total_frames)]
-    missing = [str(f) for f in frames if not f.is_file()]
+    missing = [str(f) for f in frames if not is_valid_png_frame(f, expected_size=expected_size)]
     if missing:
-        raise RuntimeError(f"Missing {len(missing)} rendered frames, first missing: {missing[0]}")
+        raise RuntimeError(
+            f"Missing or invalid {len(missing)} rendered frames, first: {missing[0]}"
+        )
     for sample_frame in (frames[0], frames[len(frames) // 2], frames[-1]):
-        verify_frame_not_blank(sample_frame, (config.width, config.height))
+        verify_frame_not_blank(sample_frame, expected_size)
     return frames
 
 

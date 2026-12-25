@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from PIL import Image, UnidentifiedImageError
+
 from hzloom.media_assets import MediaValidationError
 from hzloom.project_models import RenderPresetId, SongProject
 
@@ -22,31 +24,62 @@ RENDER_PRESETS: dict[RenderPresetId, tuple[int, int, int, str]] = {
 }
 
 
-def is_valid_png_frame(path: Path) -> bool:
-    """Return True if path is a complete, non-truncated PNG file with valid signature and IEND."""
+def is_valid_png_frame(path: Path, *, expected_size: tuple[int, int] | None = None) -> bool:
+    """Return True if path is a complete, decodable PNG matching optional expected resolution."""
     if not path.is_file():
         return False
     try:
-        size = path.stat().st_size
-        if size < 64:
+        if path.stat().st_size < 64:
             return False
         with path.open("rb") as fh:
-            header = fh.read(8)
-            if header != _PNG_SIGNATURE:
+            if fh.read(8) != _PNG_SIGNATURE:
                 return False
             fh.seek(-12, 2)
-            trailer = fh.read(12)
-            return trailer == _PNG_IEND_TRAILER
-    except OSError:
+            if fh.read(12) != _PNG_IEND_TRAILER:
+                return False
+        with Image.open(path) as img:
+            if img.format != "PNG":
+                return False
+            width, height = img.size
+            if width <= 0 or height <= 0:
+                return False
+            if expected_size is not None and (width, height) != expected_size:
+                return False
+            img.verify()
+        return True
+    except (OSError, SyntaxError, ValueError, RuntimeError, UnidentifiedImageError):
         return False
 
 
-def validate_encode_only_frames(frames_dir: Path, frames_relpath: str, total_frames: int) -> None:
+def cleanup_partial_frames(frames_dir: Path) -> list[str]:
+    """Remove leftover half-written *.part.png and temp files from a frames directory."""
+    if not frames_dir.is_dir():
+        return []
+    removed: list[str] = []
+    for entry in frames_dir.iterdir():
+        if not entry.is_file():
+            continue
+        if entry.name.endswith(".part.png") or entry.name.startswith(".tmp_"):
+            try:
+                entry.unlink(missing_ok=True)
+                removed.append(entry.name)
+            except OSError:
+                continue
+    return removed
+
+
+def validate_encode_only_frames(
+    frames_dir: Path,
+    frames_relpath: str,
+    total_frames: int,
+    *,
+    expected_size: tuple[int, int] | None = None,
+) -> None:
     """Ensure all expected PNG frames exist and pass integrity checks before encode-only."""
     missing = [
         i
         for i in range(1, total_frames + 1)
-        if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png")
+        if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png", expected_size=expected_size)
     ]
     if missing:
         raise MediaValidationError(

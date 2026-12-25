@@ -159,7 +159,12 @@ def _unlink_frame_entry(entry: Path) -> tuple[int, int]:
     if not entry.is_file():
         return 0, 0
     is_frame = entry.name.startswith("frame_") and entry.suffix.lower() == ".png"
-    if not is_frame and entry.name != ".render_fingerprint":
+    is_meta = (
+        entry.name in {".render_fingerprint", "render_manifest.json"}
+        or entry.name.endswith(".part.png")
+        or entry.name.startswith("bound_audio.")
+    )
+    if not is_frame and not is_meta:
         return 0, 0
     size = _safe_file_size(entry)
     try:
@@ -177,6 +182,11 @@ def _clear_resumable_frame_dirs(store: ProjectStore, project_id: str) -> tuple[i
             f_count, f_bytes = _unlink_frame_entry(entry)
             removed_frames += f_count
             freed_bytes += f_bytes
+        try:
+            if not any(frame_dir.iterdir()):
+                frame_dir.rmdir()
+        except OSError:
+            pass
     if removed_frames > 0:
         store.update(
             project_id,

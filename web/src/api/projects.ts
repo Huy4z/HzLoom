@@ -363,9 +363,41 @@ export type RenderJobPhase =
   | "encoding"
   | "verifying"
   | "cancelling"
+  | "needs_resubmit"
+  | "interrupted"
   | "completed"
   | "cancelled"
   | "failed";
+
+export type RenderRecoveryStatus =
+  | "none"
+  | "needs_resubmit"
+  | "resumable"
+  | "encode_ready"
+  | "not_resumable"
+  | "running_external";
+
+export interface RecoverableRenderJob {
+  job_id: string;
+  preset: RenderPresetId;
+  width: number;
+  height: number;
+  fps: number;
+  total_frames: number;
+  valid_frames: number;
+  missing_frames: number;
+  invalid_frames: number;
+  frames_dir_relpath: string;
+  template_id?: string | null;
+  scene_source: "workbench" | "custom_scene";
+  audio_filename?: string | null;
+  audio_sha256?: string | null;
+  matches_current_inputs: boolean;
+  can_resume: boolean;
+  can_encode_only: boolean;
+  reason?: string | null;
+  updated_at?: string | null;
+}
 
 export interface RenderState {
   job_id: string | null;
@@ -394,6 +426,14 @@ export interface RenderState {
   last_progress_at?: string | null;
   cancel_requested_at?: string | null;
   verification_summary?: string | null;
+  recovery_status?: RenderRecoveryStatus;
+  can_resume?: boolean;
+  can_encode_only?: boolean;
+  valid_frames?: number;
+  missing_frames?: number;
+  invalid_frames?: number;
+  resume_reason?: string | null;
+  recoverable_jobs?: RecoverableRenderJob[];
   started_at: string | null;
   finished_at: string | null;
 }
@@ -406,6 +446,7 @@ export interface FullRenderInput {
   resume?: boolean;
   encode_only?: boolean;
   use_custom_scene?: boolean;
+  source_job_id?: string;
 }
 
 export interface RenderJobResponse {
@@ -428,6 +469,7 @@ export interface StepRerunInput {
   height?: number;
   fps?: number;
   resume?: boolean;
+  source_job_id?: string;
 }
 
 export interface StepRerunResponse {

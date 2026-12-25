@@ -71,6 +71,7 @@ from hzloom.project_service import (
     UploadedPayload,
 )
 from hzloom.project_store import FilesystemProjectStore, ProjectStore
+from hzloom.render_manifest import EnvSignatureFn
 from hzloom.render_service import (
     FullRenderRequest,
     FullRenderRunner,
@@ -146,6 +147,7 @@ def create_app(
     render_verifier: OutputVerifier | None = None,
     render_stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
     render_terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    render_env_signature_fn: EnvSignatureFn | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
@@ -180,6 +182,8 @@ def create_app(
         stall_timeout_sec=render_stall_timeout_sec,
         terminate_grace_sec=render_terminate_grace_sec,
         now_fn=now_fn,
+        templates_root=templates_root,
+        env_signature_fn=render_env_signature_fn,
     )
     escape_hatch_service = EscapeHatchService(
         store=resolved_store,
@@ -287,7 +291,8 @@ def create_app(
 
     @app.get("/api/projects/{project_id}", response_model=ProjectDetailResponse)
     def get_project(project_id: str) -> ProjectDetailResponse:
-        return ProjectDetailResponse.from_project(service.get_project(project_id))
+        enriched = render_service.enrich_project(service.get_project(project_id))
+        return ProjectDetailResponse.from_project(enriched)
 
     @app.patch("/api/projects/{project_id}", response_model=ProjectDetailResponse)
     def update_project(
@@ -403,41 +408,32 @@ def create_app(
                 project=ProjectDetailResponse.from_project(updated),
             )
         if step_name == "render":
-            job = render_service.start_render(
-                project_id,
-                FullRenderRequest(
-                    preset=req.preset,
-                    width=req.width,
-                    height=req.height,
-                    fps=req.fps,
-                    resume=req.resume,
-                    encode_only=False,
-                ),
-            )
-            response.status_code = status.HTTP_202_ACCEPTED
-            return StepRerunResponse(
-                step="render",
-                status="running",
-                message="已重新启动全片渲染任务",
-                render_job=job,
-            )
-        job = render_service.start_render(
-            project_id,
-            FullRenderRequest(
+            render_req = FullRenderRequest(
                 preset=req.preset,
                 width=req.width,
                 height=req.height,
                 fps=req.fps,
-                resume=True,
-                encode_only=True,
-            ),
+                resume=req.resume,
+                encode_only=False,
+            )
+            job = render_service.start_render(project_id, render_req)
+            response.status_code = status.HTTP_202_ACCEPTED
+            return StepRerunResponse(
+                step="render", status="running", message="已重新启动全片渲染任务", render_job=job
+            )
+        encode_req = FullRenderRequest(
+            preset=req.preset,
+            width=req.width,
+            height=req.height,
+            fps=req.fps,
+            resume=True,
+            encode_only=True,
+            source_job_id=req.source_job_id,
         )
+        job = render_service.start_render(project_id, encode_req)
         response.status_code = status.HTTP_202_ACCEPTED
         return StepRerunResponse(
-            step="encode",
-            status="running",
-            message="已启动仅重编码 MP4 任务",
-            render_job=job,
+            step="encode", status="running", message="已启动仅重编码 MP4 任务", render_job=job
         )
 
     @app.get(

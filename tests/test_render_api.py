@@ -30,10 +30,18 @@ def _synth_wav_bytes(duration_sec: float = 2.0, sr: int = 44100) -> bytes:
     return buf.getvalue()
 
 
-def _write_valid_png(path: Path) -> None:
+_PNG_BYTES_CACHE: dict[tuple[int, int], bytes] = {}
+
+
+def _write_valid_png(path: Path, size: tuple[int, int] = (1920, 1080)) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGB", (64, 36), color=(32, 128, 220))
-    img.save(path, format="PNG")
+    cached = _PNG_BYTES_CACHE.get(size)
+    if cached is None:
+        buf = io.BytesIO()
+        Image.new("RGB", size, color=(32, 128, 220)).save(buf, format="PNG", compress_level=1)
+        cached = buf.getvalue()
+        _PNG_BYTES_CACHE[size] = cached
+    path.write_bytes(cached)
 
 
 def _wait_until_terminal(client: TestClient, project_id: str, timeout_sec: float = 5.0) -> dict:
@@ -81,9 +89,7 @@ class _FakeFullRenderRunner:
     ) -> tuple[int, int]:
         del project_id, template_id, components, audio_path, audio_features_path
         del cover_path, background_path, custom_scene_blend
-        self.render_calls.append(
-            {"width": width, "height": height, "fps": fps, "resume": resume}
-        )
+        self.render_calls.append({"width": width, "height": height, "fps": fps, "resume": resume})
         frames_dir.mkdir(parents=True, exist_ok=True)
         total = max(1, int(round(duration_sec * fps)))
         skipped = 0
@@ -99,12 +105,12 @@ class _FakeFullRenderRunner:
                         raise InterruptedError("Render cancelled by user")
                     time.sleep(0.01)
             frame_path = frames_dir / f"frame_{idx:05d}.png"
-            if resume and is_valid_png_frame(frame_path):
+            if resume and is_valid_png_frame(frame_path, expected_size=(width, height)):
                 skipped += 1
                 completed += 1
                 on_progress(completed, total, skipped)
                 continue
-            _write_valid_png(frame_path)
+            _write_valid_png(frame_path, size=(width, height))
             self.rendered_indices.append(idx)
             completed += 1
             on_progress(completed, total, skipped)

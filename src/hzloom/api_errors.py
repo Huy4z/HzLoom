@@ -24,6 +24,7 @@ from hzloom.project_store import (
     ProjectInUseError,
     ProjectNotFoundError,
 )
+from hzloom.render_resume import RenderResumeError
 from hzloom.render_service import RenderConflictError
 
 
@@ -85,6 +86,17 @@ def _register_conflict_handlers(app: FastAPI) -> None:
         )
 
 
+def _register_render_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RenderResumeError)
+    async def _handle_render_resume_error(
+        _request: Request, exc: RenderResumeError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": str(exc), "code": exc.code, **exc.details},
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register domain exception handlers onto the FastAPI app."""
 
@@ -137,3 +149,4 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     _register_conflict_handlers(app)
+    _register_render_error_handlers(app)
