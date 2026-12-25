@@ -828,13 +828,17 @@ export function App({ api }: AppProps) {
     });
   }, []);
 
-  const activeRenderStatus = activeProject?.render_state?.status;
+  const activeRenderPhase =
+    activeProject?.render_state?.phase ?? activeProject?.render_state?.status;
   useEffect(() => {
     const pid = activeProject?.project_id;
     const isRunning =
-      activeRenderStatus === "queued" ||
-      activeRenderStatus === "rendering_frames" ||
-      activeRenderStatus === "encoding";
+      activeRenderPhase === "queued" ||
+      activeRenderPhase === "preparing" ||
+      activeRenderPhase === "rendering_frames" ||
+      activeRenderPhase === "encoding" ||
+      activeRenderPhase === "verifying" ||
+      activeRenderPhase === "cancelling";
     if (!pid || !isRunning || !client.getRenderStatus) {
       return;
     }
@@ -852,7 +856,7 @@ export function App({ api }: AppProps) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [client, activeProject?.project_id, activeRenderStatus, applyRenderJob]);
+  }, [client, activeProject?.project_id, activeRenderPhase, applyRenderJob]);
 
   const handleStartFullRender = useCallback(
     async (projectId: string, input: FullRenderInput): Promise<void> => {
@@ -869,11 +873,14 @@ export function App({ api }: AppProps) {
   );
 
   const handleCancelFullRender = useCallback(
-    async (projectId: string): Promise<void> => {
+    async (projectId: string, jobId?: string | null): Promise<void> => {
       if (!client.cancelFullRender) return;
       setError(null);
       try {
-        const job = await client.cancelFullRender(projectId);
+        const job =
+          jobId !== undefined && jobId !== null
+            ? await client.cancelFullRender(projectId, jobId)
+            : await client.cancelFullRender(projectId);
         applyRenderJob(job);
       } catch (err) {
         setError(errorMessage(err));

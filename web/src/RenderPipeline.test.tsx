@@ -49,7 +49,12 @@ function makeProject(overrides: Partial<SongProject> = {}): SongProject {
       fps: 60,
       num_frames: 7200,
       bands_count: 64,
-      climax: { start_sec: 40, end_sec: 45, duration_sec: 5, energy_score: 0.92 },
+      climax: {
+        start_sec: 40,
+        end_sec: 45,
+        duration_sec: 5,
+        energy_score: 0.92,
+      },
       loudness_curve: [0.2, 0.5, 0.9, 0.6],
       bass_curve: [0.3, 0.7, 0.95, 0.5],
       cover_palette: ["#FF2244", "#38E4FF"],
@@ -109,7 +114,10 @@ function makeProject(overrides: Partial<SongProject> = {}): SongProject {
   };
 }
 
-function makeBaseClient(project: SongProject, extra: Partial<ProjectApiClient> = {}): ProjectApiClient {
+function makeBaseClient(
+  project: SongProject,
+  extra: Partial<ProjectApiClient> = {},
+): ProjectApiClient {
   return {
     listTemplates: vi.fn().mockResolvedValue({ items: [] }),
     listProjects: vi.fn().mockResolvedValue({ items: [project], total: 1 }),
@@ -144,7 +152,8 @@ describe("RenderPipelinePanel & full MP4 export workflow (#15)", () => {
         progress_pct: 100,
         stage_message: "全片 MP4 渲染完成",
         output_relpath: "output/final_4k30.mp4",
-        output_url: "/api/projects/neon-20261223-abc123/output/final_4k30.mp4?job=render-abcd1234",
+        output_url:
+          "/api/projects/neon-20261223-abc123/output/final_4k30.mp4?job=render-abcd1234",
         resumed: true,
       },
       steps: { ...project.steps, render: "completed" },
@@ -162,7 +171,10 @@ describe("RenderPipelinePanel & full MP4 export workflow (#15)", () => {
     const startFullRender = vi.fn().mockResolvedValue(completedJob);
     const getRenderStatus = vi.fn().mockResolvedValue(completedJob);
 
-    const client = makeBaseClient(project, { startFullRender, getRenderStatus });
+    const client = makeBaseClient(project, {
+      startFullRender,
+      getRenderStatus,
+    });
     render(<App api={client} />);
 
     const presetSelect = await screen.findByLabelText("输出画质档位");
@@ -178,7 +190,9 @@ describe("RenderPipelinePanel & full MP4 export workflow (#15)", () => {
       });
     });
 
-    expect(await screen.findByText("output/final_4k30.mp4")).toBeInTheDocument();
+    expect(
+      await screen.findByText("output/final_4k30.mp4"),
+    ).toBeInTheDocument();
     expect(screen.getByText(/已跳过 120 帧/)).toBeInTheDocument();
     expect(screen.getByLabelText("最终成片 MP4 预览")).toBeInTheDocument();
   });
@@ -247,20 +261,176 @@ describe("RenderPipelinePanel & full MP4 export workflow (#15)", () => {
     });
     render(<App api={client} />);
 
-    // Cancel running job
+    // Cancel running job (targeted by job_id)
     const cancelBtn = await screen.findByRole("button", { name: "取消渲染" });
     await user.click(cancelBtn);
     await waitFor(() => {
-      expect(cancelFullRender).toHaveBeenCalledWith(runningProject.project_id);
+      expect(cancelFullRender).toHaveBeenCalledWith(
+        runningProject.project_id,
+        "render-live01",
+      );
     });
 
     // Trigger single-step encode rerun
-    const reencodeBtn = await screen.findByRole("button", { name: "仅重编码 MP4" });
+    const reencodeBtn = await screen.findByRole("button", {
+      name: "仅重编码 MP4",
+    });
     await user.click(reencodeBtn);
     await waitFor(() => {
-      expect(rerunStep).toHaveBeenCalledWith(runningProject.project_id, "encode", {
-        preset: "1080p60",
-      });
+      expect(rerunStep).toHaveBeenCalledWith(
+        runningProject.project_id,
+        "encode",
+        {
+          preset: "1080p60",
+        },
+      );
     });
+  });
+
+  it("displays queued position, verifying and cancelling phases, and keeps previous MP4 downloadable on failure", async () => {
+    const user = userEvent.setup();
+    const queuedProject = makeProject({
+      steps: {
+        upload: "completed",
+        analyze: "completed",
+        ai_kickstart: "completed",
+        preview: "completed",
+        render: "running",
+      },
+      render_state: {
+        job_id: "render-q02",
+        status: "queued",
+        phase: "queued",
+        queue_position: 2,
+        ahead_count: 2,
+        queue_wait_sec: 12.4,
+        execution_elapsed_sec: 0,
+        preset: "1080p60",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        total_frames: 7200,
+        completed_frames: 0,
+        skipped_frames: 0,
+        progress_pct: 0,
+        stage_message: "排队中，等待显卡队列...",
+        error: null,
+        output_relpath: "output/final_1080p60.mp4",
+        output_url:
+          "/api/projects/neon-20261223-abc123/output/final_1080p60.mp4?job=render-prev",
+        frames_dir_relpath: "render/frames_1080p60",
+        resumed: false,
+        started_at: "2026-12-23T10:06:00Z",
+        finished_at: null,
+      },
+    });
+
+    const cancellingReply: RenderJobResponse = {
+      project_id: queuedProject.project_id,
+      render_state: {
+        ...queuedProject.render_state!,
+        status: "encoding",
+        phase: "cancelling",
+        queue_position: null,
+        ahead_count: 0,
+        stage_message: "正在停止渲染任务，等待子进程退出...",
+      },
+      steps: queuedProject.steps,
+      pipeline_logs: queuedProject.pipeline_logs!,
+    };
+
+    const failedReply: RenderJobResponse = {
+      project_id: queuedProject.project_id,
+      render_state: {
+        ...queuedProject.render_state!,
+        status: "failed",
+        phase: "failed",
+        queue_position: null,
+        ahead_count: 0,
+        error: "MP4 校验失败",
+        stage_message: "渲染失败：MP4 校验失败",
+      },
+      steps: { ...queuedProject.steps, render: "failed" },
+      pipeline_logs: queuedProject.pipeline_logs!,
+    };
+
+    const cancelFullRender = vi.fn().mockResolvedValue(cancellingReply);
+    const getRenderStatus = vi.fn().mockResolvedValue(failedReply);
+    const client = makeBaseClient(queuedProject, {
+      cancelFullRender,
+      getRenderStatus,
+    });
+    render(<App api={client} />);
+
+    expect(await screen.findByText(/第 2 位/)).toBeInTheDocument();
+    expect(screen.getByText(/前方还有 2 项/)).toBeInTheDocument();
+
+    const cancelBtn = screen.getByRole("button", { name: "取消渲染" });
+    await user.click(cancelBtn);
+    await waitFor(() => {
+      expect(cancelFullRender).toHaveBeenCalledWith(
+        queuedProject.project_id,
+        "render-q02",
+      );
+    });
+
+    expect(await screen.findByText("正在停止")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "正在停止..." })).toBeDisabled();
+
+    // Polling continues during cancelling and surfaces preserved previous MP4 link on failure
+    expect(
+      await screen.findByRole(
+        "link",
+        { name: "下载上一份可用 MP4" },
+        { timeout: 3000 },
+      ),
+    ).toHaveAttribute(
+      "href",
+      "/api/projects/neon-20261223-abc123/output/final_1080p60.mp4?job=render-prev",
+    );
+  });
+
+  it("displays preparing, rendering_frames, encoding, and verifying phase labels", async () => {
+    const verifyingProject = makeProject({
+      steps: {
+        upload: "completed",
+        analyze: "completed",
+        ai_kickstart: "completed",
+        preview: "completed",
+        render: "running",
+      },
+      render_state: {
+        job_id: "render-v01",
+        status: "encoding",
+        phase: "verifying",
+        preset: "1080p60",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        total_frames: 600,
+        completed_frames: 600,
+        skipped_frames: 0,
+        progress_pct: 96,
+        stage_message: "正在校验成片 MP4 容器、音画流与可解码性...",
+        error: null,
+        output_relpath: null,
+        output_url: null,
+        frames_dir_relpath: "render/frames_1080p60",
+        resumed: false,
+        started_at: "2026-12-23T10:06:00Z",
+        finished_at: null,
+      },
+    });
+    const client = makeBaseClient(verifyingProject, {
+      getRenderStatus: vi.fn().mockResolvedValue({
+        project_id: verifyingProject.project_id,
+        render_state: verifyingProject.render_state!,
+        steps: verifyingProject.steps,
+        pipeline_logs: verifyingProject.pipeline_logs!,
+      }),
+      cancelFullRender: vi.fn(),
+    });
+    render(<App api={client} />);
+    expect(await screen.findByText("校验中")).toBeInTheDocument();
   });
 });

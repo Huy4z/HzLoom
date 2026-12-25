@@ -114,7 +114,10 @@ interface ProjectWorkspaceProps {
     projectId: string,
     input: FullRenderInput,
   ) => Promise<void>;
-  onCancelFullRender?: (projectId: string) => Promise<void>;
+  onCancelFullRender?: (
+    projectId: string,
+    jobId?: string | null,
+  ) => Promise<void>;
   onRerunStep?: (
     projectId: string,
     step: RerunStepName,
@@ -1145,9 +1148,9 @@ export function ProjectWorkspace({
               ? onStartFullRender(project.project_id, input)
               : Promise.resolve()
           }
-          onCancelRender={() =>
+          onCancelRender={(jobId) =>
             onCancelFullRender
-              ? onCancelFullRender(project.project_id)
+              ? onCancelFullRender(project.project_id, jobId)
               : Promise.resolve()
           }
           onRerunStep={(step, input) =>

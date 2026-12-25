@@ -6,6 +6,7 @@ import {
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
   type ProjectPipelineSteps,
+  type RenderJobPhase,
   type RenderPresetId,
   type RenderState,
   type RerunStepName,
@@ -32,6 +33,28 @@ const STEP_LABELS: Record<StepStatus, string> = {
   failed: "失败",
 };
 
+const PHASE_LABELS: Record<RenderJobPhase, string> = {
+  idle: "就绪",
+  queued: "排队中",
+  preparing: "准备中",
+  rendering_frames: "渲染帧",
+  encoding: "编码中",
+  verifying: "校验中",
+  cancelling: "正在停止",
+  completed: "成片已导出",
+  cancelled: "已取消",
+  failed: "渲染失败",
+};
+
+const ACTIVE_PHASES = new Set<RenderJobPhase>([
+  "queued",
+  "preparing",
+  "rendering_frames",
+  "encoding",
+  "verifying",
+  "cancelling",
+]);
+
 interface RenderPipelinePanelProps {
   canRender: boolean;
   busy: boolean;
@@ -39,7 +62,7 @@ interface RenderPipelinePanelProps {
   renderState?: RenderState | null;
   pipelineLogs?: PipelineLogEntry[];
   onStartRender: (input: FullRenderInput) => Promise<void>;
-  onCancelRender: () => Promise<void>;
+  onCancelRender: (jobId?: string | null) => Promise<void>;
   onRerunStep: (step: RerunStepName, input?: StepRerunInput) => Promise<void>;
   cacheSummary?: ProjectCacheSummaryResponse | null;
   cacheNotice?: string | null;
@@ -67,10 +90,9 @@ export function RenderPipelinePanel({
     useState<boolean>(false);
 
   const status = renderState?.status ?? "idle";
-  const isActive =
-    status === "queued" ||
-    status === "rendering_frames" ||
-    status === "encoding";
+  const phase: RenderJobPhase = renderState?.phase ?? status;
+  const isActive = ACTIVE_PHASES.has(phase);
+  const isCancelling = phase === "cancelling";
   const progressPct = Math.min(
     100,
     Math.max(0, renderState?.progress_pct ?? 0),
@@ -100,21 +122,9 @@ export function RenderPipelinePanel({
           </p>
         </div>
         <span
-          className={`pill ${status === "completed" ? "pill--ok" : isActive ? "pill--accent" : ""}`}
+          className={`pill ${phase === "completed" ? "pill--ok" : isActive ? "pill--accent" : ""}`}
         >
-          {status === "idle"
-            ? "就绪"
-            : status === "queued"
-              ? "排队中"
-              : status === "rendering_frames"
-                ? "渲染帧序列中"
-                : status === "encoding"
-                  ? "NVENC 封装中"
-                  : status === "completed"
-                    ? "成片已导出"
-                    : status === "cancelled"
-                      ? "已取消"
-                      : "渲染失败"}
+          {PHASE_LABELS[phase]}
         </span>
       </div>
 
@@ -193,9 +203,10 @@ export function RenderPipelinePanel({
           <button
             type="button"
             className="btn btn--ghost btn--danger"
-            onClick={() => void onCancelRender()}
+            disabled={isCancelling}
+            onClick={() => void onCancelRender(renderState?.job_id)}
           >
-            取消渲染
+            {isCancelling ? "正在停止..." : "取消渲染"}
           </button>
         )}
 
@@ -287,7 +298,7 @@ export function RenderPipelinePanel({
       )}
 
       {/* Live progress bar */}
-      {renderState && status !== "idle" && (
+      {renderState && phase !== "idle" && (
         <div style={{ marginBottom: "14px" }}>
           <div
             style={{
@@ -295,16 +306,29 @@ export function RenderPipelinePanel({
               justifyContent: "space-between",
               fontSize: "13px",
               marginBottom: "6px",
+              gap: "8px",
+              flexWrap: "wrap",
             }}
           >
             <span>
               {renderState.stage_message || "处理中..."}
+              {phase === "queued" && renderState.queue_position != null && (
+                <>
+                  {" "}
+                  · 第 {renderState.queue_position} 位（前方还有{" "}
+                  {renderState.ahead_count ?? renderState.queue_position} 项）
+                </>
+              )}
               {renderState.skipped_frames > 0 &&
                 ` · 断点续渲已跳过 ${renderState.skipped_frames} 帧`}
             </span>
             <span>
               {renderState.completed_frames}/{renderState.total_frames} 帧 (
               {progressPct.toFixed(1)}%)
+              {(renderState.queue_wait_sec ?? 0) > 0 &&
+                ` · 排队 ${(renderState.queue_wait_sec ?? 0).toFixed(1)}s`}
+              {(renderState.execution_elapsed_sec ?? 0) > 0 &&
+                ` · 执行 ${(renderState.execution_elapsed_sec ?? 0).toFixed(1)}s`}
             </span>
           </div>
           <div
@@ -341,7 +365,7 @@ export function RenderPipelinePanel({
       )}
 
       {/* Completed MP4 preview & locator */}
-      {renderState?.output_url && status === "completed" && (
+      {renderState?.output_url && phase === "completed" && (
         <div style={{ marginBottom: "14px" }}>
           <div
             className="actions-row"
@@ -360,6 +384,11 @@ export function RenderPipelinePanel({
               下载 / 打开最终 MP4
             </a>
           </div>
+          {renderState.verification_summary && (
+            <p className="card__subtitle" style={{ marginBottom: "8px" }}>
+              {renderState.verification_summary}
+            </p>
+          )}
           <video
             controls
             aria-label="最终成片 MP4 预览"
@@ -373,6 +402,27 @@ export function RenderPipelinePanel({
           />
         </div>
       )}
+
+      {/* Preserved previous MP4 when latest export failed or was cancelled */}
+      {renderState?.output_url &&
+        (phase === "failed" || phase === "cancelled") && (
+          <div
+            className="alert alert--reminder"
+            role="status"
+            style={{ marginBottom: "14px", justifyContent: "space-between" }}
+          >
+            <span>本次导出未覆盖历史成片，上一份可用 MP4 仍可下载。</span>
+            <a
+              href={renderState.output_url}
+              target="_blank"
+              rel="noreferrer"
+              download
+              className="btn btn--ghost"
+            >
+              下载上一份可用 MP4
+            </a>
+          </div>
+        )}
 
       {/* Pipeline logs */}
       {pipelineLogs.length > 0 && (
