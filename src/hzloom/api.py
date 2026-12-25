@@ -41,6 +41,7 @@ from hzloom.llm_gateway import (
 from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_streaming import register_media_routes
 from hzloom.models import AudioFeatures
+from hzloom.output_verification import OutputVerifier
 from hzloom.preview_jobs import DEFAULT_SYNC_QUEUE_TIMEOUT_SEC
 from hzloom.preview_service import (
     ClipPreviewRequest,
@@ -49,6 +50,7 @@ from hzloom.preview_service import (
     PreviewRunner,
     PreviewService,
 )
+from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.project_models import (
     AiTuneRequest,
     AiTuneResponse,
@@ -102,6 +104,30 @@ def _default_config_dir() -> Path:
     return Path.cwd() / ".hzloom"
 
 
+def _register_render_routes(app: FastAPI, render_service: RenderService) -> None:
+    @app.post(
+        "/api/projects/{project_id}/render",
+        response_model=RenderJobResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def start_full_render(
+        project_id: str,
+        payload: FullRenderRequest | None = None,
+    ) -> RenderJobResponse:
+        return render_service.start_render(project_id, payload)
+
+    @app.get("/api/projects/{project_id}/render", response_model=RenderJobResponse)
+    def get_full_render_status(project_id: str) -> RenderJobResponse:
+        return render_service.get_render_status(project_id)
+
+    @app.post("/api/projects/{project_id}/render/cancel", response_model=RenderJobResponse)
+    def cancel_full_render(
+        project_id: str,
+        job_id: Annotated[str | None, Query()] = None,
+    ) -> RenderJobResponse:
+        return render_service.cancel_render(project_id, job_id=job_id)
+
+
 def create_app(
     *,
     store: ProjectStore | None = None,
@@ -117,6 +143,9 @@ def create_app(
     preview_retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
     gpu_queue: SharedGpuQueue | None = None,
     preview_sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+    render_verifier: OutputVerifier | None = None,
+    render_stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
+    render_terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
@@ -143,7 +172,15 @@ def create_app(
         now_fn=now_fn,
         retention_days=preview_retention_days,
     )
-    render_service = RenderService(store=resolved_store, runner=render_runner)
+    render_service = RenderService(
+        store=resolved_store,
+        runner=render_runner,
+        gpu_queue=resolved_gpu_queue,
+        output_verifier=render_verifier,
+        stall_timeout_sec=render_stall_timeout_sec,
+        terminate_grace_sec=render_terminate_grace_sec,
+        now_fn=now_fn,
+    )
     escape_hatch_service = EscapeHatchService(
         store=resolved_store,
         runner=escape_hatch_runner,
@@ -172,6 +209,7 @@ def create_app(
     register_media_routes(app, resolved_store)
     register_cache_routes(app, cache_service)
     register_preview_job_routes(app, preview_service.jobs)
+    _register_render_routes(app, render_service)
     app.state.gpu_queue = resolved_gpu_queue
 
     @app.get("/api/health")
@@ -323,25 +361,6 @@ def create_app(
             project_id,
             payload,
         )
-
-    @app.post(
-        "/api/projects/{project_id}/render",
-        response_model=RenderJobResponse,
-        status_code=status.HTTP_202_ACCEPTED,
-    )
-    def start_full_render(
-        project_id: str,
-        payload: FullRenderRequest | None = None,
-    ) -> RenderJobResponse:
-        return render_service.start_render(project_id, payload)
-
-    @app.get("/api/projects/{project_id}/render", response_model=RenderJobResponse)
-    def get_full_render_status(project_id: str) -> RenderJobResponse:
-        return render_service.get_render_status(project_id)
-
-    @app.post("/api/projects/{project_id}/render/cancel", response_model=RenderJobResponse)
-    def cancel_full_render(project_id: str) -> RenderJobResponse:
-        return render_service.cancel_render(project_id)
 
     @app.post(
         "/api/projects/{project_id}/steps/{step_name}/rerun",

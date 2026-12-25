@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from hzloom.models import ClimaxWindow, HexColor
 from hzloom.visual_components import VisualComponents
@@ -171,6 +171,18 @@ RenderJobStatus = Literal[
     "cancelled",
     "failed",
 ]
+RenderJobPhase = Literal[
+    "idle",
+    "queued",
+    "preparing",
+    "rendering_frames",
+    "encoding",
+    "verifying",
+    "cancelling",
+    "completed",
+    "cancelled",
+    "failed",
+]
 
 
 class RenderState(BaseModel):
@@ -178,6 +190,7 @@ class RenderState(BaseModel):
 
     job_id: str | None = None
     status: RenderJobStatus = "idle"
+    phase: RenderJobPhase = "idle"
     preset: RenderPresetId = "1080p60"
     width: int = Field(default=1920, ge=320, le=3840)
     height: int = Field(default=1080, ge=180, le=2160)
@@ -192,8 +205,23 @@ class RenderState(BaseModel):
     output_url: str | None = None
     frames_dir_relpath: str | None = None
     resumed: bool = False
+    queue_position: int | None = None
+    ahead_count: int = Field(default=0, ge=0)
+    queued_at: datetime | None = None
+    execution_started_at: datetime | None = None
+    queue_wait_sec: float = Field(default=0.0, ge=0.0)
+    execution_elapsed_sec: float = Field(default=0.0, ge=0.0)
+    last_progress_at: datetime | None = None
+    cancel_requested_at: datetime | None = None
+    verification_summary: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _sync_default_phase(self) -> RenderState:
+        if self.phase == "idle" and self.status != "idle":
+            self.phase = self.status
+        return self
 
 
 class PublishedPreviewRecord(BaseModel):

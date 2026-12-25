@@ -226,7 +226,7 @@ class _InterleavingRenderRunner(FullRenderRunner):
         cancel_event: threading.Event,
     ) -> None:
         output_mp4.parent.mkdir(parents=True, exist_ok=True)
-        output_mp4.write_bytes(b"fake-mp4")
+        output_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-mp4")
 
 
 def test_background_render_progress_does_not_bump_edit_version_or_overwrite_edits(

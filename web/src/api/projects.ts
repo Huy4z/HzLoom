@@ -355,9 +355,22 @@ export type RenderJobStatus =
   | "cancelled"
   | "failed";
 
+export type RenderJobPhase =
+  | "idle"
+  | "queued"
+  | "preparing"
+  | "rendering_frames"
+  | "encoding"
+  | "verifying"
+  | "cancelling"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
 export interface RenderState {
   job_id: string | null;
   status: RenderJobStatus;
+  phase?: RenderJobPhase;
   preset: RenderPresetId;
   width: number;
   height: number;
@@ -372,6 +385,15 @@ export interface RenderState {
   output_url: string | null;
   frames_dir_relpath: string | null;
   resumed: boolean;
+  queue_position?: number | null;
+  ahead_count?: number;
+  queued_at?: string | null;
+  execution_started_at?: string | null;
+  queue_wait_sec?: number;
+  execution_elapsed_sec?: number;
+  last_progress_at?: string | null;
+  cancel_requested_at?: string | null;
+  verification_summary?: string | null;
   started_at: string | null;
   finished_at: string | null;
 }
@@ -606,7 +628,10 @@ export interface ProjectApiClient {
     input?: FullRenderInput,
   ) => Promise<RenderJobResponse>;
   getRenderStatus?: (projectId: string) => Promise<RenderJobResponse>;
-  cancelFullRender?: (projectId: string) => Promise<RenderJobResponse>;
+  cancelFullRender?: (
+    projectId: string,
+    jobId?: string | null,
+  ) => Promise<RenderJobResponse>;
   rerunStep?: (
     projectId: string,
     step: RerunStepName,
@@ -1050,9 +1075,12 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       return parseJsonOrThrow<RenderJobResponse>(res);
     },
 
-    async cancelFullRender(projectId) {
+    async cancelFullRender(projectId, jobId) {
+      const query = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
       const res = await fetch(
-        url(`/api/projects/${encodeURIComponent(projectId)}/render/cancel`),
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/render/cancel${query}`,
+        ),
         { method: "POST" },
       );
       return parseJsonOrThrow<RenderJobResponse>(res);

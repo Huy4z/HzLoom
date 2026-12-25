@@ -1,29 +1,34 @@
-"""Full-track MP4 render service with PNG frame-sequence resume, cancellation, and step reruns."""
+"""Full-track MP4 render service routed through SharedGpuQueue with real cancellation."""
 
 from __future__ import annotations
 
-import os
 import secrets
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from hzloom.asset_leases import (
-    FileLeaseHandle,
-    ResolvedProjectInputs,
-    acquire_analyzed_project_inputs,
-)
+from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
 from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
+from hzloom.gpu_queue import GpuTaskKind, SharedGpuQueue
+from hzloom.hud import CyberHudAssets
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
+from hzloom.output_verification import (
+    BasicContainerOutputVerifier,
+    FfprobeOutputVerifier,
+    OutputVerifier,
+)
 from hzloom.overlay import build_overlay_assets
+from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.project_models import (
     PipelineLogEntry,
     ProjectDetailResponse,
@@ -35,11 +40,7 @@ from hzloom.project_models import (
 )
 from hzloom.project_occupancy import OccupancyHandle
 from hzloom.project_store import ProjectStore
-from hzloom.published_artifacts import (
-    open_published_output,
-    record_published_output,
-    staged_output_path,
-)
+from hzloom.published_artifacts import open_published_output
 from hzloom.render_artifacts import (
     RENDER_PRESETS as RENDER_PRESETS,
 )
@@ -52,6 +53,15 @@ from hzloom.render_artifacts import (
 from hzloom.render_artifacts import (
     validate_encode_only_frames,
 )
+from hzloom.render_queue_runner import (
+    RenderExecutionConfig,
+    RenderJobPlan,
+    execute_render_plan,
+)
+from hzloom.render_state_store import (
+    enrich_render_state_with_queue,
+    update_render_project,
+)
 from hzloom.renderer import load_template_pack, render_frame_sequence
 from hzloom.visual_components import VisualComponents
 
@@ -59,7 +69,7 @@ RerunStepName = Literal["analyze", "ai_kickstart", "preview", "render", "encode"
 
 
 class RenderConflictError(RuntimeError):
-    """Raised when a full-track render job is already running for the project."""
+    """Raised when a full-track render job is already active for the project."""
 
 
 class FullRenderRequest(BaseModel):
@@ -139,8 +149,69 @@ class FullRenderRunner(Protocol):
     ) -> None: ...
 
 
+@dataclass(frozen=True)
+class _RunnerExecHooks:
+    stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None
+    on_encode_progress: Callable[[int, float], None] | None = None
+
+
 class BlenderFullRenderRunner:
     """Real Ubuntu Blender 5.x RTX 4060 EEVEE + FFmpeg NVENC full-track runner."""
+
+    def __init__(self) -> None:
+        self._tls = threading.local()
+
+    @contextmanager
+    def execution_context(
+        self,
+        *,
+        stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
+        terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
+        on_encode_progress: Callable[[int, float], None] | None = None,
+    ) -> Iterator[None]:
+        prev = getattr(self._tls, "hooks", None)
+        self._tls.hooks = _RunnerExecHooks(
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+            on_process_started=on_process_started,
+            on_encode_progress=on_encode_progress,
+        )
+        try:
+            yield
+        finally:
+            self._tls.hooks = prev
+
+    def _current_hooks(self) -> _RunnerExecHooks:
+        hooks = getattr(self._tls, "hooks", None)
+        return hooks if isinstance(hooks, _RunnerExecHooks) else _RunnerExecHooks()
+
+    def _prepare_overlay(
+        self,
+        *,
+        work_dir: Path,
+        template_id: str,
+        audio_features_path: Path,
+        cfg: PreviewRenderConfig,
+        components: VisualComponents,
+    ) -> tuple[AudioFeatures, CyberHudAssets]:
+        pack = load_template_pack(template_id)
+        features = AudioFeatures.model_validate_json(
+            audio_features_path.read_text(encoding="utf-8")
+        )
+        hud_assets = build_overlay_assets(
+            output_dir=work_dir / "hud",
+            metadata=features.metadata,
+            bpm=features.bpm,
+            config=cfg,
+            components=components,
+            layout=pack.manifest.layout,
+            custom_fonts=pack.resolved_fonts,
+            custom_vectors=pack.resolved_vectors,
+        )
+        return features, hud_assets
 
     def render_frames(
         self,
@@ -163,10 +234,7 @@ class BlenderFullRenderRunner:
         custom_scene_blend: Path | None = None,
     ) -> tuple[int, int]:
         del project_id, audio_path
-        pack = load_template_pack(template_id)
-        features = AudioFeatures.model_validate_json(
-            audio_features_path.read_text(encoding="utf-8")
-        )
+        hooks = self._current_hooks()
         cfg = PreviewRenderConfig(
             template_id=template_id,
             width=width,
@@ -179,25 +247,19 @@ class BlenderFullRenderRunner:
         )
         frames_dir.mkdir(parents=True, exist_ok=True)
         work_dir = Path(tempfile.mkdtemp(prefix="hzloom_full_hud_", dir=str(frames_dir.parent)))
-        last_completed = 0
-        last_skipped = 0
+        counts = [0, 0]
 
-        def _capture_progress(completed: int, total: int, skipped: int) -> None:
-            nonlocal last_completed, last_skipped
-            last_completed = completed
-            last_skipped = skipped
+        def _capture(completed: int, total: int, skipped: int) -> None:
+            counts[0], counts[1] = completed, skipped
             on_progress(completed, total, skipped)
 
         try:
-            hud_assets = build_overlay_assets(
-                output_dir=work_dir / "hud",
-                metadata=features.metadata,
-                bpm=features.bpm,
-                config=cfg,
+            features, hud_assets = self._prepare_overlay(
+                work_dir=work_dir,
+                template_id=template_id,
+                audio_features_path=audio_features_path,
+                cfg=cfg,
                 components=components,
-                layout=pack.manifest.layout,
-                custom_fonts=pack.resolved_fonts,
-                custom_vectors=pack.resolved_vectors,
             )
             frames, _ = render_frame_sequence(
                 features=features,
@@ -209,13 +271,16 @@ class BlenderFullRenderRunner:
                 custom_scene_blend=custom_scene_blend,
                 resume=resume,
                 cancel_event=cancel_event,
-                on_progress=_capture_progress,
+                on_progress=_capture,
+                stall_timeout_sec=hooks.stall_timeout_sec,
+                terminate_grace_sec=hooks.terminate_grace_sec,
+                on_process_started=hooks.on_process_started,
             )
             total = len(frames)
-            if last_completed < total:
-                last_completed = total
-                on_progress(total, total, last_skipped)
-            return last_completed, last_skipped
+            if counts[0] < total:
+                counts[0] = total
+                on_progress(total, total, counts[1])
+            return counts[0], counts[1]
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -231,6 +296,7 @@ class BlenderFullRenderRunner:
     ) -> None:
         if cancel_event.is_set():
             raise InterruptedError("Render cancelled before encoding")
+        hooks = self._current_hooks()
         encode_frames_nvenc(
             frames_dir=frames_dir,
             audio_path=audio_path,
@@ -238,43 +304,80 @@ class BlenderFullRenderRunner:
             fps=fps,
             start_sec=0.0,
             duration_sec=duration_sec,
+            cancel_event=cancel_event,
+            stall_timeout_sec=hooks.stall_timeout_sec,
+            terminate_grace_sec=hooks.terminate_grace_sec,
+            on_progress=hooks.on_encode_progress,
+            on_process_started=hooks.on_process_started,
         )
 
 
-@dataclass
-class _ActiveRenderJob:
-    job_id: str
-    cancel_event: threading.Event
-    thread: threading.Thread
-    lease: FileLeaseHandle
-    occupancy: OccupancyHandle
+def _resolve_verifier(
+    runner: FullRenderRunner,
+    explicit: OutputVerifier | None,
+    *,
+    stall_timeout_sec: float,
+    terminate_grace_sec: float,
+) -> OutputVerifier:
+    if explicit is not None:
+        return explicit
+    if isinstance(runner, BlenderFullRenderRunner):
+        return FfprobeOutputVerifier(
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+        )
+    return BasicContainerOutputVerifier()
 
 
 class RenderService:
-    """Coordinates background full-track rendering, resume, cancellation, and output serving."""
+    """Coordinates full-track rendering and encode-only jobs on the shared single-GPU queue."""
 
     def __init__(
         self,
         store: ProjectStore,
         *,
         runner: FullRenderRunner | None = None,
+        gpu_queue: SharedGpuQueue | None = None,
+        output_verifier: OutputVerifier | None = None,
+        stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
+        terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+        now_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._runner: FullRenderRunner = runner or BlenderFullRenderRunner()
+        self._now_fn: Callable[[], datetime] = now_fn or utc_now
+        self._gpu_queue: SharedGpuQueue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
+        self._config = RenderExecutionConfig(
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+        )
+        self._verifier: OutputVerifier = _resolve_verifier(
+            self._runner,
+            output_verifier,
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+        )
         self._lock = threading.Lock()
-        self._active_jobs: dict[str, _ActiveRenderJob] = {}
+        self._active_jobs: dict[str, RenderJobPlan] = {}
+
+    @property
+    def gpu_queue(self) -> SharedGpuQueue:
+        return self._gpu_queue
 
     def _acquire_render_inputs(
-        self, project_id: str, job_id: str, custom_scene_blend: Path | None
-    ) -> tuple[ResolvedProjectInputs, float, threading.Event, OccupancyHandle]:
-        cancel_event = threading.Event()
+        self,
+        project_id: str,
+        job_id: str,
+        custom_scene_blend: Path | None,
+        stop_event: threading.Event,
+    ) -> tuple[ResolvedProjectInputs, float, OccupancyHandle]:
         occupancy = self._store.acquire_project_occupancy(
             project_id,
             kind="render",
             holder=f"全片渲染任务 {job_id}",
             holder_fn=lambda: (
                 f"全片渲染取消中（任务 {job_id} 等待进程退出）"
-                if cancel_event.is_set()
+                if stop_event.is_set()
                 else f"全片渲染任务 {job_id}"
             ),
         )
@@ -297,51 +400,15 @@ class RenderService:
             if project.audio_overview is not None
             else (project.track.duration_sec or 5.0)
         )
-        return inputs, float(duration_sec), cancel_event, occupancy
-
-    def _append_log_and_update(
-        self,
-        project_id: str,
-        *,
-        render_state: RenderState | None = None,
-        render_step: Literal["pending", "running", "completed", "failed"] | None = None,
-        project_status: Literal["rendered"] | None = None,
-        log_level: Literal["info", "warning", "error"] | None = None,
-        log_message: str | None = None,
-        published_output: tuple[str, RenderPresetId, str] | None = None,
-    ) -> SongProject:
-        def _apply(latest: SongProject) -> SongProject:
-            base = (
-                record_published_output(
-                    latest,
-                    job_id=published_output[0],
-                    preset=published_output[1],
-                    filename=published_output[2],
-                )
-                if published_output is not None
-                else latest
-            )
-            updates: dict[str, object] = {}
-            if render_state is not None:
-                updates["render_state"] = render_state
-            if render_step is not None:
-                updates["steps"] = base.steps.model_copy(update={"render": render_step})
-            if project_status is not None:
-                updates["status"] = project_status
-            if log_message is not None:
-                entry = PipelineLogEntry(
-                    step="render", level=log_level or "info", message=log_message[:950]
-                )
-                updates["pipeline_logs"] = [*base.pipeline_logs, entry][-80:]
-            return base.model_copy(update=updates)
-
-        with self._lock:
-            return self._store.update(project_id, _apply, bump_edit_version=False)
+        return inputs, float(duration_sec), occupancy
 
     def _build_response(self, project: SongProject) -> RenderJobResponse:
+        job_id = project.render_state.job_id
+        snap = self._gpu_queue.get_snapshot(job_id) if job_id else None
+        enriched = enrich_render_state_with_queue(project.render_state, snap, now_fn=self._now_fn)
         return RenderJobResponse(
             project_id=project.project_id,
-            render_state=project.render_state,
+            render_state=enriched,
             steps=project.steps,
             pipeline_logs=project.pipeline_logs,
         )
@@ -363,17 +430,160 @@ class RenderService:
             return blend_path
         return None
 
-    def _release_job(self, project_id: str, job_id: str) -> None:
-        with self._lock:
-            active = self._active_jobs.get(project_id)
-            popped = (
-                self._active_jobs.pop(project_id)
-                if active is not None and active.job_id == job_id
-                else None
+    def _release_plan(self, plan: RenderJobPlan) -> None:
+        if not plan.started_execution.is_set():
+            now = self._now_fn()
+            queued_at = plan.initial_state.queued_at or now
+            wait_sec = round(max(0.0, (now - queued_at).total_seconds()), 3)
+            cancelled_state = plan.initial_state.model_copy(
+                update={
+                    "status": "cancelled",
+                    "phase": "cancelled",
+                    "queue_position": None,
+                    "ahead_count": 0,
+                    "queue_wait_sec": wait_sec,
+                    "execution_elapsed_sec": 0.0,
+                    "stage_message": "排队中的渲染任务已取消",
+                    "finished_at": now,
+                }
             )
-        if popped is not None:
-            popped.lease.release()
-            popped.occupancy.release()
+            update_render_project(
+                self._store,
+                self._lock,
+                plan.project_id,
+                expected_job_id=plan.job_id,
+                render_state=cancelled_state,
+                render_step="pending",
+                log_level="warning",
+                log_message="排队中的渲染任务已取消，未占用显卡执行",
+            )
+        with self._lock:
+            active = self._active_jobs.get(plan.project_id)
+            if active is not None and active.job_id == plan.job_id:
+                self._active_jobs.pop(plan.project_id, None)
+        plan.lease.release()
+        plan.occupancy.release()
+
+    def _build_initial_state(
+        self,
+        *,
+        job_id: str,
+        request: FullRenderRequest,
+        width: int,
+        height: int,
+        fps: int,
+        total_frames: int,
+        frames_relpath: str,
+        project: SongProject,
+    ) -> RenderState:
+        now = self._now_fn()
+        return RenderState(
+            job_id=job_id,
+            status="queued",
+            phase="queued",
+            preset=request.preset,
+            width=width,
+            height=height,
+            fps=fps,
+            total_frames=total_frames,
+            completed_frames=total_frames if request.encode_only else 0,
+            skipped_frames=total_frames if request.encode_only else 0,
+            progress_pct=85.0 if request.encode_only else 0.0,
+            stage_message=(
+                "排队中，等待重新封装 MP4..." if request.encode_only else "排队中，等待显卡队列..."
+            ),
+            error=None,
+            output_relpath=project.render_state.output_relpath,
+            output_url=project.render_state.output_url,
+            frames_dir_relpath=frames_relpath,
+            resumed=request.encode_only,
+            queued_at=now,
+            started_at=now,
+            finished_at=None,
+        )
+
+    def _resolve_plan_geometry(
+        self,
+        project_id: str,
+        request: FullRenderRequest,
+        inputs: ResolvedProjectInputs,
+        duration_sec: float,
+        custom_scene_blend: Path | None,
+    ) -> tuple[int, int, int, int, str, Path, str]:
+        preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
+        width = request.width or preset_w
+        height = request.height or preset_h
+        fps = request.fps or preset_fps
+        total_frames = max(1, int(round(duration_sec * fps)))
+        frames_relpath = f"render/frames_{request.preset}"
+        frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
+        if request.encode_only:
+            validate_encode_only_frames(frames_dir, frames_relpath, total_frames)
+        fingerprint = compute_render_fingerprint(
+            preset=request.preset,
+            width=width,
+            height=height,
+            fps=fps,
+            project=inputs.project,
+            audio_path=inputs.audio_path,
+            cover_path=inputs.cover_path,
+            background_path=inputs.background_path,
+            custom_scene_blend=custom_scene_blend,
+        )
+        return width, height, fps, total_frames, frames_relpath, frames_dir, fingerprint
+
+    def _build_plan(
+        self,
+        project_id: str,
+        job_id: str,
+        request: FullRenderRequest,
+        custom_scene_blend: Path | None,
+        inputs: ResolvedProjectInputs,
+        duration_sec: float,
+        occupancy: OccupancyHandle,
+        stop_event: threading.Event,
+    ) -> RenderJobPlan:
+        project = inputs.project
+        width, height, fps, total_frames, frames_relpath, frames_dir, fingerprint = (
+            self._resolve_plan_geometry(
+                project_id, request, inputs, duration_sec, custom_scene_blend
+            )
+        )
+        output_filename = f"final_{request.preset}.mp4"
+        output_relpath = f"output/{output_filename}"
+        initial_state = self._build_initial_state(
+            job_id=job_id,
+            request=request,
+            width=width,
+            height=height,
+            fps=fps,
+            total_frames=total_frames,
+            frames_relpath=frames_relpath,
+            project=project,
+        )
+        return RenderJobPlan(
+            project_id=project_id,
+            job_id=job_id,
+            template_id=project.template_id,
+            components=project.visual_components,
+            audio_path=inputs.audio_path,
+            features_path=inputs.features_path,
+            cover_path=inputs.cover_path,
+            bg_path=inputs.background_path,
+            frames_dir=frames_dir,
+            render_fingerprint=fingerprint,
+            output_mp4=self._store.resolve_asset_path(project_id, output_relpath),
+            output_relpath=output_relpath,
+            output_filename=output_filename,
+            initial_state=initial_state,
+            duration_sec=duration_sec,
+            resume=request.resume,
+            encode_only=request.encode_only,
+            custom_scene_blend=custom_scene_blend,
+            lease=inputs.lease,
+            occupancy=occupancy,
+            stop_event=stop_event,
+        )
 
     def start_render(
         self,
@@ -382,347 +592,115 @@ class RenderService:
     ) -> RenderJobResponse:
         request = req or FullRenderRequest()
         job_id = f"render-{secrets.token_hex(4)}"
+        stop_event = threading.Event()
         custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
-        inputs, duration_sec, cancel_event, occupancy = self._acquire_render_inputs(
-            project_id, job_id, custom_scene_blend
+        inputs, duration_sec, occupancy = self._acquire_render_inputs(
+            project_id, job_id, custom_scene_blend, stop_event
         )
-        project = inputs.project
         try:
-            preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
-            width = request.width or preset_w
-            height = request.height or preset_h
-            fps = request.fps or preset_fps
-            total_frames = max(1, int(round(duration_sec * fps)))
-            frames_relpath = f"render/frames_{request.preset}"
-            frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
-            render_fingerprint = compute_render_fingerprint(
-                preset=request.preset,
-                width=width,
-                height=height,
-                fps=fps,
-                project=project,
-                audio_path=inputs.audio_path,
-                cover_path=inputs.cover_path,
-                background_path=inputs.background_path,
-                custom_scene_blend=custom_scene_blend,
+            plan = self._build_plan(
+                project_id,
+                job_id,
+                request,
+                custom_scene_blend,
+                inputs,
+                duration_sec,
+                occupancy,
+                stop_event,
             )
-            output_filename = f"final_{request.preset}.mp4"
-            output_relpath = f"output/{output_filename}"
-            output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
-            if request.encode_only:
-                validate_encode_only_frames(frames_dir, frames_relpath, total_frames)
+            mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
+            if custom_scene_blend is not None and not request.encode_only:
+                mode_label += "（基于手改 scene.blend）"
+            start_entry = PipelineLogEntry(
+                step="render",
+                level="info",
+                message=(
+                    f"已加入共享显卡队列：{mode_label}"
+                    f"（{plan.initial_state.width}x{plan.initial_state.height}"
+                    f" @ {plan.initial_state.fps}fps，共 {plan.initial_state.total_frames} 帧）"
+                ),
+            )
             with self._lock:
                 existing = self._active_jobs.get(project_id)
-                if existing is not None and existing.thread.is_alive():
+                if existing is not None:
                     raise RenderConflictError(
                         f"A render job ({existing.job_id}) is already running for {project_id}"
                     )
-                initial_state = RenderState(
-                    job_id=job_id,
-                    status="queued",
-                    preset=request.preset,
-                    width=width,
-                    height=height,
-                    fps=fps,
-                    total_frames=total_frames,
-                    completed_frames=total_frames if request.encode_only else 0,
-                    skipped_frames=total_frames if request.encode_only else 0,
-                    progress_pct=85.0 if request.encode_only else 0.0,
-                    stage_message=(
-                        "准备重新封装 MP4..." if request.encode_only else "排队中，准备启动渲染..."
-                    ),
-                    error=None,
-                    output_relpath=project.render_state.output_relpath,
-                    output_url=project.render_state.output_url,
-                    frames_dir_relpath=frames_relpath,
-                    resumed=request.encode_only,
-                    started_at=utc_now(),
-                    finished_at=None,
-                )
-                mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
-                if custom_scene_blend is not None and not request.encode_only:
-                    mode_label += "（基于手改 scene.blend）"
-                start_entry = PipelineLogEntry(
-                    step="render",
-                    level="info",
-                    message=(
-                        f"启动{mode_label}（{width}x{height} @ {fps}fps，共 {total_frames} 帧）"
-                    ),
-                )
                 saved = self._store.update(
                     project_id,
                     lambda latest: latest.model_copy(
                         update={
-                            "render_state": initial_state,
+                            "render_state": plan.initial_state,
                             "steps": latest.steps.model_copy(update={"render": "running"}),
                             "pipeline_logs": [*latest.pipeline_logs, start_entry][-80:],
                         }
                     ),
                     bump_edit_version=False,
                 )
-                worker = threading.Thread(
-                    target=self._run_worker,
-                    kwargs={
-                        "project_id": project_id,
-                        "job_id": job_id,
-                        "template_id": project.template_id,
-                        "components": project.visual_components,
-                        "audio_path": inputs.audio_path,
-                        "features_path": inputs.features_path,
-                        "cover_path": inputs.cover_path,
-                        "bg_path": inputs.background_path,
-                        "frames_dir": frames_dir,
-                        "render_fingerprint": render_fingerprint,
-                        "output_mp4": output_mp4,
-                        "output_relpath": output_relpath,
-                        "output_filename": output_filename,
-                        "state": initial_state,
-                        "duration_sec": duration_sec,
-                        "resume": request.resume,
-                        "encode_only": request.encode_only,
-                        "custom_scene_blend": custom_scene_blend,
-                        "cancel_event": cancel_event,
-                    },
-                    daemon=True,
-                    name=f"hzloom-render-{project_id}",
+                self._active_jobs[project_id] = plan
+            kind: GpuTaskKind = "encode_only" if request.encode_only else "full_render"
+            try:
+                self._gpu_queue.submit(
+                    project_id,
+                    kind,
+                    lambda q_cancel: execute_render_plan(
+                        plan=plan,
+                        store=self._store,
+                        lock=self._lock,
+                        gpu_queue=self._gpu_queue,
+                        runner=self._runner,
+                        verifier=self._verifier,
+                        config=self._config,
+                        now_fn=self._now_fn,
+                        queue_cancel_event=q_cancel,
+                    ),
+                    on_release=lambda: self._release_plan(plan),
+                    task_id=job_id,
                 )
-                self._active_jobs[project_id] = _ActiveRenderJob(
-                    job_id, cancel_event, worker, inputs.lease, occupancy
-                )
-                try:
-                    worker.start()
-                except Exception:
+            except Exception:
+                with self._lock:
                     self._active_jobs.pop(project_id, None)
-                    raise
+                raise
         except Exception:
             inputs.lease.release()
             occupancy.release()
             raise
         return self._build_response(saved)
 
-    def _run_worker(
-        self,
-        *,
-        project_id: str,
-        job_id: str,
-        template_id: str,
-        components: VisualComponents,
-        audio_path: Path,
-        features_path: Path,
-        cover_path: Path | None,
-        bg_path: Path | None,
-        frames_dir: Path,
-        render_fingerprint: str,
-        output_mp4: Path,
-        output_relpath: str,
-        output_filename: str,
-        state: RenderState,
-        duration_sec: float,
-        resume: bool,
-        encode_only: bool,
-        custom_scene_blend: Path | None,
-        cancel_event: threading.Event,
-    ) -> None:
-        current = state
-        try:
-            if not encode_only:
-                current = current.model_copy(
-                    update={
-                        "status": "rendering_frames",
-                        "stage_message": "正在渲染 PNG 帧序列...",
-                    }
-                )
-                self._append_log_and_update(project_id, render_state=current)
-
-                last_saved_frame = -1
-
-                def _on_progress(completed: int, total: int, skipped: int) -> None:
-                    nonlocal current, last_saved_frame
-                    pct = round((completed / max(1, total)) * 85.0, 1)
-                    current = current.model_copy(
-                        update={
-                            "status": "rendering_frames",
-                            "total_frames": total,
-                            "completed_frames": completed,
-                            "skipped_frames": skipped,
-                            "resumed": skipped > 0,
-                            "progress_pct": pct,
-                            "stage_message": (
-                                f"渲染帧序列 {completed}/{total}"
-                                + (f"（断点续渲已跳过 {skipped} 帧）" if skipped > 0 else "")
-                            ),
-                        }
-                    )
-                    # Throttle disk writes on long renders while keeping tests & UI responsive.
-                    if completed == total or completed - last_saved_frame >= max(1, total // 30):
-                        last_saved_frame = completed
-                        self._append_log_and_update(project_id, render_state=current)
-
-                frames_dir.mkdir(parents=True, exist_ok=True)
-                fp_path = frames_dir / ".render_fingerprint"
-                if fp_path.is_file():
-                    existing_fp = fp_path.read_text(encoding="utf-8").strip()
-                    if existing_fp != render_fingerprint:
-                        for stale_png in frames_dir.glob("frame_*.png"):
-                            stale_png.unlink(missing_ok=True)
-                fp_path.write_text(render_fingerprint, encoding="utf-8")
-
-                completed, skipped = self._runner.render_frames(
-                    project_id=project_id,
-                    template_id=template_id,
-                    components=components,
-                    audio_path=audio_path,
-                    audio_features_path=features_path,
-                    cover_path=cover_path,
-                    background_path=bg_path,
-                    frames_dir=frames_dir,
-                    width=current.width,
-                    height=current.height,
-                    fps=current.fps,
-                    duration_sec=duration_sec,
-                    resume=resume,
-                    cancel_event=cancel_event,
-                    on_progress=_on_progress,
-                    custom_scene_blend=custom_scene_blend,
-                )
-                current = current.model_copy(
-                    update={
-                        "completed_frames": completed,
-                        "skipped_frames": skipped,
-                        "resumed": skipped > 0,
-                        "progress_pct": 85.0,
-                    }
-                )
-                if skipped > 0:
-                    self._append_log_and_update(
-                        project_id,
-                        render_state=current,
-                        log_level="info",
-                        log_message=f"帧序列渲染完成，断点续渲共跳过 {skipped} 帧已落盘帧",
-                    )
-
-            if cancel_event.is_set():
-                raise InterruptedError("Render cancelled by user")
-
-            current = current.model_copy(
-                update={
-                    "status": "encoding",
-                    "progress_pct": 90.0,
-                    "stage_message": "正在使用 FFmpeg NVENC 封装 BT.709 MP4...",
-                }
-            )
-            self._append_log_and_update(
-                project_id,
-                render_state=current,
-                log_level="info",
-                log_message="开始 FFmpeg NVENC 封装（BT.709 + 原曲 AAC 音频）",
-            )
-
-            self._encode_and_publish_mp4(
-                frames_dir=frames_dir,
-                audio_path=audio_path,
-                output_mp4=output_mp4,
-                job_id=job_id,
-                fps=current.fps,
-                duration_sec=duration_sec,
-                cancel_event=cancel_event,
-            )
-
-            output_url = f"/api/projects/{project_id}/output/{output_filename}?job={job_id}"
-            current = current.model_copy(
-                update={
-                    "status": "completed",
-                    "completed_frames": current.total_frames,
-                    "progress_pct": 100.0,
-                    "stage_message": "全片 MP4 渲染完成",
-                    "output_relpath": output_relpath,
-                    "output_url": output_url,
-                    "finished_at": utc_now(),
-                }
-            )
-            self._append_log_and_update(
-                project_id,
-                render_state=current,
-                render_step="completed",
-                project_status="rendered",
-                log_level="info",
-                log_message=f"全片 MP4 导出成功：{output_relpath}",
-                published_output=(job_id, current.preset, output_filename),
-            )
-        except InterruptedError:
-            current = current.model_copy(
-                update={
-                    "status": "cancelled",
-                    "stage_message": "渲染任务已取消（已落盘帧已保留，可断点续渲）",
-                    "finished_at": utc_now(),
-                }
-            )
-            self._append_log_and_update(
-                project_id,
-                render_state=current,
-                render_step="pending",
-                log_level="warning",
-                log_message="渲染任务已取消，已完成的 PNG 帧已保留用于下次断点续渲",
-            )
-        except Exception as exc:
-            current = current.model_copy(
-                update={
-                    "status": "failed",
-                    "error": str(exc),
-                    "stage_message": f"渲染失败：{exc}",
-                    "finished_at": utc_now(),
-                }
-            )
-            self._append_log_and_update(
-                project_id,
-                render_state=current,
-                render_step="failed",
-                log_level="error",
-                log_message=f"全片渲染失败：{exc}",
-            )
-        finally:
-            self._release_job(project_id, job_id)
-
     def get_render_status(self, project_id: str) -> RenderJobResponse:
         project = self._store.get(project_id)
         return self._build_response(project)
 
-    def cancel_render(self, project_id: str) -> RenderJobResponse:
-        project = self._store.get(project_id)
+    def cancel_render(self, project_id: str, *, job_id: str | None = None) -> RenderJobResponse:
         with self._lock:
             active = self._active_jobs.get(project_id)
-            if active is not None and active.thread.is_alive():
-                active.cancel_event.set()
-        return self._build_response(project)
+        if active is None or (job_id is not None and active.job_id != job_id):
+            return self.get_render_status(project_id)
 
-    def _encode_and_publish_mp4(
-        self,
-        *,
-        frames_dir: Path,
-        audio_path: Path,
-        output_mp4: Path,
-        job_id: str,
-        fps: int,
-        duration_sec: float,
-        cancel_event: threading.Event,
-    ) -> None:
-        staged_mp4 = staged_output_path(output_mp4, job_id)
-        output_mp4.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self._runner.encode_mp4(
-                frames_dir=frames_dir,
-                audio_path=audio_path,
-                output_mp4=staged_mp4,
-                fps=fps,
-                duration_sec=duration_sec,
-                cancel_event=cancel_event,
-            )
-            if cancel_event.is_set():
-                raise InterruptedError("Render cancelled before publishing MP4")
-            os.replace(staged_mp4, output_mp4)
-        except Exception:
-            staged_mp4.unlink(missing_ok=True)
-            raise
+        snap = self._gpu_queue.cancel_task(active.job_id)
+        if snap is not None and snap.status == "cancelling":
+            active.stop_event.set()
+            now = self._now_fn()
+
+            def _mark_cancelling(latest: SongProject) -> SongProject:
+                rs = latest.render_state
+                if rs.job_id != active.job_id or rs.status in {"completed", "cancelled", "failed"}:
+                    return latest
+                return latest.model_copy(
+                    update={
+                        "render_state": rs.model_copy(
+                            update={
+                                "phase": "cancelling",
+                                "cancel_requested_at": now,
+                                "stage_message": "正在停止渲染任务，等待子进程退出...",
+                            }
+                        )
+                    }
+                )
+
+            with self._lock:
+                self._store.update(project_id, _mark_cancelling, bump_edit_version=False)
+        return self.get_render_status(project_id)
 
     def resolve_output_file(self, project_id: str, filename: str) -> tuple[Path, str]:
         media = open_published_output(self._store, project_id, filename)
