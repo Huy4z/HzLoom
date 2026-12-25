@@ -6,7 +6,6 @@ import re
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 from hzloom.ai_agent import run_ai_kickstart, run_ai_tune
 from hzloom.asset_publishing import (
@@ -23,6 +22,12 @@ from hzloom.llm_gateway import LlmGateway, OpenAICompatibleGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures
+from hzloom.project_errors import (
+    AssetKind as AssetKind,
+)
+from hzloom.project_errors import (
+    AssetNotFoundError as AssetNotFoundError,
+)
 from hzloom.project_models import (
     AiTuneResponse,
     AiTuneSnapshot,
@@ -41,12 +46,6 @@ from hzloom.template_registry import TemplatePackError, load_template_pack
 from hzloom.visual_components import VisualComponents
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
-
-AssetKind = Literal["audio", "cover", "background", "effective_background"]
-
-
-class AssetNotFoundError(LookupError):
-    """Raised when a requested project asset or analysis artifact does not exist."""
 
 
 def _generate_project_id(name: str | None) -> str:

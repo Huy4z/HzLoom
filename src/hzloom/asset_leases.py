@@ -23,7 +23,7 @@ AssetSlot = Literal["audio", "cover", "background"]
 
 _STAGED_ASSET_RE = re.compile(r"^inputs/(?:audio|cover|background)_[0-9a-f]{12}\.[a-z0-9]+$")
 _STAGED_FEATURES_RE = re.compile(r"^audio_features_[0-9a-f]{12}\.json$")
-_TEMP_FILE_RE = re.compile(r"^\..+\.tmp$")
+_TEMP_FILE_RE = re.compile(r"^(?:\..+\.tmp|\.tmp_.+)$")
 
 
 def normalize_relpath(relpath: str) -> str:
@@ -272,6 +272,26 @@ class ProjectFileLeaseRegistry:
                     return lease.holder
         return None
 
+    def project_holders(self, project_id: str) -> list[str]:
+        with self._lock:
+            return list(
+                dict.fromkeys(
+                    lease.holder
+                    for lease in self._leases.values()
+                    if lease.project_id == project_id
+                )
+            )
+
+    def blocking_project_holders(self, project_id: str) -> list[str]:
+        with self._lock:
+            return list(
+                dict.fromkeys(
+                    lease.holder
+                    for lease in self._leases.values()
+                    if lease.project_id == project_id and lease.block_replace
+                )
+            )
+
     def run_or_defer_cleanup(
         self,
         project_id: str,
@@ -329,7 +349,12 @@ def recover_project_directory(
     committed = committed_asset_relpaths(project)
     lease_check = is_leased or (lambda _relpath: False)
     removed: list[str] = []
-    for directory in (project_dir, project_dir / "inputs"):
+    for directory in (
+        project_dir,
+        project_dir / "inputs",
+        project_dir / "previews",
+        project_dir / "output",
+    ):
         removed.extend(_cleanup_directory_residue(directory, project_dir, committed, lease_check))
     return removed
 
@@ -343,7 +368,7 @@ def recover_store_root(
         return {}
     cleaned: dict[str, list[str]] = {}
     for child in root_dir.iterdir():
-        if not child.is_dir():
+        if not child.is_dir() or child.name.startswith("."):
             continue
         project_id = child.name
 

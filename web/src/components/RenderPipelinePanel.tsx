@@ -3,6 +3,8 @@ import { useState } from "react";
 import {
   type FullRenderInput,
   type PipelineLogEntry,
+  type ProjectCacheCleanupInput,
+  type ProjectCacheSummaryResponse,
   type ProjectPipelineSteps,
   type RenderPresetId,
   type RenderState,
@@ -11,7 +13,10 @@ import {
   type StepStatus,
 } from "../api/projects";
 
-export const RENDER_PRESET_OPTIONS: Array<{ id: RenderPresetId; label: string }> = [
+export const RENDER_PRESET_OPTIONS: Array<{
+  id: RenderPresetId;
+  label: string;
+}> = [
   { id: "1080p60", label: "1080p 60fps（默认 16:9 标准高刷）" },
   { id: "1080p30", label: "1080p 30fps（快速档 16:9）" },
   { id: "2k60", label: "2K 60fps（2560×1440 高清）" },
@@ -36,6 +41,9 @@ interface RenderPipelinePanelProps {
   onStartRender: (input: FullRenderInput) => Promise<void>;
   onCancelRender: () => Promise<void>;
   onRerunStep: (step: RerunStepName, input?: StepRerunInput) => Promise<void>;
+  cacheSummary?: ProjectCacheSummaryResponse | null;
+  cacheNotice?: string | null;
+  onCleanupCache?: (input: ProjectCacheCleanupInput) => Promise<void>;
 }
 
 export function RenderPipelinePanel({
@@ -47,21 +55,39 @@ export function RenderPipelinePanel({
   onStartRender,
   onCancelRender,
   onRerunStep,
+  cacheSummary,
+  cacheNotice,
+  onCleanupCache,
 }: RenderPipelinePanelProps) {
-  const [preset, setPreset] = useState<RenderPresetId>(renderState?.preset ?? "1080p60");
+  const [preset, setPreset] = useState<RenderPresetId>(
+    renderState?.preset ?? "1080p60",
+  );
   const [resume, setResume] = useState<boolean>(true);
+  const [confirmingClearFrames, setConfirmingClearFrames] =
+    useState<boolean>(false);
 
   const status = renderState?.status ?? "idle";
-  const isActive = status === "queued" || status === "rendering_frames" || status === "encoding";
-  const progressPct = Math.min(100, Math.max(0, renderState?.progress_pct ?? 0));
+  const isActive =
+    status === "queued" ||
+    status === "rendering_frames" ||
+    status === "encoding";
+  const progressPct = Math.min(
+    100,
+    Math.max(0, renderState?.progress_pct ?? 0),
+  );
 
-  const linearSteps: Array<{ key: string; label: string; state: StepStatus }> = [
-    { key: "upload", label: "1. 上传素材", state: steps.upload },
-    { key: "analyze", label: "2. 音频分析", state: steps.analyze },
-    { key: "ai_kickstart", label: "3. AI 起手", state: steps.ai_kickstart ?? "pending" },
-    { key: "preview", label: "4. 局部预览", state: steps.preview },
-    { key: "render", label: "5. 全片渲染", state: steps.render },
-  ];
+  const linearSteps: Array<{ key: string; label: string; state: StepStatus }> =
+    [
+      { key: "upload", label: "1. 上传素材", state: steps.upload },
+      { key: "analyze", label: "2. 音频分析", state: steps.analyze },
+      {
+        key: "ai_kickstart",
+        label: "3. AI 起手",
+        state: steps.ai_kickstart ?? "pending",
+      },
+      { key: "preview", label: "4. 局部预览", state: steps.preview },
+      { key: "render", label: "5. 全片渲染", state: steps.render },
+    ];
 
   return (
     <section className="card" aria-label="全片 MP4 渲染导出与步骤流水线">
@@ -69,10 +95,13 @@ export function RenderPipelinePanel({
         <div>
           <h3 className="card__title">全片 MP4 渲染导出与步骤流水线</h3>
           <p className="card__subtitle">
-            按独立 PNG 帧序列渲染（天然支持中断续渲），全部完成后由 FFmpeg NVENC 写入 BT.709 色彩标签并封装原曲音频。
+            按独立 PNG 帧序列渲染（天然支持中断续渲），全部完成后由 FFmpeg NVENC
+            写入 BT.709 色彩标签并封装原曲音频。
           </p>
         </div>
-        <span className={`pill ${status === "completed" ? "pill--ok" : isActive ? "pill--accent" : ""}`}>
+        <span
+          className={`pill ${status === "completed" ? "pill--ok" : isActive ? "pill--accent" : ""}`}
+        >
           {status === "idle"
             ? "就绪"
             : status === "queued"
@@ -112,7 +141,10 @@ export function RenderPipelinePanel({
       </div>
 
       {/* Render controls */}
-      <div className="form-grid" style={{ alignItems: "end", marginBottom: "12px" }}>
+      <div
+        className="form-grid"
+        style={{ alignItems: "end", marginBottom: "12px" }}
+      >
         <label className="field">
           <span className="field__label">输出画质档位</span>
           <select
@@ -130,7 +162,10 @@ export function RenderPipelinePanel({
           </select>
         </label>
 
-        <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <label
+          className="field"
+          style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}
+        >
           <input
             type="checkbox"
             checked={resume}
@@ -141,7 +176,10 @@ export function RenderPipelinePanel({
         </label>
       </div>
 
-      <div className="actions-row" style={{ flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}>
+      <div
+        className="actions-row"
+        style={{ flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}
+      >
         <button
           type="button"
           className="btn btn--primary"
@@ -187,7 +225,66 @@ export function RenderPipelinePanel({
         >
           仅重编码 MP4
         </button>
+
+        {onCleanupCache && cacheSummary?.has_resumable_frames && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={isActive || busy}
+            onClick={() => setConfirmingClearFrames(true)}
+          >
+            清理续渲帧缓存
+          </button>
+        )}
       </div>
+
+      {confirmingClearFrames && onCleanupCache && (
+        <div
+          className="alert alert--reminder"
+          role="status"
+          style={{ marginBottom: "14px" }}
+        >
+          <span>
+            {cacheSummary?.clear_frames_warning ??
+              "清理续渲帧将删除已落盘的续渲帧，下次导出或重编码需从头重新渲染；原始素材、宣发灵感笔记、手改 Blender 场景和已有成片 MP4 会完整保留。"}
+          </span>
+          <div className="actions-row" style={{ gap: "8px" }}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--danger"
+              disabled={isActive || busy}
+              onClick={() => {
+                setConfirmingClearFrames(false);
+                void onCleanupCache({
+                  clear_expired_previews: true,
+                  clear_resumable_frames: true,
+                  confirm_lose_resume: true,
+                });
+              }}
+            >
+              确认清理续渲帧
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={busy}
+              onClick={() => setConfirmingClearFrames(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cacheNotice && (
+        <div
+          className="alert alert--reminder"
+          role="status"
+          style={{ marginBottom: "14px" }}
+        >
+          <span>{cacheNotice}</span>
+        </div>
+      )}
 
       {/* Live progress bar */}
       {renderState && status !== "idle" && (
@@ -202,10 +299,12 @@ export function RenderPipelinePanel({
           >
             <span>
               {renderState.stage_message || "处理中..."}
-              {renderState.skipped_frames > 0 && ` · 断点续渲已跳过 ${renderState.skipped_frames} 帧`}
+              {renderState.skipped_frames > 0 &&
+                ` · 断点续渲已跳过 ${renderState.skipped_frames} 帧`}
             </span>
             <span>
-              {renderState.completed_frames}/{renderState.total_frames} 帧 ({progressPct.toFixed(1)}%)
+              {renderState.completed_frames}/{renderState.total_frames} 帧 (
+              {progressPct.toFixed(1)}%)
             </span>
           </div>
           <div
@@ -230,7 +329,11 @@ export function RenderPipelinePanel({
             />
           </div>
           {renderState.error && (
-            <div className="alert alert--error" role="alert" style={{ marginTop: "8px" }}>
+            <div
+              className="alert alert--error"
+              role="alert"
+              style={{ marginTop: "8px" }}
+            >
               <span>{renderState.error}</span>
             </div>
           )}
@@ -240,7 +343,10 @@ export function RenderPipelinePanel({
       {/* Completed MP4 preview & locator */}
       {renderState?.output_url && status === "completed" && (
         <div style={{ marginBottom: "14px" }}>
-          <div className="actions-row" style={{ justifyContent: "space-between", marginBottom: "8px" }}>
+          <div
+            className="actions-row"
+            style={{ justifyContent: "space-between", marginBottom: "8px" }}
+          >
             <span className="pill pill--ok">
               成片路径：<code>{renderState.output_relpath}</code>
             </span>
@@ -258,7 +364,12 @@ export function RenderPipelinePanel({
             controls
             aria-label="最终成片 MP4 预览"
             src={renderState.output_url}
-            style={{ width: "100%", maxHeight: "360px", borderRadius: "10px", background: "#000" }}
+            style={{
+              width: "100%",
+              maxHeight: "360px",
+              borderRadius: "10px",
+              background: "#000",
+            }}
           />
         </div>
       )}

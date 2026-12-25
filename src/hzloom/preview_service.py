@@ -2,36 +2,46 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
+import os
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel, Field
 
 from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
+from hzloom.cache_cleanup import DEFAULT_PREVIEW_RETENTION_DAYS, cleanup_expired_previews
 from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
-from hzloom.media_assets import MediaValidationError, guess_media_type
+from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
 from hzloom.overlay import build_overlay_assets
+from hzloom.preview_cache import (
+    PreviewKind as PreviewKind,
+)
+from hzloom.preview_cache import (
+    compute_preview_cache_key as compute_preview_cache_key,
+)
+from hzloom.preview_cache import (
+    file_fingerprint as _file_fingerprint,
+)
 from hzloom.project_models import SongProject, utc_now
-from hzloom.project_service import AssetNotFoundError
 from hzloom.project_store import ProjectStore
+from hzloom.published_artifacts import (
+    open_published_preview,
+    record_published_preview,
+    staged_preview_path,
+)
 from hzloom.renderer import (
     load_template_pack,
     render_frame_sequence,
     render_single_frame,
 )
 from hzloom.visual_components import VisualComponents
-
-PreviewKind = Literal["frame", "clip"]
-_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 class FramePreviewRequest(BaseModel):
@@ -244,43 +254,6 @@ class BlenderPreviewRunner:
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def _file_fingerprint(path: Path | None) -> str:
-    if path is None or not path.is_file():
-        return "none"
-    stat = path.stat()
-    return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
-
-
-def compute_preview_cache_key(
-    *,
-    kind: PreviewKind,
-    project: SongProject,
-    audio_path: Path,
-    cover_path: Path | None,
-    background_path: Path | None,
-    params: dict[str, object],
-) -> str:
-    """Compute a deterministic 16-char content hash for preview cache lookup."""
-    payload = {
-        "kind": kind,
-        "template_id": project.template_id,
-        "visual_components": project.visual_components.model_dump(mode="json"),
-        "track": {
-            "title": project.track.title,
-            "artist": project.track.artist,
-            "genre": project.track.genre,
-        },
-        "assets": {
-            "audio": _file_fingerprint(audio_path),
-            "cover": _file_fingerprint(cover_path),
-            "background": _file_fingerprint(background_path),
-        },
-        "params": params,
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
-
-
 class PreviewService:
     """Coordinates on-demand TruePreview rendering and hash-based cache reuse."""
 
@@ -289,9 +262,13 @@ class PreviewService:
         store: ProjectStore,
         *,
         runner: PreviewRunner | None = None,
+        now_fn: Callable[[], datetime] | None = None,
+        retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
     ) -> None:
         self._store = store
         self._runner: PreviewRunner = runner or BlenderPreviewRunner()
+        self._now_fn: Callable[[], datetime] = now_fn or utc_now
+        self._retention_days = retention_days
 
     def _acquire_inputs(
         self, project_id: str, custom_scene_blend: Path | None
@@ -306,17 +283,42 @@ class PreviewService:
             custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
         )
 
-    def _mark_preview_ready(self, project_id: str) -> None:
-        self._store.update(
-            project_id,
-            lambda latest: latest.model_copy(
+    def _publish_preview_record(
+        self,
+        project_id: str,
+        *,
+        kind: PreviewKind,
+        cache_key: str,
+        filename: str,
+        mark_ready: bool,
+    ) -> None:
+        now = self._now_fn()
+
+        def _apply(latest: SongProject) -> SongProject:
+            updated = record_published_preview(
+                latest, kind=kind, cache_key=cache_key, filename=filename, now=now
+            )
+            if not mark_ready:
+                return updated
+            return updated.model_copy(
                 update={
-                    "status": latest.status if latest.status == "rendered" else "preview_ready",
-                    "steps": latest.steps.model_copy(update={"preview": "completed"}),
+                    "status": updated.status if updated.status == "rendered" else "preview_ready",
+                    "steps": updated.steps.model_copy(update={"preview": "completed"}),
                 }
-            ),
-            bump_edit_version=False,
-        )
+            )
+
+        self._store.update(project_id, _apply, bump_edit_version=False)
+        if mark_ready:
+            cleanup_expired_previews(
+                self._store, project_id, now=now, retention_days=self._retention_days
+            )
+
+    def _is_cache_hit(
+        self, project: SongProject, filename: str, output_path: Path, force: bool
+    ) -> bool:
+        if force or not output_path.is_file():
+            return False
+        return any(rec.filename == filename for rec in project.published_previews)
 
     def _resolve_custom_scene(
         self, project_id: str, use_custom_scene: bool | None
@@ -341,6 +343,7 @@ class PreviewService:
         self,
         inputs: ResolvedProjectInputs,
         *,
+        cache_key: str,
         output_png: Path,
         frame_time: float,
         width: int,
@@ -348,6 +351,7 @@ class PreviewService:
         custom_scene_blend: Path | None,
     ) -> float:
         t0 = time.perf_counter()
+        staged_png = staged_preview_path(output_png)
         try:
             output_png.parent.mkdir(parents=True, exist_ok=True)
             self._runner.render_frame(
@@ -358,22 +362,31 @@ class PreviewService:
                 audio_features_path=inputs.features_path,
                 cover_path=inputs.cover_path,
                 background_path=inputs.background_path,
-                output_png=output_png,
+                output_png=staged_png,
                 frame_time_sec=frame_time,
                 width=width,
                 height=height,
                 custom_scene_blend=custom_scene_blend,
             )
+            os.replace(staged_png, output_png)
         except Exception as exc:
+            staged_png.unlink(missing_ok=True)
             raise PreviewRenderError(f"Single-frame preview render failed: {exc}") from exc
         elapsed = round(time.perf_counter() - t0, 3)
-        self._mark_preview_ready(inputs.project.project_id)
+        self._publish_preview_record(
+            inputs.project.project_id,
+            kind="frame",
+            cache_key=cache_key,
+            filename=output_png.name,
+            mark_ready=True,
+        )
         return elapsed
 
     def _render_clip_uncached(
         self,
         inputs: ResolvedProjectInputs,
         *,
+        cache_key: str,
         output_mp4: Path,
         start_sec: float,
         duration_sec: float,
@@ -383,6 +396,7 @@ class PreviewService:
         custom_scene_blend: Path | None,
     ) -> float:
         t0 = time.perf_counter()
+        staged_mp4 = staged_preview_path(output_mp4)
         try:
             output_mp4.parent.mkdir(parents=True, exist_ok=True)
             self._runner.render_clip(
@@ -393,7 +407,7 @@ class PreviewService:
                 audio_features_path=inputs.features_path,
                 cover_path=inputs.cover_path,
                 background_path=inputs.background_path,
-                output_mp4=output_mp4,
+                output_mp4=staged_mp4,
                 start_sec=start_sec,
                 duration_sec=duration_sec,
                 width=width,
@@ -401,10 +415,18 @@ class PreviewService:
                 fps=fps,
                 custom_scene_blend=custom_scene_blend,
             )
+            os.replace(staged_mp4, output_mp4)
         except Exception as exc:
+            staged_mp4.unlink(missing_ok=True)
             raise PreviewRenderError(f"Clip preview render failed: {exc}") from exc
         elapsed = round(time.perf_counter() - t0, 3)
-        self._mark_preview_ready(inputs.project.project_id)
+        self._publish_preview_record(
+            inputs.project.project_id,
+            kind="clip",
+            cache_key=cache_key,
+            filename=output_mp4.name,
+            mark_ready=True,
+        )
         return elapsed
 
     def render_frame_preview(
@@ -449,19 +471,26 @@ class PreviewService:
             filename = f"frame_{cache_key}.png"
             output_png = self._store.resolve_asset_path(project_id, f"previews/{filename}")
             url = f"/api/projects/{project_id}/previews/{filename}"
-            cache_hit = output_png.is_file() and not request.force
-            elapsed = (
-                0.0
-                if cache_hit
-                else self._render_frame_uncached(
+            cache_hit = self._is_cache_hit(project, filename, output_png, request.force)
+            if cache_hit:
+                self._publish_preview_record(
+                    project_id,
+                    kind="frame",
+                    cache_key=cache_key,
+                    filename=filename,
+                    mark_ready=False,
+                )
+                elapsed = 0.0
+            else:
+                elapsed = self._render_frame_uncached(
                     inputs,
+                    cache_key=cache_key,
                     output_png=output_png,
                     frame_time=frame_time,
                     width=request.width,
                     height=request.height,
                     custom_scene_blend=custom_scene_blend,
                 )
-            )
         return PreviewArtifactResponse(
             kind="frame",
             cache_key=cache_key,
@@ -521,12 +550,20 @@ class PreviewService:
             filename = f"clip_{cache_key}.mp4"
             output_mp4 = self._store.resolve_asset_path(project_id, f"previews/{filename}")
             url = f"/api/projects/{project_id}/previews/{filename}"
-            cache_hit = output_mp4.is_file() and not request.force
-            elapsed = (
-                0.0
-                if cache_hit
-                else self._render_clip_uncached(
+            cache_hit = self._is_cache_hit(project, filename, output_mp4, request.force)
+            if cache_hit:
+                self._publish_preview_record(
+                    project_id,
+                    kind="clip",
+                    cache_key=cache_key,
+                    filename=filename,
+                    mark_ready=False,
+                )
+                elapsed = 0.0
+            else:
+                elapsed = self._render_clip_uncached(
                     inputs,
+                    cache_key=cache_key,
                     output_mp4=output_mp4,
                     start_sec=start_sec,
                     duration_sec=effective_dur,
@@ -535,7 +572,6 @@ class PreviewService:
                     fps=request.fps,
                     custom_scene_blend=custom_scene_blend,
                 )
-            )
         return PreviewArtifactResponse(
             kind="clip",
             cache_key=cache_key,
@@ -551,9 +587,8 @@ class PreviewService:
         )
 
     def resolve_preview_file(self, project_id: str, filename: str) -> tuple[Path, str]:
-        if not _SAFE_FILENAME_RE.fullmatch(filename):
-            raise AssetNotFoundError(f"Invalid preview filename: {filename!r}")
-        path = self._store.resolve_asset_path(project_id, f"previews/{filename}")
-        if not path.is_file():
-            raise AssetNotFoundError(f"Preview file not found: {filename}")
-        return path, guess_media_type(path)
+        media = open_published_preview(self._store, project_id, filename)
+        try:
+            return media.path, media.media_type
+        finally:
+            media.lease.release()

@@ -351,39 +351,40 @@ def publish_uploaded_assets(
         raise MediaValidationError("At least one of audio, cover, or background must be sent")
 
     flags = _ReplaceFlags(audio is not None, cover is not None, background is not None)
-    snapshot, read_lease = store.snapshot_and_lease(
-        project_id,
-        lambda p: [
-            ref for ref in (p.assets.cover_relpath, p.audio_features_relpath) if ref is not None
-        ],
-        holder="素材替换读取",
-        block_replace=False,
-    )
-    ctx: _UploadContext | None = None
-    try:
-        _check_replace_leases(store, project_id, snapshot, flags)
-        staged = _stage_uploaded_files(
-            store, project_id, snapshot, audio=audio, cover=cover, background=background
+    with store.acquire_project_occupancy(project_id, kind="asset_upload", holder="素材上传与分析"):
+        snapshot, read_lease = store.snapshot_and_lease(
+            project_id,
+            lambda p: [
+                ref for ref in (p.assets.cover_relpath, p.audio_features_relpath) if ref is not None
+            ],
+            holder="素材替换读取",
+            block_replace=False,
         )
-        ctx = _UploadContext(store, project_id, snapshot, staged, flags, [])
-        for rel in staged.created_relpaths:
-            ctx.protect_staged(rel)
+        ctx: _UploadContext | None = None
+        try:
+            _check_replace_leases(store, project_id, snapshot, flags)
+            staged = _stage_uploaded_files(
+                store, project_id, snapshot, audio=audio, cover=cover, background=background
+            )
+            ctx = _UploadContext(store, project_id, snapshot, staged, flags, [])
+            for rel in staged.created_relpaths:
+                ctx.protect_staged(rel)
 
-        if staged.audio_path is not None and auto_analyze:
-            saved = _commit_analyzed_upload(ctx, analyzer)
-            should_kickstart = True
-        else:
-            saved = _commit_assets_without_analysis(ctx)
-            should_kickstart = False
-    except Exception:
-        if ctx is not None:
-            ctx.release_staged_leases()
-            _cleanup_uncommitted(store, project_id, ctx.created)
-        raise
-    finally:
-        if ctx is not None:
-            ctx.release_staged_leases()
-        read_lease.release()
+            if staged.audio_path is not None and auto_analyze:
+                saved = _commit_analyzed_upload(ctx, analyzer)
+                should_kickstart = True
+            else:
+                saved = _commit_assets_without_analysis(ctx)
+                should_kickstart = False
+        except Exception:
+            if ctx is not None:
+                ctx.release_staged_leases()
+                _cleanup_uncommitted(store, project_id, ctx.created)
+            raise
+        finally:
+            if ctx is not None:
+                ctx.release_staged_leases()
+            read_lease.release()
 
     for old_rel in ctx.superseded:
         store.defer_asset_cleanup(project_id, old_rel)
@@ -496,46 +497,48 @@ def publish_audio_analysis(
     climax_duration_sec: float = 5.0,
 ) -> SongProject:
     """Analyze the current audio under a read lease and reject stale commits if inputs changed."""
-    snapshot, read_lease = store.snapshot_and_lease(
-        project_id,
-        lambda p: [ref for ref in (p.assets.audio_relpath, p.assets.cover_relpath) if ref],
-        holder="音频特征分析",
-        block_replace=False,
-    )
     superseded: list[str] = []
-    try:
-        audio_relpath = snapshot.assets.audio_relpath
-        if not audio_relpath:
-            raise MediaValidationError("Upload an audio file before running audio analysis")
-        active_holder = store.blocking_lease_holder(
+    with store.acquire_project_occupancy(project_id, kind="audio_analysis", holder="音频特征分析"):
+        snapshot, read_lease = store.snapshot_and_lease(
             project_id,
-            [ref for ref in (audio_relpath, snapshot.audio_features_relpath) if ref],
+            lambda p: [ref for ref in (p.assets.audio_relpath, p.assets.cover_relpath) if ref],
+            holder="音频特征分析",
+            block_replace=False,
         )
-        if active_holder is not None:
-            raise AssetInUseError(f"素材正被「{active_holder}」使用，请等待任务完成后再重新分析")
-
-        features, features_relpath, observed_cover = _run_and_stage_analysis(
-            store,
-            analyzer,
-            project_id,
-            snapshot,
-            audio_relpath,
-            fps=fps,
-            bands_count=bands_count,
-            climax_duration_sec=climax_duration_sec,
-        )
-        saved = _commit_staged_analysis(
-            store,
-            project_id,
-            snapshot=snapshot,
-            audio_relpath=audio_relpath,
-            observed_cover=observed_cover,
-            features=features,
-            features_relpath=features_relpath,
-            superseded=superseded,
-        )
-    finally:
-        read_lease.release()
+        try:
+            audio_relpath = snapshot.assets.audio_relpath
+            if not audio_relpath:
+                raise MediaValidationError("Upload an audio file before running audio analysis")
+            active_holder = store.blocking_lease_holder(
+                project_id,
+                [ref for ref in (audio_relpath, snapshot.audio_features_relpath) if ref],
+            )
+            if active_holder is not None:
+                raise AssetInUseError(
+                    f"素材正被「{active_holder}」使用，请等待任务完成后再重新分析"
+                )
+            features, features_relpath, observed_cover = _run_and_stage_analysis(
+                store,
+                analyzer,
+                project_id,
+                snapshot,
+                audio_relpath,
+                fps=fps,
+                bands_count=bands_count,
+                climax_duration_sec=climax_duration_sec,
+            )
+            saved = _commit_staged_analysis(
+                store,
+                project_id,
+                snapshot=snapshot,
+                audio_relpath=audio_relpath,
+                observed_cover=observed_cover,
+                features=features,
+                features_relpath=features_relpath,
+                superseded=superseded,
+            )
+        finally:
+            read_lease.release()
 
     for old_rel in superseded:
         store.defer_asset_cleanup(project_id, old_rel)
