@@ -33,6 +33,25 @@ def apply_project_patch(
         updates["visual_components"] = patch.visual_components
     elif patch.reset_components_to_template:
         updates["visual_components"] = default_components(patch.template_id or project.template_id)
+    if (
+        ("template_id" in updates or "visual_components" in updates)
+        and project.escape_hatch.is_custom_edited
+        and (
+            project.escape_hatch.bound_template_id is None
+            or project.escape_hatch.bound_visual_components is None
+        )
+    ):
+        eh = project.escape_hatch
+        updates["escape_hatch"] = eh.model_copy(
+            update={
+                "bound_template_id": eh.bound_template_id or project.template_id,
+                "bound_visual_components": (
+                    eh.bound_visual_components
+                    if eh.bound_visual_components is not None
+                    else project.visual_components.model_copy(deep=True)
+                ),
+            }
+        )
     if patch.track is not None:
         track_updates: dict[str, object] = {}
         if patch.track.title is not None:

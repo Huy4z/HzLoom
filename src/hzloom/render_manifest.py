@@ -21,6 +21,7 @@ from hzloom.blender_env import BlenderGpuError, find_blender_executable
 from hzloom.project_models import RenderPresetId, SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
 from hzloom.render_artifacts import cleanup_partial_frames, is_valid_png_frame
+from hzloom.scene_source import hash_directory_contents
 from hzloom.template_registry import TemplatePackError, load_template_pack
 
 RENDER_MANIFEST_FILENAME = "render_manifest.json"
@@ -52,6 +53,7 @@ class RenderInputSignature(BaseModel):
     scene_source: Literal["workbench", "custom_scene"] = "workbench"
     custom_scene_relpath: str | None = None
     custom_scene_sha256: str = "none"
+    bound_assets_sha256: str = "none"
     audio_relpath: str | None = None
     audio_filename: str | None = None
     audio_sha256: str
@@ -170,6 +172,29 @@ def _template_manifest_signature(
     return pack.manifest.version, sha256_file(manifest_file)
 
 
+def _resolve_signature_scene_fields(
+    project: SongProject, *, is_custom: bool
+) -> tuple[Literal["workbench", "custom_scene"], str, str, str]:
+    eh = project.escape_hatch
+    source: Literal["workbench", "custom_scene"] = "custom_scene" if is_custom else "workbench"
+    template_id = (
+        (eh.bound_template_id or project.template_id) if is_custom else project.template_id
+    )
+    components = (
+        eh.bound_visual_components
+        if is_custom and eh.bound_visual_components is not None
+        else project.visual_components
+    )
+    comp_hash = _canonical_sha256(components.model_dump(mode="json"))
+    track = project.track
+    track_hash = (
+        "bound_in_scene"
+        if is_custom
+        else _canonical_sha256({"title": track.title, "artist": track.artist, "genre": track.genre})
+    )
+    return source, template_id, comp_hash, track_hash
+
+
 def build_render_input_signature(
     *,
     preset: RenderPresetId,
@@ -186,17 +211,15 @@ def build_render_input_signature(
     custom_scene_blend: Path | None,
     render_env: RenderEnvironmentSignature,
     templates_root: str | Path | None = None,
+    bound_assets_dir: Path | None = None,
 ) -> RenderInputSignature:
     """Build a complete, pinned RenderInputSignature for frame fingerprinting."""
+    is_custom = custom_scene_blend is not None
+    scene_source, effective_template, comp_hash, track_hash = _resolve_signature_scene_fields(
+        project, is_custom=is_custom
+    )
     tpl_ver, tpl_hash = _template_manifest_signature(
-        project.template_id, templates_root=templates_root
-    )
-    scene_source: Literal["workbench", "custom_scene"] = (
-        "custom_scene" if custom_scene_blend is not None else "workbench"
-    )
-    track = project.track
-    track_hash = _canonical_sha256(
-        {"title": track.title, "artist": track.artist, "genre": track.genre}
+        effective_template, templates_root=templates_root
     )
     return RenderInputSignature(
         preset=preset,
@@ -205,27 +228,24 @@ def build_render_input_signature(
         fps=fps,
         duration_sec=round(float(duration_sec), 6),
         total_frames=total_frames,
-        template_id=project.template_id,
+        template_id=effective_template,
         template_version=tpl_ver,
         template_manifest_sha256=tpl_hash,
         scene_source=scene_source,
-        custom_scene_relpath=(
-            project.escape_hatch.scene_blend_relpath if custom_scene_blend is not None else None
-        ),
+        custom_scene_relpath=(project.escape_hatch.scene_blend_relpath if is_custom else None),
         custom_scene_sha256=sha256_file(custom_scene_blend),
+        bound_assets_sha256=hash_directory_contents(bound_assets_dir) if is_custom else "none",
         audio_relpath=project.assets.audio_relpath,
         audio_filename=project.assets.audio_filename or audio_path.name,
         audio_sha256=sha256_file(audio_path),
         audio_size=audio_path.stat().st_size if audio_path.is_file() else 0,
         features_relpath=project.audio_features_relpath,
         features_sha256=sha256_file(features_path),
-        cover_relpath=project.assets.cover_relpath,
-        cover_sha256=sha256_file(cover_path),
-        background_relpath=project.assets.effective_background_relpath,
-        background_sha256=sha256_file(background_path),
-        visual_components_sha256=_canonical_sha256(
-            project.visual_components.model_dump(mode="json")
-        ),
+        cover_relpath=None if is_custom else project.assets.cover_relpath,
+        cover_sha256="none" if is_custom else sha256_file(cover_path),
+        background_relpath=None if is_custom else project.assets.effective_background_relpath,
+        background_sha256="none" if is_custom else sha256_file(background_path),
+        visual_components_sha256=comp_hash,
         track_metadata_sha256=track_hash,
         render_env=render_env,
     )
@@ -266,6 +286,7 @@ def describe_input_mismatch(
     if (
         stored.scene_source != current.scene_source
         or stored.custom_scene_sha256 != current.custom_scene_sha256
+        or stored.bound_assets_sha256 != current.bound_assets_sha256
     ):
         reasons.append("画面来源或手改 Blender 场景已变更")
     if (stored.preset, stored.width, stored.height, stored.fps, stored.total_frames) != (

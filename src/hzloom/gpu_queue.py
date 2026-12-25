@@ -22,18 +22,33 @@ GpuTaskKind = Literal[
 ]
 GpuTaskStatus = Literal["queued", "running", "cancelling", "completed", "failed", "cancelled"]
 TerminalTaskStatuses = frozenset({"completed", "failed", "cancelled"})
+DEFAULT_SYNC_QUEUE_TIMEOUT_SEC = 30.0
 
 
 class GpuQueueTimeoutError(TimeoutError):
     """Raised when a caller's queue wait exceeds its configured timeout before start."""
 
-    def __init__(self, task_id: str, timeout_sec: float) -> None:
+    def __init__(
+        self,
+        task_id: str,
+        timeout_sec: float,
+        *,
+        task_kind: GpuTaskKind | None = None,
+    ) -> None:
         self.task_id = task_id
         self.timeout_sec = timeout_sec
-        super().__init__(
-            f"预览排队等待超过 {timeout_sec:g} 秒，已撤回本次同步等待；"
-            "当前显卡队列繁忙，请稍后重试或使用异步预览接口。"
-        )
+        self.task_kind = task_kind
+        if task_kind == "scene_assembly":
+            msg = (
+                f"场景装配排队等待超过 {timeout_sec:g} 秒，已撤回本次同步等待；"
+                "当前显卡队列繁忙，请稍后重试。"
+            )
+        else:
+            msg = (
+                f"预览排队等待超过 {timeout_sec:g} 秒，已撤回本次同步等待；"
+                "当前显卡队列繁忙，请稍后重试或使用异步预览接口。"
+            )
+        super().__init__(msg)
 
 
 @dataclass(frozen=True)
@@ -157,6 +172,24 @@ class SharedGpuQueue:
         self._cond.notify_all()
         return callback
 
+    def try_coalesce(self, dedupe_key: tuple[object, ...]) -> GpuSubmission | None:
+        """Join an existing queued/running task matching dedupe_key without creating a new one."""
+        caller_id = secrets.token_hex(6)
+        with self._cond:
+            if self._stopped:
+                raise RuntimeError("SharedGpuQueue has been shut down")
+            existing_id = self._dedupe_index.get(dedupe_key)
+            existing = self._tasks.get(existing_id) if existing_id else None
+            if existing is None or existing.status not in ("queued", "running"):
+                return None
+            existing.callers.add(caller_id)
+            return GpuSubmission(
+                task_id=existing.task_id,
+                caller_id=caller_id,
+                coalesced=True,
+                snapshot=self._snapshot_locked(existing),
+            )
+
     def submit(
         self,
         project_id: str,
@@ -278,10 +311,12 @@ class SharedGpuQueue:
         deadline = time.monotonic() + max(0.0, queue_timeout_sec)
         release_cb: Callable[[], None] | None = None
         timed_out = False
+        task_kind: GpuTaskKind | None = None
         with self._cond:
             entry = self._tasks.get(task_id)
             if entry is None:
                 raise KeyError(f"Unknown GPU task: {task_id}")
+            task_kind = entry.kind
             while entry.status == "queued":
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -297,7 +332,7 @@ class SharedGpuQueue:
                 return self._snapshot_locked(entry)
         if release_cb is not None:
             release_cb()
-        raise GpuQueueTimeoutError(task_id, queue_timeout_sec)
+        raise GpuQueueTimeoutError(task_id, queue_timeout_sec, task_kind=task_kind)
 
     def _pop_next_locked(self) -> _GpuTaskEntry | None:
         while not self._stopped and not self._queue:

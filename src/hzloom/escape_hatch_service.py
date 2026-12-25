@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -12,18 +14,38 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
 from hzloom.blender_env import build_nvidia_gpu_env, find_blender_executable
+from hzloom.escape_hatch_queue import (
+    ESCAPE_HATCH_HUD_RELPATH,
+    SCENE_BLEND_RELPATH,
+    run_queued_scene_assembly,
+)
+from hzloom.gpu_queue import DEFAULT_SYNC_QUEUE_TIMEOUT_SEC, SharedGpuQueue
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
 from hzloom.overlay import build_overlay_assets
+from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.project_models import EscapeHatchState, PipelineLogEntry, SongProject, utc_now
-from hzloom.project_store import AssetInUseError, ProjectStore
+from hzloom.project_store import ProjectStore
 from hzloom.renderer import export_scene_blend, load_template_pack
 from hzloom.visual_components import VisualComponents
 
-SCENE_BLEND_RELPATH = "scene.blend"
-ESCAPE_HATCH_HUD_RELPATH = "escape_hatch/hud"
+__all__ = [
+    "ESCAPE_HATCH_HUD_RELPATH",
+    "SCENE_BLEND_RELPATH",
+    "BlenderEscapeHatchRunner",
+    "BlenderLauncher",
+    "EscapeHatchConflictError",
+    "EscapeHatchExportRequest",
+    "EscapeHatchOpenResponse",
+    "EscapeHatchReassembleRequest",
+    "EscapeHatchRunner",
+    "EscapeHatchService",
+    "EscapeHatchStatusResponse",
+    "LocalBlenderLauncher",
+    "TrackedBlenderLaunch",
+    "compute_file_sha256",
+]
 
 
 class EscapeHatchConflictError(RuntimeError):
@@ -110,8 +132,44 @@ class BlenderLauncher(Protocol):
     def open_blend(self, blend_path: Path) -> str: ...
 
 
+@dataclass(frozen=True)
+class _EscapeExecHooks:
+    cancel_event: threading.Event | None = None
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None
+    stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC
+
+
 class BlenderEscapeHatchRunner:
     """Real Ubuntu Blender 5.x runner that assembles and saves a standalone scene.blend."""
+
+    def __init__(self) -> None:
+        self._tls = threading.local()
+
+    @contextmanager
+    def execution_context(
+        self,
+        *,
+        cancel_event: threading.Event | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
+        stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
+        terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    ) -> Iterator[None]:
+        prev = getattr(self._tls, "hooks", None)
+        self._tls.hooks = _EscapeExecHooks(
+            cancel_event=cancel_event,
+            on_process_started=on_process_started,
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+        )
+        try:
+            yield
+        finally:
+            self._tls.hooks = prev
+
+    def _current_hooks(self) -> _EscapeExecHooks:
+        hooks = getattr(self._tls, "hooks", None)
+        return hooks if isinstance(hooks, _EscapeExecHooks) else _EscapeExecHooks()
 
     def export_scene(
         self,
@@ -128,6 +186,7 @@ class BlenderEscapeHatchRunner:
         preview_time_sec: float,
     ) -> None:
         del project_id, audio_path
+        hooks = self._current_hooks()
         pack = load_template_pack(template_id)
         features = AudioFeatures.model_validate_json(
             audio_features_path.read_text(encoding="utf-8")
@@ -162,6 +221,10 @@ class BlenderEscapeHatchRunner:
             config=cfg,
             components=components,
             preview_time_sec=preview_time_sec,
+            cancel_event=hooks.cancel_event,
+            stall_timeout_sec=hooks.stall_timeout_sec,
+            terminate_grace_sec=hooks.terminate_grace_sec,
+            on_process_started=hooks.on_process_started,
         )
 
 
@@ -196,16 +259,19 @@ def _stat_and_hash_scene(blend_path: Path) -> tuple[int, str] | None:
 
 
 def _build_detected_state(
-    eh: EscapeHatchState, *, relpath: str, mtime_ns: int, current_sha: str
+    project: SongProject, *, relpath: str, mtime_ns: int, current_sha: str
 ) -> tuple[EscapeHatchState, bool] | None:
+    eh = project.escape_hatch
     is_modified = eh.is_custom_edited or (
         eh.exported_sha256 is not None and current_sha != eh.exported_sha256
     )
+    needs_binding = eh.bound_visual_components is None or eh.bound_template_id is None
     changed = (
         eh.scene_blend_relpath != relpath
         or is_modified != eh.is_custom_edited
         or eh.last_detected_sha256 != current_sha
         or eh.last_detected_mtime_ns != mtime_ns
+        or needs_binding
     )
     if not changed:
         return None
@@ -220,27 +286,15 @@ def _build_detected_state(
             "last_detected_sha256": current_sha,
             "last_detected_mtime_ns": mtime_ns,
             "last_detected_at": utc_now(),
+            "bound_template_id": eh.bound_template_id or project.template_id,
+            "bound_visual_components": (
+                eh.bound_visual_components
+                if eh.bound_visual_components is not None
+                else project.visual_components.model_copy(deep=True)
+            ),
         }
     )
     return next_eh, newly_detected
-
-
-def _build_exported_state(output_blend: Path) -> EscapeHatchState:
-    stat = output_blend.stat()
-    sha = compute_file_sha256(output_blend)
-    now = utc_now()
-    return EscapeHatchState(
-        scene_blend_relpath=SCENE_BLEND_RELPATH,
-        is_custom_edited=False,
-        exported_sha256=sha,
-        exported_mtime_ns=stat.st_mtime_ns,
-        exported_size_bytes=stat.st_size,
-        exported_at=now,
-        last_detected_sha256=sha,
-        last_detected_mtime_ns=stat.st_mtime_ns,
-        last_detected_at=now,
-        use_custom_scene_for_render=False,
-    )
 
 
 class EscapeHatchService:
@@ -252,29 +306,24 @@ class EscapeHatchService:
         *,
         runner: EscapeHatchRunner | None = None,
         launcher: BlenderLauncher | None = None,
+        gpu_queue: SharedGpuQueue | None = None,
+        sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+        now_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._runner: EscapeHatchRunner = runner or BlenderEscapeHatchRunner()
         self._launcher: BlenderLauncher = launcher or LocalBlenderLauncher()
+        self._now_fn: Callable[[], datetime] = now_fn or utc_now
+        self._gpu_queue: SharedGpuQueue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
+        self._sync_queue_timeout_sec = sync_queue_timeout_sec
 
-    def _acquire_inputs(self, project_id: str) -> tuple[ResolvedProjectInputs, float]:
-        inputs = acquire_analyzed_project_inputs(
-            self._store,
-            project_id,
-            holder="Blender 场景装配",
-            audio_missing_msg="请先上传音频文件后再导出 Blender 工程",
-            features_missing_msg="请先完成音频特征分析后再导出 Blender 工程",
-            files_missing_msg="音频或特征分析文件缺失，无法导出 Blender 工程",
-            custom_scene_relpath=SCENE_BLEND_RELPATH,
-        )
-        project = inputs.project
-        preview_time = (
-            project.audio_overview.climax.start_sec
-            + project.audio_overview.climax.duration_sec * 0.45
-            if project.audio_overview is not None
-            else (project.track.duration_sec or 10.0) * 0.5
-        )
-        return inputs, float(preview_time)
+    def _guard_not_custom_edited(self, project_id: str) -> None:
+        synced, existing_blend = self.sync_custom_edit_state(project_id)
+        if existing_blend is not None and synced.escape_hatch.is_custom_edited:
+            raise EscapeHatchConflictError(
+                "当前 scene.blend 已手工精修并受保护，拒绝静默覆盖；"
+                "如需放弃手改，请显式确认“按 Web 参数重新装配”。"
+            )
 
     def sync_custom_edit_state(self, project_id: str) -> tuple[SongProject, Path | None]:
         """Inspect scene.blend on disk and persist custom-edited flag if modified."""
@@ -291,7 +340,7 @@ class EscapeHatchService:
             return project, None
         mtime_ns, current_sha = measured
         detected = _build_detected_state(
-            eh, relpath=relpath, mtime_ns=mtime_ns, current_sha=current_sha
+            project, relpath=relpath, mtime_ns=mtime_ns, current_sha=current_sha
         )
         if detected is None:
             return project, blend_path
@@ -360,58 +409,19 @@ class EscapeHatchService:
         *,
         force_reassemble: bool = False,
     ) -> EscapeHatchStatusResponse:
-        synced, existing_blend = self.sync_custom_edit_state(project_id)
-        if (
-            existing_blend is not None
-            and synced.escape_hatch.is_custom_edited
-            and not force_reassemble
-        ):
-            raise EscapeHatchConflictError(
-                "当前 scene.blend 已手工精修并受保护，拒绝静默覆盖；"
-                "如需放弃手改，请显式确认“按 Web 参数重新装配”。"
-            )
-
-        active_scene_holder = self._store.blocking_lease_holder(project_id, [SCENE_BLEND_RELPATH])
-        if active_scene_holder is not None:
-            raise AssetInUseError(
-                f"scene.blend 正被「{active_scene_holder}」使用，请等待任务完成后再覆盖"
-            )
-
-        inputs, preview_time = self._acquire_inputs(project_id)
-        output_blend = self._store.resolve_asset_path(project_id, SCENE_BLEND_RELPATH)
-        hud_dir = self._store.resolve_asset_path(project_id, ESCAPE_HATCH_HUD_RELPATH)
-        with inputs.lease:
-            self._runner.export_scene(
-                project_id=project_id,
-                template_id=inputs.project.template_id,
-                components=inputs.project.visual_components,
-                audio_path=inputs.audio_path,
-                audio_features_path=inputs.features_path,
-                cover_path=inputs.cover_path,
-                background_path=inputs.background_path,
-                output_blend=output_blend,
-                hud_dir=hud_dir,
-                preview_time_sec=preview_time,
-            )
-        if not output_blend.is_file():
-            raise RuntimeError(f"Blender export did not produce {output_blend}")
-        next_eh = _build_exported_state(output_blend)
+        if not force_reassemble:
+            self._guard_not_custom_edited(project_id)
+        saved, output_blend = run_queued_scene_assembly(
+            store=self._store,
+            runner=self._runner,
+            gpu_queue=self._gpu_queue,
+            project_id=project_id,
+            force_reassemble=force_reassemble,
+            sync_queue_timeout_sec=self._sync_queue_timeout_sec,
+            guard_custom_edit=self._guard_not_custom_edited,
+            now_fn=self._now_fn,
+        )
         action_label = "按 Web 参数重新装配" if force_reassemble else "导出独立 Blender 工程"
-        entry = PipelineLogEntry(
-            step="escape_hatch",
-            level="info",
-            message=f"已完成{action_label}：{SCENE_BLEND_RELPATH}",
-        )
-        saved = self._store.update(
-            project_id,
-            lambda latest: latest.model_copy(
-                update={
-                    "escape_hatch": next_eh,
-                    "pipeline_logs": [*latest.pipeline_logs, entry][-80:],
-                }
-            ),
-            bump_edit_version=False,
-        )
         return self._to_status_response(
             saved,
             output_blend,

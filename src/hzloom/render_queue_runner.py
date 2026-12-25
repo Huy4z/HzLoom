@@ -28,6 +28,12 @@ from hzloom.published_artifacts import staged_output_path
 from hzloom.render_artifacts import cleanup_partial_frames
 from hzloom.render_manifest import purge_invalid_and_partial_frames, update_manifest_status
 from hzloom.render_state_store import update_render_project
+from hzloom.scene_source import (
+    PinnedInputChangedError,
+    SceneSource,
+    collect_pinned_input_hashes,
+    verify_pinned_input_hashes,
+)
 from hzloom.visual_components import VisualComponents
 
 if TYPE_CHECKING:
@@ -67,6 +73,9 @@ class RenderJobPlan:
     custom_scene_blend: Path | None
     lease: FileLeaseHandle
     occupancy: OccupancyHandle
+    scene_source: SceneSource = "workbench"
+    bound_assets_dir: Path | None = None
+    pinned_input_hashes: dict[str, str] = field(default_factory=dict)
     stop_event: threading.Event = field(default_factory=threading.Event)
     stall_event: threading.Event = field(default_factory=threading.Event)
     started_execution: threading.Event = field(default_factory=threading.Event)
@@ -402,25 +411,68 @@ def _persist_cancelled(tracker: _ExecutionTracker) -> RenderState:
     return tracker.state
 
 
-def _persist_failed(tracker: _ExecutionTracker, exc: Exception, *, prefix: str) -> None:
+def _persist_failed(
+    tracker: _ExecutionTracker,
+    exc: Exception,
+    *,
+    prefix: str,
+    phase: Literal["failed", "needs_resubmit"] = "failed",
+) -> None:
     cleanup_partial_frames(tracker.plan.frames_dir)
     update_manifest_status(tracker.plan.frames_dir, "failed", now_fn=tracker.now_fn)
+    updates: dict[str, object] = {
+        "status": "failed",
+        "phase": phase,
+        "queue_position": None,
+        "ahead_count": 0,
+        "error": str(exc),
+        "stage_message": f"{prefix}：{exc}",
+        "execution_elapsed_sec": tracker.elapsed_exec_sec(),
+        "finished_at": tracker.now_fn(),
+    }
+    if phase == "needs_resubmit":
+        updates["recovery_status"] = "needs_resubmit"
+        updates["resume_reason"] = str(exc)
     tracker.persist_state(
-        updates={
-            "status": "failed",
-            "phase": "failed",
-            "queue_position": None,
-            "ahead_count": 0,
-            "error": str(exc),
-            "stage_message": f"{prefix}：{exc}",
-            "execution_elapsed_sec": tracker.elapsed_exec_sec(),
-            "finished_at": tracker.now_fn(),
-        },
+        updates=updates,
         render_step="failed",
         log_level="error",
         log_message=f"全片{prefix}：{exc}",
         preserve_cancelling=False,
     )
+
+
+def _verify_queued_render_inputs(plan: RenderJobPlan) -> None:
+    if not plan.pinned_input_hashes:
+        return
+    if plan.encode_only:
+        current = {
+            "audio": collect_pinned_input_hashes(
+                scene_source="workbench",
+                audio_path=plan.audio_path,
+                features_path=None,
+                cover_path=None,
+                background_path=None,
+                custom_scene_blend=None,
+                bound_assets_dir=None,
+            )["audio"]
+        }
+        verify_pinned_input_hashes(
+            {"audio": plan.pinned_input_hashes["audio"]},
+            current,
+            operation_label="重编码任务",
+        )
+        return
+    current = collect_pinned_input_hashes(
+        scene_source=plan.scene_source,
+        audio_path=plan.audio_path,
+        features_path=plan.features_path,
+        cover_path=plan.cover_path,
+        background_path=plan.bg_path,
+        custom_scene_blend=plan.custom_scene_blend,
+        bound_assets_dir=plan.bound_assets_dir,
+    )
+    verify_pinned_input_hashes(plan.pinned_input_hashes, current, operation_label="全片渲染任务")
 
 
 def _run_preparing_and_phases(
@@ -433,6 +485,7 @@ def _run_preparing_and_phases(
 ) -> RenderState:
     plan = tracker.plan
     _check_aborted(tracker, queue_cancel_event)
+    _verify_queued_render_inputs(plan)
     tracker.persist_state(
         updates={
             "status": "encoding" if plan.encode_only else "rendering_frames",
@@ -497,6 +550,9 @@ def execute_render_plan(
         return _run_preparing_and_phases(
             tracker, runner, verifier, queue_cancel_event, exec_start, queue_wait_sec
         )
+    except PinnedInputChangedError as exc:
+        _persist_failed(tracker, exc, prefix="输入已变更，请重新提交", phase="needs_resubmit")
+        raise
     except ProcessStallTimeoutError as exc:
         _persist_failed(tracker, exc, prefix="渲染超时")
         raise

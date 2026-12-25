@@ -111,11 +111,16 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _handle_gpu_queue_timeout(
         _request: Request, exc: GpuQueueTimeoutError
     ) -> JSONResponse:
+        code = (
+            "scene_assembly_queue_timeout"
+            if exc.task_kind == "scene_assembly"
+            else "preview_queue_timeout"
+        )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
                 "detail": str(exc),
-                "code": "preview_queue_timeout",
+                "code": code,
                 "job_id": exc.task_id,
                 "wait_timeout_sec": exc.timeout_sec,
             },

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hzloom.asset_leases import resolve_optional_existing_asset
+from hzloom.escape_hatch_service import ESCAPE_HATCH_HUD_RELPATH
 from hzloom.project_models import (
     RecoverableRenderJob,
     RenderPresetId,
@@ -67,6 +68,11 @@ def _build_current_signature(
         if eh.is_custom_edited and eh.use_custom_scene_for_render and eh.scene_blend_relpath
         else None
     )
+    bound_hud = (
+        store.resolve_asset_path(project.project_id, ESCAPE_HATCH_HUD_RELPATH)
+        if custom_blend is not None
+        else None
+    )
     return build_render_input_signature(
         preset=preset,
         width=width,
@@ -88,6 +94,7 @@ def _build_current_signature(
         custom_scene_blend=custom_blend,
         render_env=render_env,
         templates_root=templates_root,
+        bound_assets_dir=bound_hud if bound_hud is not None and bound_hud.is_dir() else None,
     )
 
 

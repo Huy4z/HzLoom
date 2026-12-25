@@ -159,6 +159,8 @@ class EscapeHatchState(BaseModel):
     last_detected_mtime_ns: int | None = None
     last_detected_at: datetime | None = None
     use_custom_scene_for_render: bool = False
+    bound_template_id: str | None = None
+    bound_visual_components: VisualComponents | None = None
 
 
 RenderPresetId = Literal["1080p60", "1080p30", "2k60", "2k30", "4k60", "4k30"]
@@ -226,6 +228,7 @@ class RenderState(BaseModel):
     status: RenderJobStatus = "idle"
     phase: RenderJobPhase = "idle"
     preset: RenderPresetId = "1080p60"
+    scene_source: Literal["workbench", "custom_scene"] = "workbench"
     width: int = Field(default=1920, ge=320, le=3840)
     height: int = Field(default=1080, ge=180, le=2160)
     fps: int = Field(default=60, ge=15, le=120)

@@ -8,15 +8,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
-from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
 from hzloom.gpu_queue import GpuTaskSnapshot
-from hzloom.media_assets import MediaValidationError
-from hzloom.preview_cache import PreviewKind, compute_preview_cache_key, file_fingerprint
+from hzloom.preview_cache import PreviewKind, compute_preview_cache_key
 from hzloom.preview_models import ClipPreviewRequest, FramePreviewRequest, PreviewRenderError
 from hzloom.project_errors import ProjectEditConflictError
 from hzloom.project_models import SongProject
 from hzloom.project_occupancy import OccupancyHandle
 from hzloom.project_store_contract import ProjectStore
+from hzloom.scene_source import (
+    PinnedInputChangedError,
+    ResolvedSceneBinding,
+    SceneSource,
+    collect_pinned_input_hashes,
+    custom_scene_relpath_for_binding,
+    hash_directory_contents,
+    resolve_project_scene_binding,
+    sha256_file_or_none,
+    verify_pinned_input_hashes,
+)
+from hzloom.visual_components import VisualComponents
 
 StatusReader = Callable[[], GpuTaskSnapshot | None]
 
@@ -44,7 +54,11 @@ class PreparedPreviewPlan:
     pinned_fingerprints: dict[str, str]
     force: bool
     source_edit_version: int
+    scene_source: SceneSource
     use_custom_scene: bool
+    effective_template_id: str
+    effective_components: VisualComponents
+    bound_assets_dir: Path | None = None
     _released: bool = field(default=False, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
 
@@ -104,53 +118,53 @@ def compute_clip_window(
 
 
 def collect_fingerprints(
-    inputs: ResolvedProjectInputs, custom_scene_blend: Path | None
+    inputs: ResolvedProjectInputs,
+    binding: ResolvedSceneBinding,
 ) -> dict[str, str]:
-    """Snapshot file fingerprints for all inputs pinned at submission time."""
-    return {
-        "audio": file_fingerprint(inputs.audio_path),
-        "features": file_fingerprint(inputs.features_path),
-        "cover": file_fingerprint(inputs.cover_path),
-        "background": file_fingerprint(inputs.background_path),
-        "custom_scene_blend": file_fingerprint(custom_scene_blend),
-    }
+    """Snapshot content hashes for all inputs pinned at submission time."""
+    return collect_pinned_input_hashes(
+        scene_source=binding.scene_source,
+        audio_path=inputs.audio_path,
+        features_path=inputs.features_path,
+        cover_path=inputs.cover_path,
+        background_path=inputs.background_path,
+        custom_scene_blend=binding.custom_scene_blend,
+        bound_assets_dir=binding.bound_assets_dir,
+    )
 
 
 def verify_pinned_inputs(plan: PreparedPreviewPlan) -> None:
     """Ensure pinned inputs were not externally modified or removed while queued."""
-    current = collect_fingerprints(plan.inputs, plan.custom_scene_blend)
-    if current != plan.pinned_fingerprints:
-        raise PreviewRenderError("输入文件在排队期间已变更或失效，请重新提交预览")
-
-
-def _resolve_custom_scene(
-    store: ProjectStore, project_id: str, use_custom_scene: bool | None
-) -> tuple[SongProject, Path | None]:
-    project, blend_path = EscapeHatchService(store).sync_custom_edit_state(project_id)
-    if use_custom_scene is True:
-        if blend_path is None or not blend_path.is_file():
-            raise MediaValidationError("尚未导出 scene.blend，无法基于手改工程渲染预览")
-        return project, blend_path
-    if use_custom_scene is False:
-        return project, None
-    if (
-        project.escape_hatch.is_custom_edited
-        and project.escape_hatch.use_custom_scene_for_render
-        and blend_path is not None
-        and blend_path.is_file()
-    ):
-        return project, blend_path
-    return project, None
+    current = collect_pinned_input_hashes(
+        scene_source=plan.scene_source,
+        audio_path=plan.inputs.audio_path,
+        features_path=plan.inputs.features_path,
+        cover_path=plan.inputs.cover_path,
+        background_path=plan.inputs.background_path,
+        custom_scene_blend=plan.custom_scene_blend,
+        bound_assets_dir=plan.bound_assets_dir,
+    )
+    try:
+        verify_pinned_input_hashes(plan.pinned_fingerprints, current, operation_label="预览")
+    except PinnedInputChangedError as exc:
+        raise PreviewRenderError(str(exc)) from exc
 
 
 def _acquire_pinned_resources(
     store: ProjectStore,
     project_id: str,
     *,
+    scene_source: SceneSource | None,
     use_custom_scene: bool | None,
     expected_edit_version: int | None,
-) -> tuple[ResolvedProjectInputs, OccupancyHandle, list[StatusReader], Path | None]:
-    _, custom_scene_blend = _resolve_custom_scene(store, project_id, use_custom_scene)
+) -> tuple[ResolvedProjectInputs, OccupancyHandle, list[StatusReader], ResolvedSceneBinding]:
+    _, binding = resolve_project_scene_binding(
+        store,
+        project_id,
+        scene_source=scene_source,
+        use_custom_scene=use_custom_scene,
+        missing_scene_msg="尚未导出 scene.blend，无法基于手改工程渲染预览",
+    )
     status_box: list[StatusReader] = []
     occupancy = store.acquire_project_occupancy(
         project_id,
@@ -166,7 +180,7 @@ def _acquire_pinned_resources(
             audio_missing_msg="Upload an audio file before generating previews",
             features_missing_msg="Run audio analysis before generating previews",
             files_missing_msg="Required audio or analysis file is missing on disk",
-            custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
+            custom_scene_relpath=custom_scene_relpath_for_binding(binding),
         )
     except Exception:
         occupancy.release()
@@ -175,7 +189,68 @@ def _acquire_pinned_resources(
         inputs.lease.release()
         occupancy.release()
         raise ProjectEditConflictError(expected_edit_version, inputs.project)
-    return inputs, occupancy, status_box, custom_scene_blend
+    return inputs, occupancy, status_box, binding
+
+
+def _assemble_preview_plan(
+    store: ProjectStore,
+    *,
+    project_id: str,
+    kind: PreviewKind,
+    inputs: ResolvedProjectInputs,
+    occupancy: OccupancyHandle,
+    status_box: list[StatusReader],
+    binding: ResolvedSceneBinding,
+    params: dict[str, object],
+    width: int,
+    height: int,
+    fps: int | None,
+    frame_time_sec: float | None,
+    start_sec: float | None,
+    duration_sec: float | None,
+    force: bool,
+) -> PreparedPreviewPlan:
+    cache_key = compute_preview_cache_key(
+        kind=kind,
+        project=inputs.project,
+        audio_path=inputs.audio_path,
+        cover_path=inputs.cover_path,
+        background_path=inputs.background_path,
+        scene_source=binding.scene_source,
+        effective_template_id=binding.template_id,
+        effective_components=binding.components,
+        features_path=inputs.features_path,
+        bound_assets_sha256=hash_directory_contents(binding.bound_assets_dir),
+        params={**params, "custom_scene_blend": sha256_file_or_none(binding.custom_scene_blend)},
+    )
+    ext = "png" if kind == "frame" else "mp4"
+    filename = f"{kind}_{cache_key}.{ext}"
+    return PreparedPreviewPlan(
+        project_id=project_id,
+        kind=kind,
+        inputs=inputs,
+        occupancy=occupancy,
+        status_box=status_box,
+        cache_key=cache_key,
+        filename=filename,
+        output_path=store.resolve_asset_path(project_id, f"previews/{filename}"),
+        url=f"/api/projects/{project_id}/previews/{filename}",
+        width=width,
+        height=height,
+        fps=fps,
+        frame_time_sec=frame_time_sec,
+        start_sec=start_sec,
+        duration_sec=duration_sec,
+        custom_scene_blend=binding.custom_scene_blend,
+        pinned_fingerprints=collect_fingerprints(inputs, binding),
+        force=force,
+        source_edit_version=inputs.project.edit_version,
+        scene_source=binding.scene_source,
+        use_custom_scene=binding.use_custom_scene,
+        effective_template_id=binding.template_id,
+        effective_components=binding.components,
+        bound_assets_dir=binding.bound_assets_dir,
+    )
 
 
 def prepare_frame_plan(
@@ -183,50 +258,31 @@ def prepare_frame_plan(
 ) -> PreparedPreviewPlan:
     """Acquire occupancy + file leases and build a pinned single-frame preview plan."""
     request = req or FramePreviewRequest()
-    inputs, occupancy, status_box, custom_scene = _acquire_pinned_resources(
+    inputs, occupancy, status_box, binding = _acquire_pinned_resources(
         store,
         project_id,
+        scene_source=request.scene_source,
         use_custom_scene=request.use_custom_scene,
         expected_edit_version=request.expected_edit_version,
     )
     try:
         frame_time = compute_frame_time(inputs.project, request.frame_time_sec)
-        cache_key = compute_preview_cache_key(
-            kind="frame",
-            project=inputs.project,
-            audio_path=inputs.audio_path,
-            cover_path=inputs.cover_path,
-            background_path=inputs.background_path,
-            params={
-                "frame_time_sec": frame_time,
-                "width": request.width,
-                "height": request.height,
-                "custom_scene_blend": file_fingerprint(custom_scene),
-            },
-        )
-        filename = f"frame_{cache_key}.png"
-        output_path = store.resolve_asset_path(project_id, f"previews/{filename}")
-        return PreparedPreviewPlan(
+        return _assemble_preview_plan(
+            store,
             project_id=project_id,
             kind="frame",
             inputs=inputs,
             occupancy=occupancy,
             status_box=status_box,
-            cache_key=cache_key,
-            filename=filename,
-            output_path=output_path,
-            url=f"/api/projects/{project_id}/previews/{filename}",
+            binding=binding,
+            params={"frame_time_sec": frame_time, "width": request.width, "height": request.height},
             width=request.width,
             height=request.height,
             fps=None,
             frame_time_sec=frame_time,
             start_sec=None,
             duration_sec=None,
-            custom_scene_blend=custom_scene,
-            pinned_fingerprints=collect_fingerprints(inputs, custom_scene),
             force=request.force,
-            source_edit_version=inputs.project.edit_version,
-            use_custom_scene=custom_scene is not None,
         )
     except Exception:
         inputs.lease.release()
@@ -239,9 +295,10 @@ def prepare_clip_plan(
 ) -> PreparedPreviewPlan:
     """Acquire occupancy + file leases and build a pinned clip preview plan."""
     request = req or ClipPreviewRequest()
-    inputs, occupancy, status_box, custom_scene = _acquire_pinned_resources(
+    inputs, occupancy, status_box, binding = _acquire_pinned_resources(
         store,
         project_id,
+        scene_source=request.scene_source,
         use_custom_scene=request.use_custom_scene,
         expected_edit_version=request.expected_edit_version,
     )
@@ -249,44 +306,28 @@ def prepare_clip_plan(
         start_sec, effective_dur = compute_clip_window(
             inputs.project, request.start_sec, request.duration_sec
         )
-        cache_key = compute_preview_cache_key(
+        return _assemble_preview_plan(
+            store,
+            project_id=project_id,
             kind="clip",
-            project=inputs.project,
-            audio_path=inputs.audio_path,
-            cover_path=inputs.cover_path,
-            background_path=inputs.background_path,
+            inputs=inputs,
+            occupancy=occupancy,
+            status_box=status_box,
+            binding=binding,
             params={
                 "start_sec": start_sec,
                 "duration_sec": effective_dur,
                 "width": request.width,
                 "height": request.height,
                 "fps": request.fps,
-                "custom_scene_blend": file_fingerprint(custom_scene),
             },
-        )
-        filename = f"clip_{cache_key}.mp4"
-        output_path = store.resolve_asset_path(project_id, f"previews/{filename}")
-        return PreparedPreviewPlan(
-            project_id=project_id,
-            kind="clip",
-            inputs=inputs,
-            occupancy=occupancy,
-            status_box=status_box,
-            cache_key=cache_key,
-            filename=filename,
-            output_path=output_path,
-            url=f"/api/projects/{project_id}/previews/{filename}",
             width=request.width,
             height=request.height,
             fps=request.fps,
             frame_time_sec=None,
             start_sec=start_sec,
             duration_sec=effective_dur,
-            custom_scene_blend=custom_scene,
-            pinned_fingerprints=collect_fingerprints(inputs, custom_scene),
             force=request.force,
-            source_edit_version=inputs.project.edit_version,
-            use_custom_scene=custom_scene is not None,
         )
     except Exception:
         inputs.lease.release()

@@ -12,6 +12,7 @@ import {
   type RenderRecoveryStatus,
   type RenderState,
   type RerunStepName,
+  type SceneSource,
   type StepRerunInput,
   type StepStatus,
 } from "../api/projects";
@@ -103,6 +104,9 @@ interface RenderPipelinePanelProps {
   cacheSummary?: ProjectCacheSummaryResponse | null;
   cacheNotice?: string | null;
   onCleanupCache?: (input: ProjectCacheCleanupInput) => Promise<void>;
+  hasCustomScene?: boolean;
+  sceneSource?: SceneSource;
+  onChangeSceneSource?: (source: SceneSource) => void;
 }
 
 export function RenderPipelinePanel({
@@ -117,6 +121,9 @@ export function RenderPipelinePanel({
   cacheSummary,
   cacheNotice,
   onCleanupCache,
+  hasCustomScene = false,
+  sceneSource = "workbench",
+  onChangeSceneSource,
 }: RenderPipelinePanelProps) {
   const [preset, setPreset] = useState<RenderPresetId>(
     renderState?.preset ?? "1080p60",
@@ -231,6 +238,25 @@ export function RenderPipelinePanel({
           </select>
         </label>
 
+        {hasCustomScene && onChangeSceneSource && (
+          <label className="field">
+            <span className="field__label">全片画面来源</span>
+            <select
+              aria-label="全片画面来源"
+              data-testid="render-scene-source-select"
+              className="input"
+              value={sceneSource}
+              onChange={(e) =>
+                onChangeSceneSource(e.target.value as SceneSource)
+              }
+              disabled={isActive || busy}
+            >
+              <option value="custom_scene">使用手改场景（scene.blend）</option>
+              <option value="workbench">使用工作台设置</option>
+            </select>
+          </label>
+        )}
+
         <label
           className="field"
           style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}
@@ -253,7 +279,18 @@ export function RenderPipelinePanel({
           type="button"
           className="btn btn--primary"
           disabled={!canRender || isActive || busy}
-          onClick={() => void onStartRender({ preset, resume })}
+          onClick={() =>
+            void onStartRender({
+              preset,
+              resume,
+              ...(hasCustomScene
+                ? {
+                    scene_source: sceneSource,
+                    use_custom_scene: sceneSource === "custom_scene",
+                  }
+                : {}),
+            })
+          }
         >
           {isActive ? "全片渲染进行中..." : "开始全片渲染 MP4"}
         </button>
@@ -282,7 +319,17 @@ export function RenderPipelinePanel({
           type="button"
           className="btn btn--ghost"
           disabled={!canRender || isActive || busy}
-          onClick={() => void onRerunStep("preview")}
+          onClick={() =>
+            void onRerunStep(
+              "preview",
+              hasCustomScene
+                ? {
+                    scene_source: sceneSource,
+                    use_custom_scene: sceneSource === "custom_scene",
+                  }
+                : undefined,
+            )
+          }
         >
           重跑单帧预览
         </button>
