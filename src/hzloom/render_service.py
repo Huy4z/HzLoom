@@ -16,6 +16,11 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from hzloom.asset_leases import (
+    FileLeaseHandle,
+    acquire_project_input_lease,
+    resolve_analyzed_project_inputs,
+)
 from hzloom.escape_hatch_service import EscapeHatchService
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
 from hzloom.media_assets import MediaValidationError, guess_media_type
@@ -305,6 +310,7 @@ class _ActiveRenderJob:
     job_id: str
     cancel_event: threading.Event
     thread: threading.Thread
+    lease: FileLeaseHandle
 
 
 class RenderService:
@@ -324,30 +330,13 @@ class RenderService:
     def _resolve_render_inputs(
         self, project_id: str
     ) -> tuple[SongProject, Path, Path, Path | None, Path | None, float]:
-        project = self._store.get(project_id)
-        if not project.assets.audio_relpath:
-            raise MediaValidationError("Upload an audio file before starting full render")
-        if not project.audio_features_relpath:
-            raise MediaValidationError("Run audio analysis before starting full render")
-
-        audio_path = self._store.resolve_asset_path(project_id, project.assets.audio_relpath)
-        features_path = self._store.resolve_asset_path(project_id, project.audio_features_relpath)
-        if not audio_path.is_file() or not features_path.is_file():
-            raise MediaValidationError("Required audio or analysis file is missing on disk")
-
-        cover_path: Path | None = None
-        if project.assets.cover_relpath:
-            cand = self._store.resolve_asset_path(project_id, project.assets.cover_relpath)
-            if cand.is_file():
-                cover_path = cand
-
-        bg_path: Path | None = None
-        eff_bg = project.assets.effective_background_relpath
-        if eff_bg:
-            cand = self._store.resolve_asset_path(project_id, eff_bg)
-            if cand.is_file():
-                bg_path = cand
-
+        project, audio_path, features_path, cover_path, bg_path = resolve_analyzed_project_inputs(
+            self._store,
+            project_id,
+            audio_missing_msg="Upload an audio file before starting full render",
+            features_missing_msg="Run audio analysis before starting full render",
+            files_missing_msg="Required audio or analysis file is missing on disk",
+        )
         duration_sec = (
             project.audio_overview.duration_sec
             if project.audio_overview is not None
@@ -408,6 +397,17 @@ class RenderService:
             return blend_path
         return None
 
+    def _release_job(self, project_id: str, job_id: str) -> None:
+        with self._lock:
+            active = self._active_jobs.get(project_id)
+            lease = (
+                self._active_jobs.pop(project_id).lease
+                if active is not None and active.job_id == job_id
+                else None
+            )
+        if lease is not None:
+            lease.release()
+
     def start_render(
         self,
         project_id: str,
@@ -424,7 +424,6 @@ class RenderService:
         height = request.height or preset_h
         fps = request.fps or preset_fps
         total_frames = max(1, int(round(duration_sec * fps)))
-
         frames_relpath = f"render/frames_{request.preset}"
         frames_dir = self._store.resolve_asset_path(project_id, frames_relpath)
         render_fingerprint = compute_render_fingerprint(
@@ -441,7 +440,6 @@ class RenderService:
         output_filename = f"final_{request.preset}.mp4"
         output_relpath = f"output/{output_filename}"
         output_mp4 = self._store.resolve_asset_path(project_id, output_relpath)
-
         if request.encode_only:
             missing = [
                 i
@@ -452,16 +450,13 @@ class RenderService:
                 raise MediaValidationError(
                     f"Cannot re-encode: missing {len(missing)} valid PNG frames in {frames_relpath}"
                 )
-
         with self._lock:
             existing = self._active_jobs.get(project_id)
             if existing is not None and existing.thread.is_alive():
                 raise RenderConflictError(
                     f"A render job ({existing.job_id}) is already running for {project_id}"
                 )
-
-            job_id = f"render-{secrets.token_hex(4)}"
-            cancel_event = threading.Event()
+            job_id, cancel_event = f"render-{secrets.token_hex(4)}", threading.Event()
             initial_state = RenderState(
                 job_id=job_id,
                 status="queued",
@@ -484,7 +479,6 @@ class RenderService:
                 started_at=utc_now(),
                 finished_at=None,
             )
-
             mode_label = "仅重编码 MP4" if request.encode_only else f"全片渲染 {request.preset}"
             if custom_scene_blend is not None and not request.encode_only:
                 mode_label += "（基于手改 scene.blend）"
@@ -504,7 +498,6 @@ class RenderService:
                 ),
                 bump_edit_version=False,
             )
-
             worker = threading.Thread(
                 target=self._run_worker,
                 kwargs={
@@ -531,13 +524,19 @@ class RenderService:
                 daemon=True,
                 name=f"hzloom-render-{project_id}",
             )
-            self._active_jobs[project_id] = _ActiveRenderJob(
-                job_id=job_id,
-                cancel_event=cancel_event,
-                thread=worker,
+            scene_rel = project.escape_hatch.scene_blend_relpath if custom_scene_blend else None
+            lease = acquire_project_input_lease(
+                self._store,
+                project,
+                holder=f"全片渲染任务 {job_id}",
+                custom_scene_relpath=scene_rel,
             )
-            worker.start()
-
+            self._active_jobs[project_id] = _ActiveRenderJob(job_id, cancel_event, worker, lease)
+            try:
+                worker.start()
+            except Exception:
+                self._release_job(project_id, job_id)
+                raise
         return self._build_response(saved)
 
     def _run_worker(
@@ -719,10 +718,7 @@ class RenderService:
                 log_message=f"全片渲染失败：{exc}",
             )
         finally:
-            with self._lock:
-                active = self._active_jobs.get(project_id)
-                if active is not None and active.job_id == job_id:
-                    self._active_jobs.pop(project_id, None)
+            self._release_job(project_id, job_id)
 
     def get_render_status(self, project_id: str) -> RenderJobResponse:
         project = self._store.get(project_id)

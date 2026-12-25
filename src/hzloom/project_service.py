@@ -4,47 +4,38 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from hzloom.ai_agent import run_ai_kickstart, run_ai_tune
-from hzloom.audio import analyze_audio, extract_cover_palette
+from hzloom.asset_publishing import (
+    AudioAnalysisError as AudioAnalysisError,
+)
+from hzloom.asset_publishing import (
+    AudioAnalyzer,
+    UploadedPayload,
+    publish_audio_analysis,
+    publish_uploaded_assets,
+)
+from hzloom.audio import analyze_audio
 from hzloom.llm_gateway import LlmGateway, OpenAICompatibleGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
-from hzloom.media_assets import (
-    MediaValidationError,
-    apply_original_filename_metadata,
-    downsample_curve,
-    extract_embedded_cover_bytes,
-    guess_media_type,
-    validate_audio_upload,
-    validate_image_upload,
-)
+from hzloom.media_assets import MediaValidationError, guess_media_type
 from hzloom.models import AudioFeatures
 from hzloom.project_models import (
     AiTuneResponse,
     AiTuneSnapshot,
     AiTuneUndoResponse,
-    AudioOverview,
     CreateProjectRequest,
     PipelineLogEntry,
     ProjectDetailResponse,
     ProjectStatus,
-    ProjectTrackInfo,
     PublishingNotesResponse,
     SongProject,
     UpdateProjectRequest,
-    utc_now,
 )
-from hzloom.project_mutations import (
-    StagedAssetUpload,
-    apply_project_patch,
-    merge_analysis_result,
-    merge_asset_upload,
-)
+from hzloom.project_mutations import apply_project_patch
 from hzloom.project_store import ProjectStore
 from hzloom.template_registry import TemplatePackError, load_template_pack
 from hzloom.visual_components import VisualComponents
@@ -52,23 +43,10 @@ from hzloom.visual_components import VisualComponents
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
 AssetKind = Literal["audio", "cover", "background", "effective_background"]
-AudioAnalyzer = Callable[..., AudioFeatures]
-
-
-class AudioAnalysisError(RuntimeError):
-    """Raised when audio probing or FFT analysis fails for an uploaded file."""
 
 
 class AssetNotFoundError(LookupError):
     """Raised when a requested project asset or analysis artifact does not exist."""
-
-
-@dataclass(frozen=True)
-class UploadedPayload:
-    """In-memory file upload passed across the HTTP -> ProjectService boundary."""
-
-    filename: str
-    data: bytes
 
 
 def _generate_project_id(name: str | None) -> str:
@@ -78,29 +56,6 @@ def _generate_project_id(name: str | None) -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%d")
     token = secrets.token_hex(3)
     return f"{prefix}-{stamp}-{token}"
-
-
-def _build_audio_overview(features: AudioFeatures) -> AudioOverview:
-    stems_available = [
-        stem_name
-        for stem_name in ("drums", "bass", "vocals", "other")
-        if getattr(features.stems, stem_name) is not None
-    ]
-    return AudioOverview(
-        bpm=features.bpm,
-        duration_sec=features.metadata.duration_sec,
-        fps=features.fps,
-        num_frames=features.num_frames,
-        bands_count=features.bands_count,
-        climax=features.climax,
-        loudness_curve=downsample_curve(features.loudness, max_points=180),
-        bass_curve=downsample_curve(features.bass, max_points=180),
-        cover_palette=list(features.cover_palette),
-        beat_count=len(features.beat_times),
-        stems_enabled=features.stems.enabled,
-        stems_available=stems_available,
-        analyzed_at=utc_now(),
-    )
 
 
 class ProjectService:
@@ -120,21 +75,6 @@ class ProjectService:
         self._llm_settings_store = llm_settings_store
         self._llm_gateway: LlmGateway = llm_gateway or OpenAICompatibleGateway()
         self._templates_root = templates_root
-
-    def _stage_asset_replacement(
-        self,
-        project_id: str,
-        *,
-        new_relpath: str,
-        old_relpath: str | None,
-        data: bytes,
-        stale_relpaths: list[str],
-    ) -> Path:
-        """Write replacement asset first and defer old-path removal until metadata saves."""
-        saved_path = self._store.save_asset_bytes(project_id, new_relpath, data)
-        if old_relpath and old_relpath != new_relpath:
-            stale_relpaths.append(old_relpath)
-        return saved_path
 
     def _default_components_for_template(self, template_id: str) -> VisualComponents:
         try:
@@ -187,6 +127,13 @@ class ProjectService:
             bump_edit_version=True,
         )
 
+    def _maybe_auto_kickstart(self, project_id: str, saved: SongProject) -> SongProject:
+        if self._llm_settings_store is not None:
+            public_cfg = self._llm_settings_store.get_public_view()
+            if public_cfg.auto_kickstart and public_cfg.configured:
+                return self.kickstart_project(project_id)
+        return saved
+
     def upload_assets(
         self,
         project_id: str,
@@ -197,150 +144,17 @@ class ProjectService:
         auto_analyze: bool = True,
     ) -> SongProject:
         """Store uploaded audio/cover/background in project scope and optionally analyze audio."""
-        if audio is None and cover is None and background is None:
-            raise MediaValidationError("At least one of audio, cover, or background must be sent")
-
-        project = self._store.get(project_id)
-
-        validated_audio = (
-            validate_audio_upload(audio.filename, audio.data) if audio is not None else None
+        saved, analyzed = publish_uploaded_assets(
+            self._store,
+            self._analyzer,
+            project_id,
+            audio=audio,
+            cover=cover,
+            background=background,
+            auto_analyze=auto_analyze,
         )
-        validated_cover = (
-            validate_image_upload(cover.filename, cover.data) if cover is not None else None
-        )
-        validated_bg = (
-            validate_image_upload(background.filename, background.data)
-            if background is not None
-            else None
-        )
-
-        assets = project.assets.model_copy(deep=True)
-        steps = project.steps.model_copy(deep=True)
-        track = project.track.model_copy(deep=True)
-        stale_relpaths: list[str] = []
-        saved_audio_path: Path | None = None
-        cover_changed = False
-
-        if audio is not None and validated_audio is not None:
-            clean_audio_name, audio_ext = validated_audio
-            new_audio_relpath = f"inputs/audio{audio_ext}"
-            saved_audio_path = self._stage_asset_replacement(
-                project_id,
-                new_relpath=new_audio_relpath,
-                old_relpath=assets.audio_relpath,
-                data=audio.data,
-                stale_relpaths=stale_relpaths,
-            )
-            assets.audio_filename = clean_audio_name
-            assets.audio_relpath = new_audio_relpath
-            track = ProjectTrackInfo(source_filename=clean_audio_name)
-            steps.upload = "completed"
-            steps.analyze = "pending"
-            steps.preview = "pending"
-            steps.render = "pending"
-            if project.audio_features_relpath:
-                stale_relpaths.append(project.audio_features_relpath)
-
-        if cover is not None and validated_cover is not None:
-            clean_cover_name, cover_ext = validated_cover
-            new_cover_relpath = f"inputs/cover{cover_ext}"
-            self._stage_asset_replacement(
-                project_id,
-                new_relpath=new_cover_relpath,
-                old_relpath=assets.cover_relpath,
-                data=cover.data,
-                stale_relpaths=stale_relpaths,
-            )
-            assets.cover_filename = clean_cover_name
-            assets.cover_relpath = new_cover_relpath
-            assets.cover_source = "uploaded"
-            cover_changed = True
-        elif saved_audio_path is not None and assets.cover_source != "uploaded":
-            embedded = extract_embedded_cover_bytes(saved_audio_path)
-            if embedded is not None:
-                emb_bytes, emb_ext = embedded
-                new_cover_relpath = f"inputs/cover{emb_ext}"
-                self._stage_asset_replacement(
-                    project_id,
-                    new_relpath=new_cover_relpath,
-                    old_relpath=assets.cover_relpath,
-                    data=emb_bytes,
-                    stale_relpaths=stale_relpaths,
-                )
-                assets.cover_filename = f"embedded_cover{emb_ext}"
-                assets.cover_relpath = new_cover_relpath
-                assets.cover_source = "embedded"
-                track.has_embedded_cover = True
-                cover_changed = True
-            else:
-                if assets.cover_relpath:
-                    stale_relpaths.append(assets.cover_relpath)
-                assets.cover_filename = None
-                assets.cover_relpath = None
-                assets.cover_source = "none"
-                track.has_embedded_cover = False
-                cover_changed = True
-
-        if background is not None and validated_bg is not None:
-            clean_bg_name, bg_ext = validated_bg
-            new_bg_relpath = f"inputs/background{bg_ext}"
-            self._stage_asset_replacement(
-                project_id,
-                new_relpath=new_bg_relpath,
-                old_relpath=assets.background_relpath,
-                data=background.data,
-                stale_relpaths=stale_relpaths,
-            )
-            assets.background_filename = clean_bg_name
-            assets.background_relpath = new_bg_relpath
-            assets.background_source = "uploaded"
-        elif assets.background_source != "uploaded":
-            assets.background_source = "cover_reuse" if assets.cover_relpath else "none"
-
-        next_status: ProjectStatus = project.status
-        next_overview = project.audio_overview
-        next_features_relpath = project.audio_features_relpath
-        if audio is not None:
-            next_status = "assets_uploaded"
-            next_overview = None
-            next_features_relpath = None
-        elif next_status in ("draft", "archived") and assets.audio_relpath is not None:
-            next_status = "assets_uploaded"
-
-        # If cover updated on an already-analyzed project, refresh cover_palette immediately.
-        if cover_changed and audio is None and next_overview is not None:
-            cover_path = (
-                self._store.resolve_asset_path(project_id, assets.cover_relpath)
-                if assets.cover_relpath
-                else None
-            )
-            palette = extract_cover_palette(cover_path)
-            next_overview = next_overview.model_copy(update={"cover_palette": palette})
-            existing_features = self._store.load_audio_features(project_id)
-            if existing_features is not None:
-                self._store.save_audio_features(
-                    project_id,
-                    existing_features.model_copy(update={"cover_palette": palette}),
-                )
-
-        staged = StagedAssetUpload(
-            assets,
-            steps,
-            track,
-            next_status,
-            next_overview,
-            next_features_relpath,
-            audio is not None,
-        )
-        saved = self._store.update(
-            project_id, lambda cur: merge_asset_upload(cur, staged), bump_edit_version=True
-        )
-
-        for stale in stale_relpaths:
-            self._store.remove_asset(project_id, stale)
-
-        if auto_analyze and audio is not None and saved.assets.audio_relpath is not None:
-            return self.analyze_project(project_id)
+        if analyzed:
+            return self._maybe_auto_kickstart(project_id, saved)
         return saved
 
     def analyze_project(
@@ -352,68 +166,15 @@ class ProjectService:
         climax_duration_sec: float = 5.0,
     ) -> SongProject:
         """Run fast frame-aligned audio analysis and persist features + compact overview."""
-        project = self._store.get(project_id)
-        if not project.assets.audio_relpath:
-            raise MediaValidationError("Upload an audio file before running audio analysis")
-
-        audio_relpath = project.assets.audio_relpath
-        audio_path = self._store.resolve_asset_path(project_id, audio_relpath)
-        if not audio_path.is_file():
-            raise MediaValidationError(f"Stored audio file is missing: {audio_relpath}")
-
-        cover_path: Path | None = None
-        if project.assets.cover_relpath:
-            candidate = self._store.resolve_asset_path(project_id, project.assets.cover_relpath)
-            if candidate.is_file():
-                cover_path = candidate
-
-        try:
-            raw_features = self._analyzer(
-                audio_path,
-                fps=fps,
-                bands_count=bands_count,
-                climax_duration_sec=climax_duration_sec,
-                cover_path=cover_path,
-            )
-        except Exception as exc:
-            self._store.update(
-                project_id,
-                lambda latest: latest.model_copy(
-                    update={"steps": latest.steps.model_copy(update={"analyze": "failed"})}
-                ),
-                bump_edit_version=False,
-            )
-            raise AudioAnalysisError(f"Audio analysis failed: {exc}") from exc
-
-        # Reload latest snapshot so concurrent cover/background/metadata updates are preserved.
-        latest = self._store.get(project_id)
-        original_name = latest.assets.audio_filename or audio_path.name
-        features = apply_original_filename_metadata(raw_features, audio_path, original_name)
-
-        # Refresh palette if cover changed while analysis was in flight.
-        if (
-            latest.assets.cover_relpath
-            and latest.assets.cover_relpath != project.assets.cover_relpath
-        ):
-            fresh_cover = self._store.resolve_asset_path(project_id, latest.assets.cover_relpath)
-            if fresh_cover.is_file():
-                features = features.model_copy(
-                    update={"cover_palette": extract_cover_palette(fresh_cover)}
-                )
-
-        features_relpath = self._store.save_audio_features(project_id, features)
-        overview = _build_audio_overview(features)
-        meta = features.metadata
-        saved = self._store.update(
+        saved = publish_audio_analysis(
+            self._store,
+            self._analyzer,
             project_id,
-            lambda cur: merge_analysis_result(cur, meta, overview, features_relpath),
-            bump_edit_version=False,
+            fps=fps,
+            bands_count=bands_count,
+            climax_duration_sec=climax_duration_sec,
         )
-        if self._llm_settings_store is not None:
-            public_cfg = self._llm_settings_store.get_public_view()
-            if public_cfg.auto_kickstart and public_cfg.configured:
-                return self.kickstart_project(project_id)
-        return saved
+        return self._maybe_auto_kickstart(project_id, saved)
 
     def kickstart_project(self, project_id: str) -> SongProject:
         """Run optional AI kickstart with strict Pydantic validation and deterministic fallback."""
@@ -604,7 +365,9 @@ class ProjectService:
         project = self._store.get(project_id)
         if not project.audio_features_relpath:
             raise AssetNotFoundError(f"Audio features not yet analyzed for project: {project_id}")
-        features = self._store.load_audio_features(project_id)
+        features = self._store.load_audio_features(
+            project_id, relpath=project.audio_features_relpath
+        )
         if features is None:
             raise AssetNotFoundError(f"Audio features missing for project: {project_id}")
         return features

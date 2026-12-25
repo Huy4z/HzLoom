@@ -10,6 +10,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
+from hzloom.asset_leases import acquire_project_input_lease, resolve_analyzed_project_inputs
 from hzloom.blender_env import build_nvidia_gpu_env, find_blender_executable
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
@@ -169,6 +170,24 @@ class LocalBlenderLauncher:
         return f"已在本地 Blender 中打开 {blend_path.name}"
 
 
+def _build_exported_state(output_blend: Path) -> EscapeHatchState:
+    stat = output_blend.stat()
+    sha = compute_file_sha256(output_blend)
+    now = utc_now()
+    return EscapeHatchState(
+        scene_blend_relpath=SCENE_BLEND_RELPATH,
+        is_custom_edited=False,
+        exported_sha256=sha,
+        exported_mtime_ns=stat.st_mtime_ns,
+        exported_size_bytes=stat.st_size,
+        exported_at=now,
+        last_detected_sha256=sha,
+        last_detected_mtime_ns=stat.st_mtime_ns,
+        last_detected_at=now,
+        use_custom_scene_for_render=False,
+    )
+
+
 class EscapeHatchService:
     """Coordinates scene.blend export, manual-edit detection, protection, and reassembly."""
 
@@ -186,30 +205,13 @@ class EscapeHatchService:
     def _resolve_inputs(
         self, project_id: str
     ) -> tuple[SongProject, Path, Path, Path | None, Path | None, float]:
-        project = self._store.get(project_id)
-        if not project.assets.audio_relpath:
-            raise MediaValidationError("请先上传音频文件后再导出 Blender 工程")
-        if not project.audio_features_relpath:
-            raise MediaValidationError("请先完成音频特征分析后再导出 Blender 工程")
-
-        audio_path = self._store.resolve_asset_path(project_id, project.assets.audio_relpath)
-        features_path = self._store.resolve_asset_path(project_id, project.audio_features_relpath)
-        if not audio_path.is_file() or not features_path.is_file():
-            raise MediaValidationError("音频或特征分析文件缺失，无法导出 Blender 工程")
-
-        cover_path: Path | None = None
-        if project.assets.cover_relpath:
-            cand = self._store.resolve_asset_path(project_id, project.assets.cover_relpath)
-            if cand.is_file():
-                cover_path = cand
-
-        bg_path: Path | None = None
-        eff_bg = project.assets.effective_background_relpath
-        if eff_bg:
-            cand = self._store.resolve_asset_path(project_id, eff_bg)
-            if cand.is_file():
-                bg_path = cand
-
+        project, audio_path, features_path, cover_path, bg_path = resolve_analyzed_project_inputs(
+            self._store,
+            project_id,
+            audio_missing_msg="请先上传音频文件后再导出 Blender 工程",
+            features_missing_msg="请先完成音频特征分析后再导出 Blender 工程",
+            files_missing_msg="音频或特征分析文件缺失，无法导出 Blender 工程",
+        )
         preview_time = (
             project.audio_overview.climax.start_sec
             + project.audio_overview.climax.duration_sec * 0.45
@@ -334,38 +336,27 @@ class EscapeHatchService:
         )
         output_blend = self._store.resolve_asset_path(project_id, SCENE_BLEND_RELPATH)
         hud_dir = self._store.resolve_asset_path(project_id, ESCAPE_HATCH_HUD_RELPATH)
-
-        self._runner.export_scene(
-            project_id=project_id,
-            template_id=project.template_id,
-            components=project.visual_components,
-            audio_path=audio_path,
-            audio_features_path=features_path,
-            cover_path=cover_path,
-            background_path=bg_path,
-            output_blend=output_blend,
-            hud_dir=hud_dir,
-            preview_time_sec=preview_time,
-        )
-
+        with acquire_project_input_lease(
+            self._store,
+            project,
+            holder="Blender 场景装配",
+            custom_scene_relpath=SCENE_BLEND_RELPATH,
+        ):
+            self._runner.export_scene(
+                project_id=project_id,
+                template_id=project.template_id,
+                components=project.visual_components,
+                audio_path=audio_path,
+                audio_features_path=features_path,
+                cover_path=cover_path,
+                background_path=bg_path,
+                output_blend=output_blend,
+                hud_dir=hud_dir,
+                preview_time_sec=preview_time,
+            )
         if not output_blend.is_file():
             raise RuntimeError(f"Blender export did not produce {output_blend}")
-
-        stat = output_blend.stat()
-        sha = compute_file_sha256(output_blend)
-        now = utc_now()
-        next_eh = EscapeHatchState(
-            scene_blend_relpath=SCENE_BLEND_RELPATH,
-            is_custom_edited=False,
-            exported_sha256=sha,
-            exported_mtime_ns=stat.st_mtime_ns,
-            exported_size_bytes=stat.st_size,
-            exported_at=now,
-            last_detected_sha256=sha,
-            last_detected_mtime_ns=stat.st_mtime_ns,
-            last_detected_at=now,
-            use_custom_scene_for_render=False,
-        )
+        next_eh = _build_exported_state(output_blend)
         action_label = "按 Web 参数重新装配" if force_reassemble else "导出独立 Blender 工程"
         entry = PipelineLogEntry(
             step="escape_hatch",

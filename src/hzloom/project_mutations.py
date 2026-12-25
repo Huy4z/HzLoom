@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from hzloom.models import TrackMetadata
+from hzloom.models import AudioFeatures, TrackMetadata
 from hzloom.project_models import (
     AudioOverview,
     ProjectAssets,
-    ProjectPipelineSteps,
     ProjectStatus,
     ProjectTrackInfo,
     SongProject,
@@ -99,28 +98,184 @@ def merge_analysis_result(
 
 
 @dataclass(frozen=True)
-class StagedAssetUpload:
-    """Computed asset upload fields to merge atomically into the latest SongProject."""
+class StagedUploadRefs:
+    """Validated, already-written asset references awaiting atomic project commit."""
 
-    assets: ProjectAssets
-    steps: ProjectPipelineSteps
-    track: ProjectTrackInfo
-    next_status: ProjectStatus
-    next_overview: AudioOverview | None
-    next_features_relpath: str | None
-    audio_replaced: bool
+    audio_filename: str | None
+    audio_relpath: str | None
+    cover_filename: str | None
+    cover_relpath: str | None
+    cover_mode: str
+    background_filename: str | None
+    background_relpath: str | None
 
 
-def merge_asset_upload(current: SongProject, staged: StagedAssetUpload) -> SongProject:
-    """Apply staged asset uploads onto the latest project without clobbering manual metadata."""
-    updates: dict[str, object] = {
-        "archived": False,
-        "assets": staged.assets,
-        "status": staged.next_status,
-        "audio_overview": staged.next_overview,
-    }
-    if staged.audio_replaced:
-        updates["steps"] = staged.steps
-        updates["track"] = staged.track
-        updates["audio_features_relpath"] = staged.next_features_relpath
-    return current.model_copy(update=updates)
+@dataclass(frozen=True)
+class StagedPaletteUpdate:
+    """Computed cover palette and optional versioned features relpath for cover-only uploads."""
+
+    palette: list[str]
+    features_relpath: str | None
+    base_audio_relpath: str | None
+    base_features_relpath: str | None
+
+
+def merge_staged_assets(
+    current_assets: ProjectAssets,
+    staged: StagedUploadRefs,
+) -> tuple[ProjectAssets, list[str]]:
+    """Merge staged asset references onto latest ProjectAssets and list superseded relpaths."""
+    assets = current_assets.model_copy(deep=True)
+    superseded: list[str] = []
+
+    if staged.audio_relpath is not None:
+        if assets.audio_relpath and assets.audio_relpath != staged.audio_relpath:
+            superseded.append(assets.audio_relpath)
+        assets.audio_filename = staged.audio_filename
+        assets.audio_relpath = staged.audio_relpath
+
+    if staged.cover_mode == "uploaded" and staged.cover_relpath is not None:
+        if assets.cover_relpath and assets.cover_relpath != staged.cover_relpath:
+            superseded.append(assets.cover_relpath)
+        assets.cover_filename = staged.cover_filename
+        assets.cover_relpath = staged.cover_relpath
+        assets.cover_source = "uploaded"
+    elif staged.cover_mode == "embedded" and assets.cover_source != "uploaded":
+        if assets.cover_relpath and assets.cover_relpath != staged.cover_relpath:
+            superseded.append(assets.cover_relpath)
+        assets.cover_filename = staged.cover_filename
+        assets.cover_relpath = staged.cover_relpath
+        assets.cover_source = "embedded"
+    elif staged.cover_mode == "clear" and assets.cover_source != "uploaded":
+        if assets.cover_relpath:
+            superseded.append(assets.cover_relpath)
+        assets.cover_filename = None
+        assets.cover_relpath = None
+        assets.cover_source = "none"
+
+    if staged.background_relpath is not None:
+        if assets.background_relpath and assets.background_relpath != staged.background_relpath:
+            superseded.append(assets.background_relpath)
+        assets.background_filename = staged.background_filename
+        assets.background_relpath = staged.background_relpath
+        assets.background_source = "uploaded"
+    elif assets.background_source != "uploaded":
+        assets.background_source = "cover_reuse" if assets.cover_relpath else "none"
+
+    return assets, superseded
+
+
+def build_analyzed_upload_commit(
+    cur: SongProject,
+    *,
+    staged: StagedUploadRefs,
+    features: AudioFeatures,
+    features_relpath: str,
+    overview: AudioOverview,
+    superseded: list[str],
+) -> SongProject:
+    """Commit newly uploaded assets together with their freshly computed audio analysis."""
+    next_assets, asset_superseded = merge_staged_assets(cur.assets, staged)
+    superseded.extend(asset_superseded)
+    if cur.audio_features_relpath and cur.audio_features_relpath != features_relpath:
+        superseded.append(cur.audio_features_relpath)
+    if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
+        if staged.cover_relpath:
+            superseded.append(staged.cover_relpath)
+    meta = features.metadata
+    merged_track = ProjectTrackInfo(
+        title=meta.title,
+        artist=meta.artist,
+        genre=meta.genre,
+        duration_sec=meta.duration_sec,
+        sample_rate=meta.sample_rate,
+        channels=meta.channels,
+        has_embedded_cover=next_assets.cover_source == "embedded",
+        source_filename=meta.source_filename,
+        metadata_source=meta.metadata_source,
+    )
+    next_name = (
+        merged_track.title if cur.name == "Untitled Track" and merged_track.title else cur.name
+    )
+    return cur.model_copy(
+        update={
+            "archived": False,
+            "name": next_name,
+            "status": "analyzed",
+            "assets": next_assets,
+            "track": merged_track,
+            "audio_overview": overview,
+            "audio_features_relpath": features_relpath,
+            "recommended_preview_window": overview.climax.model_copy(deep=True),
+            "steps": cur.steps.model_copy(
+                update={
+                    "upload": "completed",
+                    "analyze": "completed",
+                    "preview": "pending",
+                    "render": "pending",
+                }
+            ),
+        }
+    )
+
+
+def _apply_palette_commit(
+    cur: SongProject,
+    palette_update: StagedPaletteUpdate | None,
+    updates: dict[str, object],
+    superseded: list[str],
+) -> None:
+    if palette_update is None:
+        return
+    same_audio = cur.assets.audio_relpath == palette_update.base_audio_relpath
+    same_features = cur.audio_features_relpath == palette_update.base_features_relpath
+    if same_audio and same_features and cur.audio_overview is not None:
+        updates["audio_overview"] = cur.audio_overview.model_copy(
+            update={"cover_palette": palette_update.palette}
+        )
+        if palette_update.features_relpath is not None:
+            if cur.audio_features_relpath:
+                superseded.append(cur.audio_features_relpath)
+            updates["audio_features_relpath"] = palette_update.features_relpath
+    elif palette_update.features_relpath is not None:
+        superseded.append(palette_update.features_relpath)
+
+
+def build_assets_only_commit(
+    cur: SongProject,
+    *,
+    staged: StagedUploadRefs,
+    palette_update: StagedPaletteUpdate | None,
+    superseded: list[str],
+) -> SongProject:
+    """Commit staged asset replacements without inline audio analysis."""
+    next_assets, asset_superseded = merge_staged_assets(cur.assets, staged)
+    superseded.extend(asset_superseded)
+    updates: dict[str, object] = {"archived": False, "assets": next_assets}
+
+    if staged.audio_relpath is not None:
+        if cur.audio_features_relpath:
+            superseded.append(cur.audio_features_relpath)
+        updates["status"] = "assets_uploaded"
+        updates["audio_overview"] = None
+        updates["audio_features_relpath"] = None
+        updates["track"] = ProjectTrackInfo(
+            source_filename=staged.audio_filename,
+            has_embedded_cover=next_assets.cover_source == "embedded",
+        )
+        updates["steps"] = cur.steps.model_copy(
+            update={
+                "upload": "completed",
+                "analyze": "pending",
+                "preview": "pending",
+                "render": "pending",
+            }
+        )
+    else:
+        next_status: ProjectStatus = cur.status
+        if next_status in ("draft", "archived") and next_assets.audio_relpath is not None:
+            next_status = "assets_uploaded"
+        updates["status"] = next_status
+        _apply_palette_commit(cur, palette_update, updates, superseded)
+
+    return cur.model_copy(update=updates)

@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
-import tempfile
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from hzloom.asset_leases import (
+    FileLeaseHandle,
+    ProjectFileLeaseRegistry,
+    atomic_write_bytes,
+    atomic_write_text,
+    committed_asset_relpaths,
+    normalize_relpath,
+    recover_store_root,
+)
 from hzloom.models import AudioFeatures
 from hzloom.project_models import PROJECT_ID_PATTERN, ProjectStatus, SongProject, utc_now
 
@@ -35,6 +42,10 @@ class ProjectAlreadyExistsError(ProjectStoreError):
 
 class InvalidProjectPathError(ProjectStoreError):
     """Raised when a project_id or asset relative path escapes storage isolation."""
+
+
+class AssetInUseError(ProjectStoreError):
+    """Raised when attempting to overwrite or remove an asset file currently in use."""
 
 
 class ProjectEditConflictError(ProjectStoreError):
@@ -171,12 +182,35 @@ class ProjectStore(ABC):
         """Remove a project-scoped asset file if it exists."""
 
     @abstractmethod
-    def save_audio_features(self, project_id: str, features: AudioFeatures) -> str:
+    def save_audio_features(
+        self, project_id: str, features: AudioFeatures, *, relpath: str | None = None
+    ) -> str:
         """Persist AudioFeatures for a project and return its relative path."""
 
     @abstractmethod
-    def load_audio_features(self, project_id: str) -> AudioFeatures | None:
+    def load_audio_features(
+        self, project_id: str, *, relpath: str | None = None
+    ) -> AudioFeatures | None:
         """Load persisted AudioFeatures for a project, or None if not analyzed."""
+
+    def acquire_file_lease(
+        self,
+        project_id: str,
+        relpaths: Iterable[str],
+        *,
+        holder: str,
+        block_replace: bool = False,
+    ) -> FileLeaseHandle:
+        return FileLeaseHandle()
+
+    def is_file_leased(self, project_id: str, relpath: str) -> bool:
+        return False
+
+    def blocking_lease_holder(self, project_id: str, relpaths: Iterable[str]) -> str | None:
+        return None
+
+    def defer_asset_cleanup(self, project_id: str, relpath: str) -> None:
+        self.remove_asset(project_id, relpath)
 
     @abstractmethod
     def save_notes(self, project_id: str, content: str) -> str:
@@ -187,41 +221,6 @@ class ProjectStore(ABC):
         """Load free-form PublishingNotes (`notes.md`), returning empty string if absent."""
 
 
-def _fsync_directory(directory: Path) -> None:
-    if not hasattr(os, "O_RDONLY"):
-        return
-    try:
-        dir_fd = os.open(str(directory), os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(dir_fd)
-    except OSError:
-        pass
-    finally:
-        os.close(dir_fd)
-
-
-def _atomic_write_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-        _fsync_directory(path.parent)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _atomic_write_text(path: Path, content: str) -> None:
-    _atomic_write_bytes(path, content.encode("utf-8"))
-
-
 class FilesystemProjectStore(ProjectStore):
     """Phase-1 one-song-one-folder + JSON repository under `projects/<project_id>/`."""
 
@@ -229,7 +228,14 @@ class FilesystemProjectStore(ProjectStore):
         self._root_dir = Path(root_dir).resolve()
         self._root_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._leases = ProjectFileLeaseRegistry()
         self._last_ts: datetime | None = None
+        self.recover_uncommitted_files()
+
+    def recover_uncommitted_files(self) -> dict[str, list[str]]:
+        """Clean interrupted temp and uncommitted staged files across all projects."""
+        with self._lock:
+            return recover_store_root(self._root_dir, self._leases)
 
     def _next_timestamp(self, floor: datetime | None = None) -> datetime:
         with self._lock:
@@ -285,7 +291,7 @@ class FilesystemProjectStore(ProjectStore):
                     "updated_at": ts,
                 },
             )
-            _atomic_write_text(meta_path, stored.model_dump_json(indent=2))
+            atomic_write_text(meta_path, stored.model_dump_json(indent=2))
             return stored.model_copy(deep=True)
 
     def get(self, project_id: str) -> SongProject:
@@ -328,7 +334,7 @@ class FilesystemProjectStore(ProjectStore):
                 extra_updates["notes_relpath"] = self.save_notes(project_id, notes_content)
                 extra_updates["notes_updated_at"] = ts
             updated = candidate.model_copy(deep=True, update=extra_updates)
-            _atomic_write_text(
+            atomic_write_text(
                 self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),
             )
@@ -382,7 +388,7 @@ class FilesystemProjectStore(ProjectStore):
                     "updated_at": ts,
                 },
             )
-            _atomic_write_text(
+            atomic_write_text(
                 self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),
             )
@@ -476,27 +482,78 @@ class FilesystemProjectStore(ProjectStore):
             raise InvalidProjectPathError("Asset path must reference a file inside project")
         return target
 
+    def _ensure_not_leased(self, project_id: str, relpath: str) -> None:
+        holder = self._leases.lease_holder(project_id, relpath)
+        if holder is not None:
+            raise AssetInUseError(f"文件 {relpath} 正被「{holder}」使用，无法就地覆盖或删除")
+
+    def acquire_file_lease(
+        self,
+        project_id: str,
+        relpaths: Iterable[str],
+        *,
+        holder: str,
+        block_replace: bool = False,
+    ) -> FileLeaseHandle:
+        return self._leases.acquire(
+            project_id, relpaths, holder=holder, block_replace=block_replace
+        )
+
+    def is_file_leased(self, project_id: str, relpath: str) -> bool:
+        return self._leases.is_leased(project_id, relpath)
+
+    def blocking_lease_holder(self, project_id: str, relpaths: Iterable[str]) -> str | None:
+        return self._leases.blocking_holder(project_id, relpaths)
+
+    def defer_asset_cleanup(self, project_id: str, relpath: str) -> None:
+        norm = normalize_relpath(relpath)
+
+        def _cleanup_if_unreferenced() -> None:
+            with self._lock:
+                try:
+                    current = self.get(project_id)
+                except ProjectNotFoundError:
+                    return
+                if norm in committed_asset_relpaths(current):
+                    return
+                if self._leases.is_leased(project_id, norm):
+                    return
+                target = self._resolve_scoped_path(project_id, norm)
+                target.unlink(missing_ok=True)
+
+        self._leases.defer_cleanup(project_id, norm, _cleanup_if_unreferenced)
+
     def save_asset_bytes(self, project_id: str, relpath: str, data: bytes) -> Path:
+        self._ensure_not_leased(project_id, relpath)
         target = self._resolve_scoped_path(project_id, relpath)
-        _atomic_write_bytes(target, data)
+        atomic_write_bytes(target, data)
         return target
 
     def resolve_asset_path(self, project_id: str, relpath: str) -> Path:
         return self._resolve_scoped_path(project_id, relpath)
 
     def remove_asset(self, project_id: str, relpath: str) -> None:
+        self._ensure_not_leased(project_id, relpath)
         target = self._resolve_scoped_path(project_id, relpath)
         if target.is_file():
             target.unlink()
 
-    def save_audio_features(self, project_id: str, features: AudioFeatures) -> str:
-        relpath = "audio_features.json"
-        target = self._resolve_scoped_path(project_id, relpath)
-        _atomic_write_text(target, features.model_dump_json())
-        return relpath
+    def save_audio_features(
+        self, project_id: str, features: AudioFeatures, *, relpath: str | None = None
+    ) -> str:
+        target_relpath = relpath or "audio_features.json"
+        self._ensure_not_leased(project_id, target_relpath)
+        target = self._resolve_scoped_path(project_id, target_relpath)
+        atomic_write_text(target, features.model_dump_json())
+        return target_relpath
 
-    def load_audio_features(self, project_id: str) -> AudioFeatures | None:
-        target = self._resolve_scoped_path(project_id, "audio_features.json")
+    def load_audio_features(
+        self, project_id: str, *, relpath: str | None = None
+    ) -> AudioFeatures | None:
+        target_relpath = (
+            relpath or self.get(project_id).audio_features_relpath or "audio_features.json"
+        )
+        target = self._resolve_scoped_path(project_id, target_relpath)
         if not target.is_file():
             return None
         return AudioFeatures.model_validate_json(target.read_text(encoding="utf-8"))
@@ -504,7 +561,7 @@ class FilesystemProjectStore(ProjectStore):
     def save_notes(self, project_id: str, content: str) -> str:
         relpath = "notes.md"
         target = self._resolve_scoped_path(project_id, relpath)
-        _atomic_write_text(target, content)
+        atomic_write_text(target, content)
         return relpath
 
     def load_notes(self, project_id: str) -> str:
