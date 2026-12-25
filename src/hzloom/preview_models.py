@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,7 @@ from hzloom.project_models import utc_now
 from hzloom.visual_components import VisualComponents
 
 PreviewJobStatus = GpuTaskStatus
+PreviewSceneSource = Literal["workbench", "custom_scene"]
 
 
 class FramePreviewRequest(BaseModel):
@@ -23,6 +24,7 @@ class FramePreviewRequest(BaseModel):
     width: int = Field(default=1280, ge=320, le=3840)
     height: int = Field(default=720, ge=180, le=2160)
     force: bool = False
+    scene_source: PreviewSceneSource | None = None
     use_custom_scene: bool | None = None
     expected_edit_version: int | None = Field(default=None, ge=1)
 
@@ -36,6 +38,7 @@ class ClipPreviewRequest(BaseModel):
     height: int = Field(default=720, ge=180, le=2160)
     fps: int = Field(default=30, ge=15, le=60)
     force: bool = False
+    scene_source: PreviewSceneSource | None = None
     use_custom_scene: bool | None = None
     expected_edit_version: int | None = Field(default=None, ge=1)
 
@@ -54,6 +57,7 @@ class PreviewArtifactResponse(BaseModel):
     frame_time_sec: float | None = None
     start_sec: float | None = None
     duration_sec: float | None = None
+    scene_source: PreviewSceneSource = "workbench"
     elapsed_sec: float = Field(ge=0.0)
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -72,6 +76,7 @@ class PreviewJobResponse(BaseModel):
     coalesced: bool = False
     force: bool = False
     source_edit_version: int = Field(ge=1)
+    scene_source: PreviewSceneSource = "workbench"
     use_custom_scene: bool = False
     frame_time_sec: float | None = None
     start_sec: float | None = None

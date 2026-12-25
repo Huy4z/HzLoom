@@ -8,9 +8,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
-
-from pydantic import BaseModel, Field
 
 from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
 from hzloom.blender_render_runner import (
@@ -22,16 +19,12 @@ from hzloom.blender_render_runner import (
 from hzloom.blender_render_runner import (
     resolve_output_verifier,
 )
-from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH, EscapeHatchService
+from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH
 from hzloom.gpu_queue import GpuTaskKind, SharedGpuQueue
-from hzloom.media_assets import MediaValidationError
 from hzloom.output_verification import OutputVerifier
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.project_models import (
     PipelineLogEntry,
-    ProjectDetailResponse,
-    ProjectPipelineSteps,
-    RenderPresetId,
     RenderState,
     SongProject,
     utc_now,
@@ -55,6 +48,24 @@ from hzloom.render_manifest import (
     resolve_render_env_signature,
     update_manifest_status,
 )
+from hzloom.render_models import (
+    FullRenderRequest as FullRenderRequest,
+)
+from hzloom.render_models import (
+    RenderConflictError as RenderConflictError,
+)
+from hzloom.render_models import (
+    RenderJobResponse as RenderJobResponse,
+)
+from hzloom.render_models import (
+    RerunStepName as RerunStepName,
+)
+from hzloom.render_models import (
+    StepRerunRequest as StepRerunRequest,
+)
+from hzloom.render_models import (
+    StepRerunResponse as StepRerunResponse,
+)
 from hzloom.render_queue_runner import (
     RenderExecutionConfig,
     RenderJobPlan,
@@ -73,55 +84,13 @@ from hzloom.render_state_store import (
     enrich_render_state_with_queue,
     update_render_project,
 )
-
-RerunStepName = Literal["analyze", "ai_kickstart", "preview", "render", "encode"]
-
-
-class RenderConflictError(RuntimeError):
-    """Raised when a full-track render job is already active for the project."""
-
-
-class FullRenderRequest(BaseModel):
-    """Payload to start or resume a full-track MP4 render."""
-
-    preset: RenderPresetId = "1080p60"
-    width: int | None = Field(default=None, ge=320, le=3840)
-    height: int | None = Field(default=None, ge=180, le=2160)
-    fps: int | None = Field(default=None, ge=15, le=120)
-    resume: bool = True
-    encode_only: bool = False
-    use_custom_scene: bool | None = None
-    source_job_id: str | None = None
-
-
-class RenderJobResponse(BaseModel):
-    """Live render progress, pipeline step states, and structured logs."""
-
-    project_id: str
-    render_state: RenderState
-    steps: ProjectPipelineSteps
-    pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
-
-
-class StepRerunRequest(BaseModel):
-    """Optional parameters when rerunning a specific pipeline step."""
-
-    preset: RenderPresetId = "1080p60"
-    width: int | None = Field(default=None, ge=320, le=3840)
-    height: int | None = Field(default=None, ge=180, le=2160)
-    fps: int | None = Field(default=None, ge=15, le=120)
-    resume: bool = True
-    source_job_id: str | None = None
-
-
-class StepRerunResponse(BaseModel):
-    """Outcome of a single-step rerun request."""
-
-    step: RerunStepName
-    status: str
-    message: str
-    render_job: RenderJobResponse | None = None
-    project: ProjectDetailResponse | None = None
+from hzloom.scene_source import (
+    ResolvedSceneBinding,
+    SceneSource,
+    collect_pinned_input_hashes,
+    resolve_project_scene_binding,
+    resolve_requested_scene_source,
+)
 
 
 class RenderService:
@@ -269,22 +238,17 @@ class RenderService:
             pipeline_logs=project.pipeline_logs,
         )
 
-    def _resolve_custom_scene(self, project_id: str, use_custom_scene: bool | None) -> Path | None:
-        project, blend_path = EscapeHatchService(self._store).sync_custom_edit_state(project_id)
-        if use_custom_scene is True:
-            if blend_path is None or not blend_path.is_file():
-                raise MediaValidationError("尚未导出 scene.blend，无法基于手改工程渲染 MP4")
-            return blend_path
-        if use_custom_scene is False:
-            return None
-        if (
-            project.escape_hatch.is_custom_edited
-            and project.escape_hatch.use_custom_scene_for_render
-            and blend_path is not None
-            and blend_path.is_file()
-        ):
-            return blend_path
-        return None
+    def _resolve_scene_binding(
+        self, project_id: str, request: FullRenderRequest
+    ) -> ResolvedSceneBinding:
+        _, binding = resolve_project_scene_binding(
+            self._store,
+            project_id,
+            scene_source=request.scene_source,
+            use_custom_scene=request.use_custom_scene,
+            missing_scene_msg="尚未导出 scene.blend，无法基于手改工程渲染 MP4",
+        )
+        return binding
 
     def _release_plan(self, plan: RenderJobPlan) -> None:
         if not plan.started_execution.is_set():
@@ -329,6 +293,7 @@ class RenderService:
         request: FullRenderRequest,
         resolved: ResolvedFramePlan,
         project: SongProject,
+        scene_source: SceneSource,
     ) -> RenderState:
         now = self._now_fn()
         return RenderState(
@@ -336,6 +301,7 @@ class RenderService:
             status="queued",
             phase="queued",
             preset=resolved.preset,
+            scene_source=scene_source,
             width=resolved.width,
             height=resolved.height,
             fps=resolved.fps,
@@ -363,7 +329,7 @@ class RenderService:
         request: FullRenderRequest,
         inputs: ResolvedProjectInputs,
         duration_sec: float,
-        custom_scene_blend: Path | None,
+        binding: ResolvedSceneBinding,
     ) -> ResolvedFramePlan:
         preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
         width = request.width or preset_w
@@ -382,11 +348,17 @@ class RenderService:
             features_path=inputs.features_path,
             cover_path=inputs.cover_path,
             background_path=inputs.background_path,
-            custom_scene_blend=custom_scene_blend,
+            custom_scene_blend=binding.custom_scene_blend,
             render_env=self._current_env_signature(),
             templates_root=self._templates_root,
+            bound_assets_dir=binding.bound_assets_dir,
         )
         if request.encode_only:
+            explicit_src = resolve_requested_scene_source(
+                scene_source=request.scene_source,
+                use_custom_scene=request.use_custom_scene,
+            )
+            requested_custom = None if explicit_src is None else (explicit_src == "custom_scene")
             return resolve_encode_only_plan(
                 store=self._store,
                 project_id=project_id,
@@ -398,7 +370,7 @@ class RenderService:
                 requested_width=request.width,
                 requested_height=request.height,
                 requested_fps=request.fps,
-                requested_use_custom_scene=request.use_custom_scene,
+                requested_use_custom_scene=requested_custom,
             )
         return resolve_render_frames_plan(
             store=self._store,
@@ -410,35 +382,59 @@ class RenderService:
             now_fn=self._now_fn,
         )
 
+    def _pin_render_inputs(
+        self,
+        binding: ResolvedSceneBinding,
+        inputs: ResolvedProjectInputs,
+        audio_path: Path,
+    ) -> dict[str, str]:
+        return collect_pinned_input_hashes(
+            scene_source=binding.scene_source,
+            audio_path=audio_path,
+            features_path=inputs.features_path,
+            cover_path=inputs.cover_path,
+            background_path=inputs.background_path,
+            custom_scene_blend=binding.custom_scene_blend,
+            bound_assets_dir=binding.bound_assets_dir,
+        )
+
     def _build_plan(
         self,
         project_id: str,
         job_id: str,
         request: FullRenderRequest,
-        custom_scene_blend: Path | None,
+        binding: ResolvedSceneBinding,
         inputs: ResolvedProjectInputs,
         duration_sec: float,
         occupancy: OccupancyHandle,
         stop_event: threading.Event,
     ) -> RenderJobPlan:
-        project = inputs.project
         resolved = self._resolve_frame_plan(
-            project_id, job_id, request, inputs, duration_sec, custom_scene_blend
+            project_id, job_id, request, inputs, duration_sec, binding
+        )
+        effective_source: SceneSource = (
+            resolved.manifest.inputs.scene_source
+            if request.encode_only and resolved.manifest is not None
+            else binding.scene_source
         )
         output_filename = f"final_{resolved.preset}.mp4"
         output_relpath = f"output/{output_filename}"
         initial_state = self._build_initial_state(
-            job_id=job_id, request=request, resolved=resolved, project=project
+            job_id=job_id,
+            request=request,
+            resolved=resolved,
+            project=inputs.project,
+            scene_source=effective_source,
         )
         return RenderJobPlan(
             project_id=project_id,
             job_id=job_id,
-            template_id=project.template_id,
-            components=project.visual_components,
+            template_id=binding.template_id,
+            components=binding.components,
             audio_path=resolved.audio_path,
             features_path=inputs.features_path,
-            cover_path=inputs.cover_path,
-            bg_path=inputs.background_path,
+            cover_path=None if binding.use_custom_scene else inputs.cover_path,
+            bg_path=None if binding.use_custom_scene else inputs.background_path,
             frames_dir=resolved.frames_dir,
             render_fingerprint=resolved.render_fingerprint,
             output_mp4=self._store.resolve_asset_path(project_id, output_relpath),
@@ -448,9 +444,12 @@ class RenderService:
             duration_sec=resolved.duration_sec,
             resume=request.resume,
             encode_only=request.encode_only,
-            custom_scene_blend=custom_scene_blend,
+            custom_scene_blend=binding.custom_scene_blend,
             lease=inputs.lease,
             occupancy=occupancy,
+            scene_source=binding.scene_source,
+            bound_assets_dir=binding.bound_assets_dir,
+            pinned_input_hashes=self._pin_render_inputs(binding, inputs, resolved.audio_path),
             stop_event=stop_event,
         )
 
@@ -531,22 +530,22 @@ class RenderService:
     ) -> RenderJobResponse:
         job_id = f"render-{secrets.token_hex(4)}"
         stop_event = threading.Event()
-        custom_scene_blend = self._resolve_custom_scene(project_id, request.use_custom_scene)
+        binding = self._resolve_scene_binding(project_id, request)
         inputs, duration_sec, occupancy = self._acquire_render_inputs(
-            project_id, job_id, custom_scene_blend, stop_event
+            project_id, job_id, binding.custom_scene_blend, stop_event
         )
         try:
             plan = self._build_plan(
                 project_id,
                 job_id,
                 request,
-                custom_scene_blend,
+                binding,
                 inputs,
                 duration_sec,
                 occupancy,
                 stop_event,
             )
-            saved = self._enqueue_plan(project_id, request, plan, custom_scene_blend)
+            saved = self._enqueue_plan(project_id, request, plan, binding.custom_scene_blend)
         except Exception:
             inputs.lease.release()
             occupancy.release()

@@ -25,6 +25,7 @@ import {
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
   type RerunStepName,
+  type SceneSource,
   type SongProject,
   type StepRerunInput,
   type TemplateSummary,
@@ -226,6 +227,31 @@ export function ProjectWorkspace({
     useState<PreviewArtifactResponse | null>(null);
   const [frameJob, setFrameJob] = useState<PreviewJobResponse | null>(null);
   const [clipJob, setClipJob] = useState<PreviewJobResponse | null>(null);
+  const hasCustomScene = Boolean(escapeHatchStatus?.exists);
+  const defaultSceneSource: SceneSource =
+    escapeHatchStatus?.exists &&
+    escapeHatchStatus.is_custom_edited &&
+    escapeHatchStatus.use_custom_scene_for_render
+      ? "custom_scene"
+      : "workbench";
+  const [sceneSource, setSceneSource] =
+    useState<SceneSource>(defaultSceneSource);
+  const sceneSourceKeyRef = useRef<string>(
+    `${project.project_id}:${Boolean(escapeHatchStatus?.exists)}:${Boolean(escapeHatchStatus?.is_custom_edited)}:${Boolean(escapeHatchStatus?.use_custom_scene_for_render)}`,
+  );
+  useEffect(() => {
+    const nextKey = `${project.project_id}:${Boolean(escapeHatchStatus?.exists)}:${Boolean(escapeHatchStatus?.is_custom_edited)}:${Boolean(escapeHatchStatus?.use_custom_scene_for_render)}`;
+    if (sceneSourceKeyRef.current !== nextKey) {
+      sceneSourceKeyRef.current = nextKey;
+      setSceneSource(defaultSceneSource);
+    }
+  }, [
+    project.project_id,
+    escapeHatchStatus?.exists,
+    escapeHatchStatus?.is_custom_edited,
+    escapeHatchStatus?.use_custom_scene_for_render,
+    defaultSceneSource,
+  ]);
   const currentProjectIdRef = useRef(project.project_id);
   currentProjectIdRef.current = project.project_id;
   const currentEditVersionRef = useRef(project.edit_version);
@@ -487,12 +513,25 @@ export function ProjectWorkspace({
       Math.round(
         (previewWindow.startSec + previewWindow.durationSec * 0.45) * 1000,
       ) / 1000;
+    const resolvedSource: SceneSource | undefined =
+      useCustomScene !== undefined
+        ? useCustomScene
+          ? "custom_scene"
+          : "workbench"
+        : hasCustomScene
+          ? sceneSource
+          : undefined;
+    const sourceFields =
+      resolvedSource !== undefined
+        ? {
+            scene_source: resolvedSource,
+            use_custom_scene: resolvedSource === "custom_scene",
+          }
+        : {};
     const payload: FramePreviewInput = {
       frame_time_sec: frameTime,
       ...(force ? { force: true } : { force: false }),
-      ...(useCustomScene !== undefined
-        ? { use_custom_scene: useCustomScene }
-        : {}),
+      ...sourceFields,
       ...(project.edit_version !== undefined
         ? { expected_edit_version: project.edit_version }
         : {}),
@@ -509,9 +548,7 @@ export function ProjectWorkspace({
       const result = await onRenderFramePreview(project.project_id, {
         frame_time_sec: frameTime,
         ...(force ? { force: true } : {}),
-        ...(useCustomScene !== undefined
-          ? { use_custom_scene: useCustomScene }
-          : {}),
+        ...sourceFields,
       });
       if (result) {
         setFrameArtifact(result);
@@ -522,10 +559,17 @@ export function ProjectWorkspace({
   }
 
   async function handleRenderClip(force = false) {
+    const sourceFields = hasCustomScene
+      ? {
+          scene_source: sceneSource,
+          use_custom_scene: sceneSource === "custom_scene",
+        }
+      : {};
     const payload: ClipPreviewInput = {
       start_sec: previewWindow.startSec,
       duration_sec: previewWindow.durationSec,
       force,
+      ...sourceFields,
       ...(project.edit_version !== undefined
         ? { expected_edit_version: project.edit_version }
         : {}),
@@ -543,6 +587,7 @@ export function ProjectWorkspace({
         start_sec: previewWindow.startSec,
         duration_sec: previewWindow.durationSec,
         ...(force ? { force: true } : {}),
+        ...sourceFields,
       });
       if (result) {
         setClipArtifact(result);
@@ -1073,6 +1118,9 @@ export function ProjectWorkspace({
         clipArtifact={clipArtifact}
         frameJob={frameJob}
         clipJob={clipJob}
+        hasCustomScene={hasCustomScene}
+        sceneSource={sceneSource}
+        onChangeSceneSource={setSceneSource}
         onChangeDurationSec={(durationSec) =>
           setPreviewWindow((prev) => ({ ...prev, durationSec }))
         }
@@ -1121,16 +1169,21 @@ export function ProjectWorkspace({
               ? onReassembleEscapeHatch(project.project_id)
               : Promise.resolve()
           }
-          onRenderCustomFrame={() => handleRenderFrame(false, true)}
-          onRenderCustomMp4={() =>
-            onStartFullRender
+          onRenderCustomFrame={() => {
+            setSceneSource("custom_scene");
+            return handleRenderFrame(false, true);
+          }}
+          onRenderCustomMp4={() => {
+            setSceneSource("custom_scene");
+            return onStartFullRender
               ? onStartFullRender(project.project_id, {
                   preset: project.render_state?.preset ?? "1080p60",
                   resume: true,
+                  scene_source: "custom_scene",
                   use_custom_scene: true,
                 })
-              : Promise.resolve()
-          }
+              : Promise.resolve();
+          }}
         />
       )}
 
@@ -1143,6 +1196,9 @@ export function ProjectWorkspace({
           steps={project.steps}
           renderState={project.render_state}
           pipelineLogs={project.pipeline_logs}
+          hasCustomScene={hasCustomScene}
+          sceneSource={sceneSource}
+          onChangeSceneSource={setSceneSource}
           onStartRender={(input) =>
             onStartFullRender
               ? onStartFullRender(project.project_id, input)

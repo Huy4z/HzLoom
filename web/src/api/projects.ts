@@ -121,11 +121,14 @@ export interface TemplateListResponse {
   items: TemplateSummary[];
 }
 
+export type SceneSource = "workbench" | "custom_scene";
+
 export interface FramePreviewInput {
   frame_time_sec?: number;
   width?: number;
   height?: number;
   force?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
   expected_edit_version?: number;
 }
@@ -137,6 +140,7 @@ export interface ClipPreviewInput {
   height?: number;
   fps?: number;
   force?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
   expected_edit_version?: number;
 }
@@ -153,6 +157,7 @@ export interface PreviewArtifactResponse {
   frame_time_sec?: number | null;
   start_sec?: number | null;
   duration_sec?: number | null;
+  scene_source?: SceneSource;
   elapsed_sec: number;
   created_at: string;
 }
@@ -177,6 +182,7 @@ export interface PreviewJobResponse {
   coalesced: boolean;
   force: boolean;
   source_edit_version: number;
+  scene_source?: SceneSource;
   use_custom_scene: boolean;
   frame_time_sec?: number | null;
   start_sec?: number | null;
@@ -404,6 +410,7 @@ export interface RenderState {
   status: RenderJobStatus;
   phase?: RenderJobPhase;
   preset: RenderPresetId;
+  scene_source?: SceneSource;
   width: number;
   height: number;
   fps: number;
@@ -445,6 +452,7 @@ export interface FullRenderInput {
   fps?: number;
   resume?: boolean;
   encode_only?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
   source_job_id?: string;
 }
@@ -469,6 +477,8 @@ export interface StepRerunInput {
   height?: number;
   fps?: number;
   resume?: boolean;
+  scene_source?: SceneSource;
+  use_custom_scene?: boolean;
   source_job_id?: string;
 }
 

@@ -1,6 +1,7 @@
 import type {
   PreviewArtifactResponse,
   PreviewJobResponse,
+  SceneSource,
 } from "../api/projects";
 import { formatTimecode } from "../utils/format";
 
@@ -14,6 +15,9 @@ interface TruePreviewPanelProps {
   clipArtifact: PreviewArtifactResponse | null;
   frameJob?: PreviewJobResponse | null;
   clipJob?: PreviewJobResponse | null;
+  hasCustomScene?: boolean;
+  sceneSource?: SceneSource;
+  onChangeSceneSource?: (source: SceneSource) => void;
   onChangeDurationSec: (durationSec: number) => void;
   onRenderFrame: () => void;
   onRenderClip: () => void;
@@ -96,6 +100,9 @@ export function TruePreviewPanel({
   clipArtifact,
   frameJob = null,
   clipJob = null,
+  hasCustomScene = false,
+  sceneSource = "workbench",
+  onChangeSceneSource,
   onChangeDurationSec,
   onRenderFrame,
   onRenderClip,
@@ -119,6 +126,27 @@ export function TruePreviewPanel({
         </div>
 
         <div className="actions-row">
+          {hasCustomScene && onChangeSceneSource && (
+            <label className="inline-field">
+              <span>预览画面来源</span>
+              <select
+                aria-label="预览画面来源"
+                data-testid="preview-scene-source-select"
+                className="input input--compact"
+                value={sceneSource}
+                onChange={(e) =>
+                  onChangeSceneSource(e.target.value as SceneSource)
+                }
+                disabled={busy || !canPreview}
+              >
+                <option value="custom_scene">
+                  使用手改场景（scene.blend）
+                </option>
+                <option value="workbench">使用工作台设置</option>
+              </select>
+            </label>
+          )}
+
           <label className="inline-field">
             <span>预览片段时长</span>
             <select
@@ -171,6 +199,14 @@ export function TruePreviewPanel({
             <span className="pill">
               单帧采样点：{formatTimecode(frameTime)}
             </span>
+            {hasCustomScene && (
+              <span className="pill pill--accent">
+                当前画面来源：
+                {sceneSource === "custom_scene"
+                  ? "手改场景（scene.blend）"
+                  : "工作台设置"}
+              </span>
+            )}
           </div>
 
           <div className="preview-grid">

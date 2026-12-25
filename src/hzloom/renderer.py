@@ -296,6 +296,10 @@ def export_scene_blend(
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Assemble and save a standalone scene.blend for manual BlenderEscapeHatch editing."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -325,6 +329,10 @@ def export_scene_blend(
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=120,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
     )
     if not output_blend.is_file():
         raise RuntimeError(f"Failed to export standalone scene.blend: {output_blend}")

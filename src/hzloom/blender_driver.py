@@ -21,6 +21,20 @@ import gpu
 import numpy as np
 from mathutils import Euler, Vector
 
+_DRIVER_DIR = str(Path(__file__).resolve().parent)
+if _DRIVER_DIR not in sys.path:
+    sys.path.insert(0, _DRIVER_DIR)
+
+from timeline_mapping import (  # noqa: E402
+    configure_scene_timeline_range,
+    default_components_from_legacy_job,
+    emit_frame_progress,
+    frame_index_to_track_time,
+    is_complete_png_bytes,
+    resolve_scene_timeline_params,
+    set_scene_track_time,
+)
+
 WORLD_W = 16.0
 WORLD_H = 9.0
 CAM_DIST = 200.0 / 9.0
@@ -1259,7 +1273,7 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
     """Update all 5 VisualComponents layers, Geometry Nodes, progress bar, and Compositor."""
     num_frames = int(ctx.features["num_frames"])
     audio_idx = max(0, min(num_frames - 1, int(round(track_time * ctx.feat_fps))))
-    rel_time = max(0.0, track_time - ctx.start_sec)
+    rel_time = max(0.0, track_time)
 
     sensitivity = float(ctx.components["spectrum"]["sensitivity"])
     bands_raw = np.asarray(ctx.features["fft_bands"][audio_idx], dtype=np.float32)
@@ -1413,40 +1427,6 @@ def update_scene_for_time(ctx: DriverContext, track_time: float) -> None:
                 tc_node.image = ctx.tc_images[nearest]
 
 
-def _default_components_from_legacy_job(job: dict[str, Any]) -> dict[str, Any]:
-    """Synthesize a full VisualComponents dict if invoked with a legacy v1 render_job.json."""
-    cfg = job["config"]
-    layout = job["layout"]
-    return {
-        "background": {"mode": "blurred_cover", "blur_strength": 0.65, "bass_zoom_strength": 0.8},
-        "cover": {
-            "shape": "square",
-            "rect": layout["cover_box"],
-            "show_border": True,
-            "glow_enabled": True,
-        },
-        "spectrum": {
-            "style": "waveform",
-            "rect": layout["spectrum_box"],
-            "primary_color": cfg.get("accent_color", "#FF0A28"),
-            "secondary_color": cfg.get("secondary_color", "#38E4FF"),
-            "sensitivity": 1.0,
-        },
-        "text_overlay": {
-            "style": "hud",
-            "rect": layout["hud_panel"],
-            "primary_color": "#F5F8FF",
-            "show_progress": True,
-        },
-        "effects": {
-            "bloom_intensity": cfg.get("bloom_intensity", 0.34),
-            "floating_particles": True,
-            "bass_shake": cfg.get("bass_shake", 0.45),
-            "chromatic_aberration": cfg.get("chromatic_aberration", 0.012),
-        },
-    }
-
-
 def run_render_job(job_path: Path) -> None:
     bpy.context.preferences.filepaths.save_version = 0
     job = json.loads(job_path.read_text(encoding="utf-8"))
@@ -1455,9 +1435,10 @@ def run_render_job(job_path: Path) -> None:
     mode = job["mode"]
 
     if "components" not in job or job["components"] is None:
-        job["components"] = _default_components_from_legacy_job(job)
+        job["components"] = default_components_from_legacy_job(job)
 
     scene = bpy.context.scene
+    timeline_fps, timeline_start = resolve_scene_timeline_params(scene, int(cfg["fps"]))
     custom_scene_mode = bool(job.get("custom_scene_mode", False))
     contract = job.get("scene_contract", {})
     if custom_scene_mode:
@@ -1555,6 +1536,10 @@ def run_render_job(job_path: Path) -> None:
 
     def _save_scene_preserving_baselines(path_str: str, preview_time: float) -> None:
         """Save scene.blend at preview_time geometry without baking animated baseline drifts."""
+        configure_scene_timeline_range(
+            scene, ctx.duration_sec, timeline_fps, frame_start=timeline_start
+        )
+        set_scene_track_time(scene, preview_time, timeline_fps, frame_start=timeline_start)
         update_scene_for_time(ctx, preview_time)
         bg_name = ctx.contract.get("backdrop", "HZ_Backdrop")
         bg_o = _get_obj(bg_name)
@@ -1598,7 +1583,7 @@ def run_render_job(job_path: Path) -> None:
 
     fps = int(cfg["fps"])
     clip_duration = float(job["duration_sec"])
-    save_scene_path = job.get("save_scene_blend")
+    save_scene_path = None if custom_scene_mode else job.get("save_scene_blend")
 
     if mode == "export_scene":
         target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
@@ -1609,6 +1594,7 @@ def run_render_job(job_path: Path) -> None:
         target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
         if save_scene_path:
             _save_scene_preserving_baselines(save_scene_path, target_time)
+        set_scene_track_time(scene, target_time, timeline_fps, frame_start=timeline_start)
         update_scene_for_time(ctx, target_time)
         out_png = Path(job["output_path"])
         out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -1624,42 +1610,18 @@ def run_render_job(job_path: Path) -> None:
         skipped_count = 0
         for frame_i in range(total_frames):
             frame_png = frames_dir / f"frame_{frame_i + 1:05d}.png"
-            if resume and frame_png.is_file() and frame_png.stat().st_size >= 64:
-                with frame_png.open("rb") as fh:
-                    sig = fh.read(8)
-                    fh.seek(-12, 2)
-                    trailer = fh.read(12)
-                if sig == b"\x89PNG\r\n\x1a\n" and trailer == b"\x00\x00\x00\x00IEND\xaeB`\x82":
-                    skipped_count += 1
-                    print(
-                        "__HZLOOM_FRAME_PROGRESS__="
-                        + json.dumps(
-                            {
-                                "completed": frame_i + 1,
-                                "total": total_frames,
-                                "skipped": skipped_count,
-                            }
-                        ),
-                        flush=True,
-                    )
-                    continue
-            update_scene_for_time(ctx, ctx.start_sec + frame_i / float(fps))
-            scene.frame_set(frame_i + 1)
+            if resume and is_complete_png_bytes(frame_png):
+                skipped_count += 1
+                emit_frame_progress(frame_i + 1, total_frames, skipped_count)
+                continue
+            track_t = frame_index_to_track_time(ctx.start_sec, frame_i, fps)
+            set_scene_track_time(scene, track_t, timeline_fps, frame_start=timeline_start)
+            update_scene_for_time(ctx, track_t)
             part_png = frames_dir / f"frame_{frame_i + 1:05d}.part.png"
             scene.render.filepath = str(part_png.resolve())
             bpy.ops.render.render(write_still=True)
             part_png.replace(frame_png)
-            print(
-                "__HZLOOM_FRAME_PROGRESS__="
-                + json.dumps(
-                    {
-                        "completed": frame_i + 1,
-                        "total": total_frames,
-                        "skipped": skipped_count,
-                    }
-                ),
-                flush=True,
-            )
+            emit_frame_progress(frame_i + 1, total_frames, skipped_count)
     else:
         raise ValueError(f"Unsupported render mode: {mode!r}")
 

@@ -144,6 +144,7 @@ def create_app(
     preview_retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
     gpu_queue: SharedGpuQueue | None = None,
     preview_sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+    escape_hatch_sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
     render_verifier: OutputVerifier | None = None,
     render_stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
     render_terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
@@ -189,6 +190,9 @@ def create_app(
         store=resolved_store,
         runner=escape_hatch_runner,
         launcher=blender_launcher,
+        gpu_queue=resolved_gpu_queue,
+        sync_queue_timeout_sec=escape_hatch_sync_queue_timeout_sec,
+        now_fn=now_fn,
     )
 
     app = FastAPI(
@@ -398,7 +402,11 @@ def create_app(
             await run_in_threadpool(
                 preview_service.render_frame_preview,
                 project_id,
-                FramePreviewRequest(force=True),
+                FramePreviewRequest(
+                    force=True,
+                    scene_source=req.scene_source,
+                    use_custom_scene=req.use_custom_scene,
+                ),
             )
             updated = service.get_project(project_id)
             return StepRerunResponse(
@@ -415,6 +423,8 @@ def create_app(
                 fps=req.fps,
                 resume=req.resume,
                 encode_only=False,
+                scene_source=req.scene_source,
+                use_custom_scene=req.use_custom_scene,
             )
             job = render_service.start_render(project_id, render_req)
             response.status_code = status.HTTP_202_ACCEPTED
@@ -428,6 +438,8 @@ def create_app(
             fps=req.fps,
             resume=True,
             encode_only=True,
+            scene_source=req.scene_source,
+            use_custom_scene=req.use_custom_scene,
             source_job_id=req.source_job_id,
         )
         job = render_service.start_render(project_id, encode_req)

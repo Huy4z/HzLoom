@@ -12,6 +12,9 @@ from datetime import datetime
 from pathlib import Path
 
 from hzloom.cache_cleanup import DEFAULT_PREVIEW_RETENTION_DAYS, cleanup_expired_previews
+from hzloom.gpu_queue import (
+    DEFAULT_SYNC_QUEUE_TIMEOUT_SEC as DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+)
 from hzloom.gpu_queue import GpuTaskKind, GpuTaskSnapshot, SharedGpuQueue
 from hzloom.preview_cache import PreviewKind
 from hzloom.preview_models import (
@@ -24,6 +27,7 @@ from hzloom.preview_models import (
     PreviewJobResponse,
     PreviewRenderError,
     PreviewRunner,
+    PreviewSceneSource,
 )
 from hzloom.preview_planning import (
     PreparedPreviewPlan,
@@ -35,8 +39,6 @@ from hzloom.project_models import SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
 from hzloom.published_artifacts import record_published_preview, staged_preview_path
 
-DEFAULT_SYNC_QUEUE_TIMEOUT_SEC = 30.0
-
 
 @dataclass
 class _PreviewJobMeta:
@@ -46,6 +48,7 @@ class _PreviewJobMeta:
     cache_key: str
     force: bool
     source_edit_version: int
+    scene_source: PreviewSceneSource
     use_custom_scene: bool
     width: int
     height: int
@@ -131,21 +134,24 @@ class PreviewJobService:
             frame_time_sec=plan.frame_time_sec,
             start_sec=plan.start_sec,
             duration_sec=plan.duration_sec,
+            scene_source=plan.scene_source,
             elapsed_sec=elapsed_sec,
             created_at=self._now_fn(),
         )
 
     def _invoke_runner(self, plan: PreparedPreviewPlan, staged_path: Path) -> None:
+        cover = None if plan.use_custom_scene else plan.inputs.cover_path
+        background = None if plan.use_custom_scene else plan.inputs.background_path
         if plan.kind == "frame":
             assert plan.frame_time_sec is not None
             self._runner.render_frame(
                 project_id=plan.project_id,
-                template_id=plan.inputs.project.template_id,
-                components=plan.inputs.project.visual_components,
+                template_id=plan.effective_template_id,
+                components=plan.effective_components,
                 audio_path=plan.inputs.audio_path,
                 audio_features_path=plan.inputs.features_path,
-                cover_path=plan.inputs.cover_path,
-                background_path=plan.inputs.background_path,
+                cover_path=cover,
+                background_path=background,
                 output_png=staged_path,
                 frame_time_sec=plan.frame_time_sec,
                 width=plan.width,
@@ -157,12 +163,12 @@ class PreviewJobService:
         assert plan.fps is not None
         self._runner.render_clip(
             project_id=plan.project_id,
-            template_id=plan.inputs.project.template_id,
-            components=plan.inputs.project.visual_components,
+            template_id=plan.effective_template_id,
+            components=plan.effective_components,
             audio_path=plan.inputs.audio_path,
             audio_features_path=plan.inputs.features_path,
-            cover_path=plan.inputs.cover_path,
-            background_path=plan.inputs.background_path,
+            cover_path=cover,
+            background_path=background,
             output_mp4=staged_path,
             start_sec=plan.start_sec,
             duration_sec=plan.duration_sec,
@@ -205,58 +211,53 @@ class PreviewJobService:
         *,
         coalesced: bool = False,
     ) -> PreviewJobResponse:
+        shared: dict[str, object] = {
+            "job_id": meta.job_id,
+            "project_id": meta.project_id,
+            "kind": meta.kind,
+            "cache_key": meta.cache_key,
+            "force": meta.force,
+            "source_edit_version": meta.source_edit_version,
+            "scene_source": meta.scene_source,
+            "use_custom_scene": meta.use_custom_scene,
+            "frame_time_sec": meta.frame_time_sec,
+            "start_sec": meta.start_sec,
+            "duration_sec": meta.duration_sec,
+            "width": meta.width,
+            "height": meta.height,
+            "fps": meta.fps,
+        }
         if meta.cached_artifact is not None:
-            return PreviewJobResponse(
-                job_id=meta.job_id,
-                project_id=meta.project_id,
-                kind=meta.kind,
-                status="completed",
-                queue_position=None,
-                ahead_count=0,
-                cache_key=meta.cache_key,
-                cache_hit=True,
-                coalesced=False,
-                force=meta.force,
-                source_edit_version=meta.source_edit_version,
-                use_custom_scene=meta.use_custom_scene,
-                frame_time_sec=meta.frame_time_sec,
-                start_sec=meta.start_sec,
-                duration_sec=meta.duration_sec,
-                width=meta.width,
-                height=meta.height,
-                fps=meta.fps,
-                artifact=meta.cached_artifact,
-                created_at=meta.created_at,
-                started_at=meta.created_at,
-                finished_at=meta.created_at,
+            return PreviewJobResponse.model_validate(
+                {
+                    **shared,
+                    "status": "completed",
+                    "queue_position": None,
+                    "ahead_count": 0,
+                    "cache_hit": True,
+                    "coalesced": False,
+                    "artifact": meta.cached_artifact,
+                    "created_at": meta.created_at,
+                    "started_at": meta.created_at,
+                    "finished_at": meta.created_at,
+                }
             )
         assert snap is not None
         artifact = snap.result if isinstance(snap.result, PreviewArtifactResponse) else None
-        error_msg = str(snap.error) if snap.error is not None else None
-        return PreviewJobResponse(
-            job_id=meta.job_id,
-            project_id=meta.project_id,
-            kind=meta.kind,
-            status=snap.status,
-            queue_position=snap.queue_position,
-            ahead_count=snap.ahead_count,
-            cache_key=meta.cache_key,
-            cache_hit=False,
-            coalesced=coalesced,
-            force=meta.force,
-            source_edit_version=meta.source_edit_version,
-            use_custom_scene=meta.use_custom_scene,
-            frame_time_sec=meta.frame_time_sec,
-            start_sec=meta.start_sec,
-            duration_sec=meta.duration_sec,
-            width=meta.width,
-            height=meta.height,
-            fps=meta.fps,
-            artifact=artifact,
-            error=error_msg,
-            created_at=snap.created_at,
-            started_at=snap.started_at,
-            finished_at=snap.finished_at,
+        return PreviewJobResponse.model_validate(
+            {
+                **shared,
+                "status": snap.status,
+                "queue_position": snap.queue_position,
+                "ahead_count": snap.ahead_count,
+                "cache_hit": False,
+                "coalesced": coalesced,
+                "artifact": artifact,
+                "error": str(snap.error) if snap.error is not None else None,
+                "created_at": snap.created_at,
+                "started_at": snap.started_at,
+                "finished_at": snap.finished_at,
+            }
         )
 
     def _build_meta(
@@ -273,6 +274,7 @@ class PreviewJobService:
             cache_key=plan.cache_key,
             force=plan.force,
             source_edit_version=plan.source_edit_version,
+            scene_source=plan.scene_source,
             use_custom_scene=plan.use_custom_scene,
             width=plan.width,
             height=plan.height,
