@@ -95,6 +95,7 @@ const ACTIVE_PHASES = new Set<RenderJobPhase>([
 interface RenderPipelinePanelProps {
   canRender: boolean;
   busy: boolean;
+  retryingPoll?: boolean;
   steps: ProjectPipelineSteps;
   renderState?: RenderState | null;
   pipelineLogs?: PipelineLogEntry[];
@@ -112,6 +113,7 @@ interface RenderPipelinePanelProps {
 export function RenderPipelinePanel({
   canRender,
   busy,
+  retryingPoll = false,
   steps,
   renderState,
   pipelineLogs = [],
@@ -400,6 +402,17 @@ export function RenderPipelinePanel({
           style={{ marginBottom: "14px" }}
         >
           <span>{cacheNotice}</span>
+        </div>
+      )}
+
+      {retryingPoll && (
+        <div
+          className="alert alert--reminder"
+          role="status"
+          data-testid="render-poll-retry-banner"
+          style={{ marginBottom: "14px" }}
+        >
+          <span>网络波动或暂时断网，正在自动重试同步全片导出进度...</span>
         </div>
       )}
 
