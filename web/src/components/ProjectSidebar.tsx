@@ -6,9 +6,10 @@ interface ProjectSidebarProps {
   projects: SongProject[];
   totalCount: number;
   activeProjectId: string | null;
+  draftProjectIds?: string[];
   isCreating: boolean;
   loadingList: boolean;
-  busy: boolean;
+  loadingMore?: boolean;
   onSelectNew: () => void;
   onSelectProject: (projectId: string) => void;
   onLoadMore: () => void;
@@ -18,14 +19,16 @@ export function ProjectSidebar({
   projects,
   totalCount,
   activeProjectId,
+  draftProjectIds = [],
   isCreating,
   loadingList,
-  busy,
+  loadingMore = false,
   onSelectNew,
   onSelectProject,
   onLoadMore,
 }: ProjectSidebarProps) {
   const hasMore = projects.length < totalCount;
+  const draftSet = new Set(draftProjectIds);
 
   return (
     <aside className="sidebar">
@@ -40,7 +43,6 @@ export function ProjectSidebar({
         type="button"
         className={`btn ${isCreating ? "btn--primary" : ""}`}
         onClick={onSelectNew}
-        disabled={busy}
       >
         + 新建曲目工程
       </button>
@@ -53,7 +55,9 @@ export function ProjectSidebar({
       {loadingList ? (
         <div className="empty-hint">正在加载历史曲目工程...</div>
       ) : projects.length === 0 ? (
-        <div className="empty-hint">暂无历史工程，上传一首本地原曲即可开始制作。</div>
+        <div className="empty-hint">
+          暂无历史工程，上传一首本地原曲即可开始制作。
+        </div>
       ) : (
         <div className="project-list" role="list">
           {projects.map((item) => {
@@ -63,23 +67,36 @@ export function ProjectSidebar({
                 ? item.name
                 : item.track.title || item.name;
             const subtitle = item.track.artist || "待识别歌手";
+            const hasDraft = draftSet.has(item.project_id);
             return (
               <button
                 key={item.project_id}
                 type="button"
                 className={`project-item ${isActive ? "project-item--active" : ""}`}
                 onClick={() => onSelectProject(item.project_id)}
-                disabled={busy}
               >
                 <div className="project-item__thumb">
                   {item.asset_urls.cover ? (
-                    <img src={item.asset_urls.cover} alt={`${displayName} 封面`} />
+                    <img
+                      src={item.asset_urls.cover}
+                      alt={`${displayName} 封面`}
+                    />
                   ) : (
                     <DefaultMusicIcon size="sm" />
                   )}
                 </div>
                 <div className="project-item__body">
-                  <span className="project-item__name">{displayName}</span>
+                  <span className="project-item__name">
+                    {displayName}
+                    {hasDraft && (
+                      <span
+                        className="pill pill--accent"
+                        style={{ marginLeft: "6px", fontSize: "11px" }}
+                      >
+                        草稿
+                      </span>
+                    )}
+                  </span>
                   <span className="project-item__meta">
                     <span>{subtitle}</span>
                     <span>·</span>
@@ -89,7 +106,9 @@ export function ProjectSidebar({
                         <span>·</span>
                         <span>{Math.round(item.audio_overview.bpm)} BPM</span>
                         <span>·</span>
-                        <span>{formatTimecode(item.audio_overview.duration_sec)}</span>
+                        <span>
+                          {formatTimecode(item.audio_overview.duration_sec)}
+                        </span>
                       </>
                     )}
                   </span>
@@ -103,7 +122,7 @@ export function ProjectSidebar({
               type="button"
               className="btn btn--ghost"
               onClick={onLoadMore}
-              disabled={busy}
+              disabled={loadingMore}
             >
               加载更多历史工程 ({projects.length}/{totalCount})
             </button>

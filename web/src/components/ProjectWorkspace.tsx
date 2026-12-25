@@ -4,10 +4,10 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type MutableRefObject,
 } from "react";
 
 import type { NotesConflictState, ProjectConflictState } from "../App";
-
 import {
   AUDIO_ACCEPT,
   DEFAULT_VISUAL_COMPONENTS,
@@ -19,8 +19,6 @@ import {
   type FramePreviewInput,
   type FullRenderInput,
   type NormalizedRect,
-  type PreviewArtifactResponse,
-  type PreviewJobListResponse,
   type PreviewJobResponse,
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
@@ -40,6 +38,19 @@ import {
   formatProjectStatus,
   formatTimecode,
 } from "../utils/format";
+import type { ProjectBusyState } from "../workbench/activityTracker";
+import {
+  clearProjectDraft,
+  loadProjectDraft,
+  saveProjectDraft,
+  type ProjectDraftRecord,
+  type TrackMetadataDraft,
+} from "../workbench/draftStore";
+import {
+  isPreviewJobActive,
+  isRenderStateActive,
+} from "../workbench/taskReconciler";
+import type { ProjectPreviewView } from "../workbench/usePreviewJobs";
 import { AiTuneSidebar } from "./AiTuneSidebar";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
@@ -50,15 +61,30 @@ import { RenderPipelinePanel } from "./RenderPipelinePanel";
 import { TruePreviewPanel } from "./TruePreviewPanel";
 import { VisualComponentsPanel } from "./VisualComponentsPanel";
 
+export interface WorkspaceDraftHandle {
+  isDirty: () => boolean;
+  saveAllDirty: () => Promise<boolean>;
+  flushDraft: () => void;
+}
+
 interface ProjectWorkspaceProps {
+  tabId: string;
+  storage?: Storage | null;
   project: SongProject;
   templates: TemplateSummary[];
-  busy: boolean;
+  projectBusy: ProjectBusyState;
+  previewView: ProjectPreviewView;
+  renderPollRetrying?: boolean;
   notesContent?: string;
   notesVersion?: number;
   projectConflict?: ProjectConflictState | null;
   notesConflict?: NotesConflictState | null;
   llmConfigured?: boolean;
+  workspaceHandleRef?: MutableRefObject<WorkspaceDraftHandle | null>;
+  onDraftDirtyChange?: (projectId: string, dirty: boolean) => void;
+  onDetectedStaleDraft?: (conflict: ProjectConflictState) => void;
+  onDetectedStaleNotes?: (conflict: NotesConflictState) => void;
+  onDiscardDraft?: (projectId: string) => void;
   onUploadAssets: (
     projectId: string,
     input: UploadAssetsInput,
@@ -66,7 +92,7 @@ interface ProjectWorkspaceProps {
   onUpdateProject: (
     projectId: string,
     patch: UpdateProjectPatch,
-  ) => Promise<boolean>;
+  ) => Promise<SongProject | null>;
   onAdoptLatestProject?: () => void;
   onReanalyze: (projectId: string) => Promise<boolean>;
   onKickstart?: (projectId: string) => Promise<boolean>;
@@ -83,34 +109,19 @@ interface ProjectWorkspaceProps {
   ) => Promise<boolean>;
   onAdoptLatestNotes?: () => void;
   onDeleteProject: (projectId: string) => Promise<boolean>;
-  onRenderFramePreview: (
+  onSubmitFramePreview: (
     projectId: string,
     input: FramePreviewInput,
-  ) => Promise<PreviewArtifactResponse | null>;
-  onRenderClipPreview: (
+  ) => Promise<void>;
+  onSubmitClipPreview: (
     projectId: string,
     input: ClipPreviewInput,
-  ) => Promise<PreviewArtifactResponse | null>;
-  onSubmitFramePreviewJob?: (
-    projectId: string,
-    input: FramePreviewInput,
-  ) => Promise<PreviewJobResponse | null>;
-  onSubmitClipPreviewJob?: (
-    projectId: string,
-    input: ClipPreviewInput,
-  ) => Promise<PreviewJobResponse | null>;
-  onGetPreviewJob?: (
-    projectId: string,
-    jobId: string,
-  ) => Promise<PreviewJobResponse | null>;
-  onListPreviewJobs?: (
-    projectId: string,
-    activeOnly?: boolean,
-  ) => Promise<PreviewJobListResponse | null>;
+  ) => Promise<void>;
   onCancelPreviewJob?: (
     projectId: string,
-    jobId: string,
-  ) => Promise<PreviewJobResponse | null>;
+    job: PreviewJobResponse,
+  ) => Promise<void>;
+  canForceRefreshPreview?: boolean;
   onStartFullRender?: (
     projectId: string,
     input: FullRenderInput,
@@ -138,15 +149,32 @@ interface ProjectWorkspaceProps {
   onReassembleEscapeHatch?: (projectId: string) => Promise<void>;
 }
 
+function serverMetadataOf(project: SongProject): TrackMetadataDraft {
+  return {
+    title: project.track.title || project.name,
+    artist: project.track.artist,
+    genre: project.track.genre || "Electronic",
+  };
+}
+
 export function ProjectWorkspace({
+  tabId,
+  storage,
   project,
   templates,
-  busy,
+  projectBusy,
+  previewView,
+  renderPollRetrying = false,
   notesContent = "",
   notesVersion,
   projectConflict = null,
   notesConflict = null,
   llmConfigured = false,
+  workspaceHandleRef,
+  onDraftDirtyChange,
+  onDetectedStaleDraft,
+  onDetectedStaleNotes,
+  onDiscardDraft,
   onUploadAssets,
   onUpdateProject,
   onAdoptLatestProject,
@@ -158,13 +186,10 @@ export function ProjectWorkspace({
   onSaveNotes,
   onAdoptLatestNotes,
   onDeleteProject,
-  onRenderFramePreview,
-  onRenderClipPreview,
-  onSubmitFramePreviewJob,
-  onSubmitClipPreviewJob,
-  onGetPreviewJob,
-  onListPreviewJobs,
+  onSubmitFramePreview,
+  onSubmitClipPreview,
   onCancelPreviewJob,
+  canForceRefreshPreview = false,
   onStartFullRender,
   onCancelFullRender,
   onRerunStep,
@@ -178,37 +203,85 @@ export function ProjectWorkspace({
   onOpenEscapeHatch,
   onReassembleEscapeHatch,
 }: ProjectWorkspaceProps) {
-  const [title, setTitle] = useState(project.track.title || project.name);
-  const [artist, setArtist] = useState(project.track.artist);
-  const [genre, setGenre] = useState(project.track.genre || "Electronic");
-  const [metadataDirty, setMetadataDirty] = useState(false);
+  const initialDraftRef = useRef<ProjectDraftRecord | null | undefined>(
+    undefined,
+  );
+  if (initialDraftRef.current === undefined) {
+    initialDraftRef.current = loadProjectDraft(
+      tabId,
+      project.project_id,
+      storage,
+    );
+  }
+  const hydrated = initialDraftRef.current;
+  const initialServerMeta = serverMetadataOf(project);
+
+  const [title, setTitle] = useState(
+    hydrated?.metadataDirty ? hydrated.metadata.title : initialServerMeta.title,
+  );
+  const [artist, setArtist] = useState(
+    hydrated?.metadataDirty
+      ? hydrated.metadata.artist
+      : initialServerMeta.artist,
+  );
+  const [genre, setGenre] = useState(
+    hydrated?.metadataDirty ? hydrated.metadata.genre : initialServerMeta.genre,
+  );
+  const [metadataDirty, setMetadataDirty] = useState(
+    Boolean(hydrated?.metadataDirty),
+  );
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
-  const [templateId, setTemplateId] = useState(project.template_id);
+  const [templateId, setTemplateId] = useState(
+    hydrated?.componentsDirty ? hydrated.templateId : project.template_id,
+  );
   const [components, setComponents] = useState<VisualComponents>(
-    project.visual_components ?? DEFAULT_VISUAL_COMPONENTS,
+    hydrated?.componentsDirty
+      ? hydrated.components
+      : (project.visual_components ?? DEFAULT_VISUAL_COMPONENTS),
   );
-  const [componentsDirty, setComponentsDirty] = useState(false);
+  const [componentsDirty, setComponentsDirty] = useState(
+    Boolean(hydrated?.componentsDirty),
+  );
   const [componentsSavedNotice, setComponentsSavedNotice] = useState(false);
-  const [lastSaveScope, setLastSaveScope] = useState<"metadata" | "visual">(
-    "metadata",
+
+  const [baseEditVersion, setBaseEditVersion] = useState<number | undefined>(
+    hydrated && (hydrated.metadataDirty || hydrated.componentsDirty)
+      ? hydrated.baseEditVersion
+      : project.edit_version,
   );
+
+  const [notesDraft, setNotesDraft] = useState(
+    hydrated?.notesDirty ? hydrated.notes : notesContent,
+  );
+  const [notesDirty, setNotesDirty] = useState(Boolean(hydrated?.notesDirty));
+  const [baseNotesVersion, setBaseNotesVersion] = useState<number | undefined>(
+    hydrated?.notesDirty ? hydrated.baseNotesVersion : notesVersion,
+  );
+  const [notesSavedNotice, setNotesSavedNotice] = useState(false);
+
+  const [lastSaveScope, setLastSaveScope] = useState<
+    "metadata" | "visual" | "all"
+  >("metadata");
   const [showLatestComparison, setShowLatestComparison] = useState(false);
+
   const pendingSyncScopeRef = useRef<"all" | "metadata" | "visual" | null>(
     null,
   );
-  const baseMetadataRef = useRef({
-    title: project.track.title || project.name,
-    artist: project.track.artist,
-    genre: project.track.genre || "Electronic",
-  });
+  const baseMetadataRef = useRef<TrackMetadataDraft>(
+    hydrated?.metadataDirty ? hydrated.baseMetadata : initialServerMeta,
+  );
 
   const syncedRef = useRef({
     projectId: project.project_id,
     editVersion: project.edit_version,
     version: project.version,
     analyzedAt: project.audio_overview?.analyzed_at ?? null,
+  });
+  const syncedNotesRef = useRef({
+    content: notesContent,
+    notesVersion,
   });
 
   const [previewWindow, setPreviewWindow] = useState<PreviewWindowSelection>({
@@ -218,15 +291,7 @@ export function ProjectWorkspace({
       Math.max(5, Math.round(project.audio_overview?.climax.duration_sec ?? 5)),
     ),
   });
-  const [renderingKind, setRenderingKind] = useState<"frame" | "clip" | null>(
-    null,
-  );
-  const [frameArtifact, setFrameArtifact] =
-    useState<PreviewArtifactResponse | null>(null);
-  const [clipArtifact, setClipArtifact] =
-    useState<PreviewArtifactResponse | null>(null);
-  const [frameJob, setFrameJob] = useState<PreviewJobResponse | null>(null);
-  const [clipJob, setClipJob] = useState<PreviewJobResponse | null>(null);
+
   const hasCustomScene = Boolean(escapeHatchStatus?.exists);
   const defaultSceneSource: SceneSource =
     escapeHatchStatus?.exists &&
@@ -252,14 +317,40 @@ export function ProjectWorkspace({
     escapeHatchStatus?.use_custom_scene_for_render,
     defaultSceneSource,
   ]);
+
   const currentProjectIdRef = useRef(project.project_id);
   currentProjectIdRef.current = project.project_id;
-  const currentEditVersionRef = useRef(project.edit_version);
-  currentEditVersionRef.current = project.edit_version;
 
+  // Detect stale restored project draft against freshly loaded server version
+  const staleCheckDoneRef = useRef(false);
+  useEffect(() => {
+    if (staleCheckDoneRef.current) return;
+    staleCheckDoneRef.current = true;
+    if (
+      (metadataDirty || componentsDirty) &&
+      baseEditVersion !== undefined &&
+      project.edit_version !== undefined &&
+      baseEditVersion !== project.edit_version
+    ) {
+      onDetectedStaleDraft?.({
+        projectId: project.project_id,
+        message: `工程已在别处修改（当前编辑版本 ${project.edit_version}，本地草稿基于版本 ${baseEditVersion}）`,
+        expectedEditVersion: baseEditVersion,
+        currentEditVersion: project.edit_version,
+        latestProject: project,
+      });
+    }
+  }, [
+    baseEditVersion,
+    componentsDirty,
+    metadataDirty,
+    onDetectedStaleDraft,
+    project,
+  ]);
+
+  // Sync server project changes without clobbering unsaved local drafts
   useEffect(() => {
     const prev = syncedRef.current;
-    const switchedProject = prev.projectId !== project.project_id;
     const editVersionChanged =
       project.edit_version !== undefined
         ? prev.editVersion !== project.edit_version
@@ -267,7 +358,7 @@ export function ProjectWorkspace({
     const currentAnalyzedAt = project.audio_overview?.analyzed_at ?? null;
     const analysisChanged = prev.analyzedAt !== currentAnalyzedAt;
 
-    if (!switchedProject && !editVersionChanged && !analysisChanged) {
+    if (!editVersionChanged && !analysisChanged) {
       return;
     }
 
@@ -280,42 +371,28 @@ export function ProjectWorkspace({
       analyzedAt: currentAnalyzedAt,
     };
 
-    const nextTitle = project.track.title || project.name;
-    const nextArtist = project.track.artist;
-    const nextGenre = project.track.genre || "Electronic";
+    const nextMeta = serverMetadataOf(project);
     const syncMetadata =
-      switchedProject ||
-      pendingScope === "all" ||
-      pendingScope === "metadata" ||
-      !metadataDirty;
+      pendingScope === "all" || pendingScope === "metadata" || !metadataDirty;
     const syncVisual =
-      switchedProject ||
-      pendingScope === "all" ||
-      pendingScope === "visual" ||
-      !componentsDirty;
+      pendingScope === "all" || pendingScope === "visual" || !componentsDirty;
 
     if (syncMetadata) {
-      setTitle(nextTitle);
-      setArtist(nextArtist);
-      setGenre(nextGenre);
+      setTitle(nextMeta.title);
+      setArtist(nextMeta.artist);
+      setGenre(nextMeta.genre);
       setMetadataDirty(false);
-      baseMetadataRef.current = {
-        title: nextTitle,
-        artist: nextArtist,
-        genre: nextGenre,
-      };
+      baseMetadataRef.current = nextMeta;
     }
     if (syncVisual) {
       setTemplateId(project.template_id);
       setComponents(project.visual_components ?? DEFAULT_VISUAL_COMPONENTS);
       setComponentsDirty(false);
     }
-    if (switchedProject) {
-      setSavedNotice(false);
-      setConfirmingDelete(false);
-      setShowLatestComparison(false);
+    if (pendingScope !== null || (!metadataDirty && !componentsDirty)) {
+      setBaseEditVersion(project.edit_version);
     }
-    if (switchedProject || analysisChanged) {
+    if (analysisChanged) {
       setPreviewWindow({
         startSec: project.audio_overview?.climax.start_sec ?? 0,
         durationSec: Math.min(
@@ -340,100 +417,98 @@ export function ProjectWorkspace({
     componentsDirty,
   ]);
 
+  // Sync server notes changes without clobbering unsaved notes draft
   useEffect(() => {
-    setFrameArtifact(null);
-    setClipArtifact(null);
-    setFrameJob(null);
-    setClipJob(null);
-    setComponentsSavedNotice(false);
-    if (!onListPreviewJobs) return;
-    let cancelled = false;
-    const pid = project.project_id;
-    void onListPreviewJobs(pid, true).then((res) => {
-      if (cancelled || !res || currentProjectIdRef.current !== pid) return;
-      const activeFrame = res.items.find((j) => j.kind === "frame") ?? null;
-      const activeClip = res.items.find((j) => j.kind === "clip") ?? null;
-      setFrameJob(activeFrame);
-      setClipJob(activeClip);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [onListPreviewJobs, project.project_id]);
+    const prev = syncedNotesRef.current;
+    const changed =
+      prev.content !== notesContent || prev.notesVersion !== notesVersion;
+    if (!changed) return;
+    syncedNotesRef.current = { content: notesContent, notesVersion };
 
-  function applyCompletedPreviewJob(job: PreviewJobResponse) {
-    if (currentProjectIdRef.current !== job.project_id) return;
-    if (job.kind === "frame") {
-      setFrameJob(job);
-    } else {
-      setClipJob(job);
+    if (notesDirty) {
+      if (
+        baseNotesVersion !== undefined &&
+        notesVersion !== undefined &&
+        baseNotesVersion !== notesVersion
+      ) {
+        onDetectedStaleNotes?.({
+          projectId: project.project_id,
+          message: `宣发灵感笔记已在别处修改（当前版本 ${notesVersion}，本地草稿基于版本 ${baseNotesVersion}）`,
+          expectedNotesVersion: baseNotesVersion,
+          currentNotesVersion: notesVersion,
+          latestNotes: {
+            content: notesContent,
+            notes_relpath: project.notes_relpath,
+            notes_version: notesVersion,
+            updated_at: project.updated_at,
+          },
+        });
+      }
+      return;
     }
-    const versionMatches =
-      currentEditVersionRef.current === undefined ||
-      job.source_edit_version === currentEditVersionRef.current;
-    if (job.status === "completed" && job.artifact && versionMatches) {
-      if (job.kind === "frame") {
-        setFrameArtifact(job.artifact);
-      } else {
-        setClipArtifact(job.artifact);
-      }
-    }
-  }
-
-  useEffect(() => {
-    if (!onGetPreviewJob) return;
-    const activeJobs = [frameJob, clipJob].filter(
-      (job): job is PreviewJobResponse =>
-        job !== null &&
-        job.project_id === project.project_id &&
-        (job.status === "queued" ||
-          job.status === "running" ||
-          job.status === "cancelling"),
-    );
-    if (activeJobs.length === 0) return;
-
-    let cancelled = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const pid = project.project_id;
-
-    const pollOnce = async () => {
-      await Promise.all(
-        activeJobs.map(async (job) => {
-          const updated = await onGetPreviewJob(pid, job.job_id);
-          if (cancelled || !updated || currentProjectIdRef.current !== pid) {
-            return;
-          }
-          applyCompletedPreviewJob(updated);
-        }),
-      );
-      if (!cancelled) {
-        const delay = document.hidden ? 2500 : 800;
-        timerId = setTimeout(() => void pollOnce(), delay);
-      }
-    };
-
-    const initialDelay = document.hidden ? 2500 : 800;
-    timerId = setTimeout(() => void pollOnce(), initialDelay);
-    const onVisibility = () => {
-      if (!document.hidden && !cancelled) {
-        if (timerId !== null) clearTimeout(timerId);
-        void pollOnce();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-
-    return () => {
-      cancelled = true;
-      if (timerId !== null) clearTimeout(timerId);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
+    setNotesDraft(notesContent);
+    setBaseNotesVersion(notesVersion);
   }, [
-    clipJob?.job_id,
-    clipJob?.status,
-    frameJob?.job_id,
-    frameJob?.status,
-    onGetPreviewJob,
+    baseNotesVersion,
+    notesContent,
+    notesDirty,
+    notesVersion,
+    onDetectedStaleNotes,
+    project.notes_relpath,
     project.project_id,
+    project.updated_at,
+  ]);
+
+  const buildDraftRecord = (): ProjectDraftRecord => ({
+    projectId: project.project_id,
+    baseEditVersion,
+    baseMetadata: baseMetadataRef.current,
+    metadata: { title, artist, genre },
+    metadataDirty,
+    templateId,
+    components,
+    componentsDirty,
+    notes: notesDraft,
+    notesDirty,
+    baseNotesVersion,
+    updatedAt: new Date().toISOString(),
+  });
+
+  // Persist per-(tab, project) draft automatically on edits
+  useEffect(() => {
+    const record: ProjectDraftRecord = {
+      projectId: project.project_id,
+      baseEditVersion,
+      baseMetadata: baseMetadataRef.current,
+      metadata: { title, artist, genre },
+      metadataDirty,
+      templateId,
+      components,
+      componentsDirty,
+      notes: notesDraft,
+      notesDirty,
+      baseNotesVersion,
+      updatedAt: new Date().toISOString(),
+    };
+    const anyDirty = Boolean(metadataDirty || componentsDirty || notesDirty);
+    saveProjectDraft(tabId, project.project_id, record, storage);
+    onDraftDirtyChange?.(project.project_id, anyDirty);
+  }, [
+    artist,
+    baseEditVersion,
+    baseNotesVersion,
+    components,
+    componentsDirty,
+    genre,
+    metadataDirty,
+    notesDirty,
+    notesDraft,
+    onDraftDirtyChange,
+    project.project_id,
+    storage,
+    tabId,
+    templateId,
+    title,
   ]);
 
   function handleSelectTemplate(nextTemplateId: string) {
@@ -493,22 +568,196 @@ export function ProjectWorkspace({
     };
   }
 
-  async function handleSaveVisualComponents() {
-    setLastSaveScope("visual");
-    pendingSyncScopeRef.current = "visual";
-    const ok = await onUpdateProject(project.project_id, {
-      template_id: templateId,
-      visual_components: components,
-    });
-    if (ok) {
-      setComponentsDirty(false);
-      setComponentsSavedNotice(true);
-    } else {
-      pendingSyncScopeRef.current = null;
+  async function saveProjectSections(
+    scope: "metadata" | "visual" | "all",
+    expectedVersionOverride?: number,
+  ): Promise<SongProject | null> {
+    const includeMetadata =
+      scope === "metadata" || (scope === "all" && metadataDirty);
+    const includeVisual =
+      scope === "visual" || (scope === "all" && componentsDirty);
+    if (!includeMetadata && !includeVisual) {
+      return project;
     }
+
+    setLastSaveScope(scope);
+    pendingSyncScopeRef.current =
+      includeMetadata && includeVisual
+        ? "all"
+        : includeVisual
+          ? "visual"
+          : "metadata";
+
+    const expectedVersion =
+      expectedVersionOverride ?? baseEditVersion ?? project.edit_version;
+    const patch: UpdateProjectPatch = {
+      ...(includeMetadata ? buildMetadataPatch(project) : {}),
+      ...(includeVisual
+        ? { template_id: templateId, visual_components: components }
+        : {}),
+      ...(expectedVersion !== undefined
+        ? { expected_edit_version: expectedVersion }
+        : {}),
+    };
+
+    const saved = await onUpdateProject(project.project_id, patch);
+    if (saved) {
+      const nextMetaDirty = includeMetadata ? false : metadataDirty;
+      const nextCompDirty = includeVisual ? false : componentsDirty;
+      const nextBaseMeta = includeMetadata
+        ? serverMetadataOf(saved)
+        : baseMetadataRef.current;
+      if (includeMetadata) {
+        setMetadataDirty(false);
+        setSavedNotice(true);
+        baseMetadataRef.current = nextBaseMeta;
+      }
+      if (includeVisual) {
+        setComponentsDirty(false);
+        setComponentsSavedNotice(true);
+      }
+      setBaseEditVersion(saved.edit_version);
+      saveProjectDraft(
+        tabId,
+        project.project_id,
+        {
+          ...buildDraftRecord(),
+          baseEditVersion: saved.edit_version,
+          baseMetadata: nextBaseMeta,
+          metadataDirty: nextMetaDirty,
+          componentsDirty: nextCompDirty,
+        },
+        storage,
+      );
+      onDraftDirtyChange?.(
+        project.project_id,
+        Boolean(nextMetaDirty || nextCompDirty || notesDirty),
+      );
+      return saved;
+    }
+    pendingSyncScopeRef.current = null;
+    if (includeMetadata) setSavedNotice(false);
+    return null;
+  }
+
+  async function handleSaveVisualComponents() {
+    await saveProjectSections("visual");
+  }
+
+  async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await saveProjectSections("metadata");
+  }
+
+  async function handleSaveNotesInternal(
+    content: string,
+    expectedVer?: number,
+  ): Promise<boolean> {
+    if (!onSaveNotes) return false;
+    const ok = await onSaveNotes(project.project_id, content, expectedVer);
+    if (ok) {
+      setNotesDirty(false);
+      setNotesSavedNotice(true);
+      saveProjectDraft(
+        tabId,
+        project.project_id,
+        {
+          ...buildDraftRecord(),
+          notes: content,
+          notesDirty: false,
+        },
+        storage,
+      );
+      onDraftDirtyChange?.(
+        project.project_id,
+        Boolean(metadataDirty || componentsDirty),
+      );
+    } else {
+      setNotesSavedNotice(false);
+    }
+    return ok;
+  }
+
+  function handleDiscardLocalDraft() {
+    const serverMeta = serverMetadataOf(project);
+    clearProjectDraft(tabId, project.project_id, storage);
+    setTitle(serverMeta.title);
+    setArtist(serverMeta.artist);
+    setGenre(serverMeta.genre);
+    baseMetadataRef.current = serverMeta;
+    setMetadataDirty(false);
+    setTemplateId(project.template_id);
+    setComponents(project.visual_components ?? DEFAULT_VISUAL_COMPONENTS);
+    setComponentsDirty(false);
+    setBaseEditVersion(project.edit_version);
+    setNotesDraft(notesContent);
+    setNotesDirty(false);
+    setBaseNotesVersion(notesVersion);
+    setSavedNotice(false);
+    setComponentsSavedNotice(false);
+    setNotesSavedNotice(false);
+    setShowLatestComparison(false);
+    onDraftDirtyChange?.(project.project_id, false);
+    onDiscardDraft?.(project.project_id);
+  }
+
+  // Expose imperative handle to App for 3-option unsaved switch dialog
+  useEffect(() => {
+    if (!workspaceHandleRef) return;
+    workspaceHandleRef.current = {
+      isDirty: () => Boolean(metadataDirty || componentsDirty || notesDirty),
+      flushDraft: () => {
+        const record = buildDraftRecord();
+        saveProjectDraft(tabId, project.project_id, record, storage);
+        onDraftDirtyChange?.(
+          project.project_id,
+          Boolean(metadataDirty || componentsDirty || notesDirty),
+        );
+      },
+      saveAllDirty: async () => {
+        if (metadataDirty || componentsDirty) {
+          const saved = await saveProjectSections("all");
+          if (!saved) return false;
+        }
+        if (notesDirty && onSaveNotes) {
+          const notesOk = await handleSaveNotesInternal(
+            notesDraft,
+            baseNotesVersion,
+          );
+          if (!notesOk) return false;
+        }
+        clearProjectDraft(tabId, project.project_id, storage);
+        onDraftDirtyChange?.(project.project_id, false);
+        return true;
+      },
+    };
+    return () => {
+      if (workspaceHandleRef.current) {
+        workspaceHandleRef.current = null;
+      }
+    };
+  });
+
+  async function ensureSavedForPreview(): Promise<{
+    ok: boolean;
+    editVersion?: number;
+  }> {
+    if (!metadataDirty && !componentsDirty) {
+      return { ok: true, editVersion: project.edit_version };
+    }
+    const targetPid = project.project_id;
+    const saved = await saveProjectSections("all");
+    if (!saved || currentProjectIdRef.current !== targetPid) {
+      return { ok: false };
+    }
+    return { ok: true, editVersion: saved.edit_version };
   }
 
   async function handleRenderFrame(force = false, useCustomScene?: boolean) {
+    const pid = project.project_id;
+    const prep = await ensureSavedForPreview();
+    if (!prep.ok || currentProjectIdRef.current !== pid) return;
+
     const frameTime =
       Math.round(
         (previewWindow.startSec + previewWindow.durationSec * 0.45) * 1000,
@@ -532,33 +781,18 @@ export function ProjectWorkspace({
       frame_time_sec: frameTime,
       ...(force ? { force: true } : { force: false }),
       ...sourceFields,
-      ...(project.edit_version !== undefined
-        ? { expected_edit_version: project.edit_version }
+      ...(prep.editVersion !== undefined
+        ? { expected_edit_version: prep.editVersion }
         : {}),
     };
-    if (onSubmitFramePreviewJob) {
-      const job = await onSubmitFramePreviewJob(project.project_id, payload);
-      if (job) {
-        applyCompletedPreviewJob(job);
-      }
-      return;
-    }
-    setRenderingKind("frame");
-    try {
-      const result = await onRenderFramePreview(project.project_id, {
-        frame_time_sec: frameTime,
-        ...(force ? { force: true } : {}),
-        ...sourceFields,
-      });
-      if (result) {
-        setFrameArtifact(result);
-      }
-    } finally {
-      setRenderingKind(null);
-    }
+    await onSubmitFramePreview(pid, payload);
   }
 
   async function handleRenderClip(force = false) {
+    const pid = project.project_id;
+    const prep = await ensureSavedForPreview();
+    if (!prep.ok || currentProjectIdRef.current !== pid) return;
+
     const sourceFields = hasCustomScene
       ? {
           scene_source: sceneSource,
@@ -570,39 +804,11 @@ export function ProjectWorkspace({
       duration_sec: previewWindow.durationSec,
       force,
       ...sourceFields,
-      ...(project.edit_version !== undefined
-        ? { expected_edit_version: project.edit_version }
+      ...(prep.editVersion !== undefined
+        ? { expected_edit_version: prep.editVersion }
         : {}),
     };
-    if (onSubmitClipPreviewJob) {
-      const job = await onSubmitClipPreviewJob(project.project_id, payload);
-      if (job) {
-        applyCompletedPreviewJob(job);
-      }
-      return;
-    }
-    setRenderingKind("clip");
-    try {
-      const result = await onRenderClipPreview(project.project_id, {
-        start_sec: previewWindow.startSec,
-        duration_sec: previewWindow.durationSec,
-        ...(force ? { force: true } : {}),
-        ...sourceFields,
-      });
-      if (result) {
-        setClipArtifact(result);
-      }
-    } finally {
-      setRenderingKind(null);
-    }
-  }
-
-  async function handleCancelPreviewJob(job: PreviewJobResponse) {
-    if (!onCancelPreviewJob) return;
-    const updated = await onCancelPreviewJob(project.project_id, job.job_id);
-    if (updated) {
-      applyCompletedPreviewJob(updated);
-    }
+    await onSubmitClipPreview(pid, payload);
   }
 
   async function handleFileSelection(
@@ -615,27 +821,13 @@ export function ProjectWorkspace({
     await onUploadAssets(project.project_id, buildPayload(file));
   }
 
-  async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLastSaveScope("metadata");
-    pendingSyncScopeRef.current = "metadata";
-    const ok = await onUpdateProject(
-      project.project_id,
-      buildMetadataPatch(project),
-    );
-    if (ok) {
-      setMetadataDirty(false);
-    } else {
-      pendingSyncScopeRef.current = null;
-    }
-    setSavedNotice(ok);
-  }
-
   async function handleReapplyDraftToLatest() {
     if (!projectConflict) return;
     const latest = projectConflict.latestProject;
-    const includeMetadata = metadataDirty || lastSaveScope === "metadata";
-    const includeVisual = componentsDirty || lastSaveScope === "visual";
+    const includeMetadata =
+      metadataDirty || lastSaveScope === "metadata" || lastSaveScope === "all";
+    const includeVisual =
+      componentsDirty || lastSaveScope === "visual" || lastSaveScope === "all";
     const metadataPatch = includeMetadata
       ? buildMetadataPatch(latest, true)
       : {};
@@ -657,13 +849,40 @@ export function ProjectWorkspace({
         : includeVisual
           ? "visual"
           : "metadata";
-    const ok = await onUpdateProject(project.project_id, patch);
-    if (ok) {
-      if (includeMetadata) setMetadataDirty(false);
-      if (includeVisual) setComponentsDirty(false);
+    const saved = await onUpdateProject(project.project_id, patch);
+    if (saved) {
+      const nextMetaDirty = includeMetadata ? false : metadataDirty;
+      const nextCompDirty = includeVisual ? false : componentsDirty;
+      const nextBaseMeta = includeMetadata
+        ? serverMetadataOf(saved)
+        : baseMetadataRef.current;
+      if (includeMetadata) {
+        setMetadataDirty(false);
+        setSavedNotice(true);
+        baseMetadataRef.current = nextBaseMeta;
+      }
+      if (includeVisual) {
+        setComponentsDirty(false);
+        setComponentsSavedNotice(true);
+      }
+      setBaseEditVersion(saved.edit_version);
       setShowLatestComparison(false);
-      if (includeMetadata) setSavedNotice(true);
-      if (includeVisual) setComponentsSavedNotice(true);
+      saveProjectDraft(
+        tabId,
+        project.project_id,
+        {
+          ...buildDraftRecord(),
+          baseEditVersion: saved.edit_version,
+          baseMetadata: nextBaseMeta,
+          metadataDirty: nextMetaDirty,
+          componentsDirty: nextCompDirty,
+        },
+        storage,
+      );
+      onDraftDirtyChange?.(
+        project.project_id,
+        Boolean(nextMetaDirty || nextCompDirty || notesDirty),
+      );
     } else {
       pendingSyncScopeRef.current = null;
     }
@@ -674,9 +893,93 @@ export function ProjectWorkspace({
     project.name && project.name !== "Untitled Track"
       ? project.name
       : project.track.title || project.name;
+  const hasUnsavedProjectDraft = metadataDirty || componentsDirty;
+  const hasAnyUnsavedDraft = hasUnsavedProjectDraft || notesDirty;
+
+  const isPreviewRunning =
+    projectBusy.preview ||
+    previewView.renderingKind !== null ||
+    isPreviewJobActive(previewView.frameJob) ||
+    isPreviewJobActive(previewView.clipJob);
+  const isExportRunning =
+    projectBusy.export || isRenderStateActive(project.render_state);
+  const hasAnyActivity =
+    projectBusy.save ||
+    projectBusy.upload ||
+    projectBusy.ai ||
+    isPreviewRunning ||
+    isExportRunning;
 
   return (
     <>
+      {hasAnyActivity && (
+        <div
+          className="actions-row"
+          data-testid="project-activity-bar"
+          style={{ flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}
+        >
+          {projectBusy.save && (
+            <span
+              className="pill pill--accent"
+              data-testid="activity-badge-save"
+            >
+              保存中...
+            </span>
+          )}
+          {projectBusy.upload && (
+            <span
+              className="pill pill--accent"
+              data-testid="activity-badge-upload"
+            >
+              上传 / 分析中...
+            </span>
+          )}
+          {projectBusy.ai && (
+            <span className="pill pill--accent" data-testid="activity-badge-ai">
+              AI 处理中...
+            </span>
+          )}
+          {isPreviewRunning && (
+            <span
+              className="pill pill--accent"
+              data-testid="activity-badge-preview"
+            >
+              局部预览进行中...
+            </span>
+          )}
+          {isExportRunning && (
+            <span
+              className="pill pill--accent"
+              data-testid="activity-badge-export"
+            >
+              全片导出进行中（可继续编辑或切歌）
+            </span>
+          )}
+        </div>
+      )}
+
+      {hasAnyUnsavedDraft && (
+        <div
+          className="alert alert--reminder"
+          role="status"
+          data-testid="draft-status-bar"
+          style={{ justifyContent: "space-between", marginBottom: "12px" }}
+        >
+          <span>
+            当前工程有未保存草稿（刷新或切换曲目时自动保留，不会被后台进度覆盖）。
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            data-testid="discard-draft-btn"
+            onClick={handleDiscardLocalDraft}
+            disabled={projectBusy.save}
+          >
+            放弃本地草稿
+          </button>
+        </div>
+      )}
+
       {projectConflict && (
         <section
           className="alert alert--error"
@@ -709,7 +1012,7 @@ export function ProjectWorkspace({
               type="button"
               className="btn btn--primary"
               onClick={() => void handleReapplyDraftToLatest()}
-              disabled={busy}
+              disabled={projectBusy.save}
             >
               把我的改动应用到最新版本
             </button>
@@ -718,11 +1021,24 @@ export function ProjectWorkspace({
                 type="button"
                 className="btn btn--ghost"
                 onClick={() => {
+                  const latest = projectConflict.latestProject;
+                  const latestMeta = serverMetadataOf(latest);
                   pendingSyncScopeRef.current = "all";
+                  setTitle(latestMeta.title);
+                  setArtist(latestMeta.artist);
+                  setGenre(latestMeta.genre);
+                  baseMetadataRef.current = latestMeta;
+                  setMetadataDirty(false);
+                  setTemplateId(latest.template_id);
+                  setComponents(
+                    latest.visual_components ?? DEFAULT_VISUAL_COMPONENTS,
+                  );
+                  setComponentsDirty(false);
+                  setBaseEditVersion(latest.edit_version);
                   setShowLatestComparison(false);
                   onAdoptLatestProject();
                 }}
-                disabled={busy}
+                disabled={projectBusy.save}
               >
                 采用最新版本
               </button>
@@ -796,7 +1112,7 @@ export function ProjectWorkspace({
                   type="button"
                   className="btn btn--ghost btn--danger"
                   onClick={() => void onDeleteProject(project.project_id)}
-                  disabled={busy}
+                  disabled={projectBusy.delete}
                 >
                   确认删除
                 </button>
@@ -804,7 +1120,7 @@ export function ProjectWorkspace({
                   type="button"
                   className="btn btn--ghost"
                   onClick={() => setConfirmingDelete(false)}
-                  disabled={busy}
+                  disabled={projectBusy.delete}
                 >
                   取消
                 </button>
@@ -814,7 +1130,7 @@ export function ProjectWorkspace({
                 type="button"
                 className="btn btn--ghost btn--danger"
                 onClick={() => setConfirmingDelete(true)}
-                disabled={busy}
+                disabled={projectBusy.delete}
               >
                 删除工程
               </button>
@@ -837,7 +1153,9 @@ export function ProjectWorkspace({
               {project.cover_reminder_message ||
                 "未检测到音频内嵌封面，渲染将默认使用简约音乐图标占位；建议上传封面图。"}
             </span>
-            <label className={`upload-trigger ${busy ? "btn--disabled" : ""}`}>
+            <label
+              className={`upload-trigger ${projectBusy.upload ? "btn--disabled" : ""}`}
+            >
               <span>立即补充封面图</span>
               <input
                 type="file"
@@ -849,7 +1167,7 @@ export function ProjectWorkspace({
                     autoAnalyze: false,
                   }))
                 }
-                disabled={busy}
+                disabled={projectBusy.upload}
               />
             </label>
           </div>
@@ -907,7 +1225,7 @@ export function ProjectWorkspace({
 
               <div className="actions-row">
                 <label
-                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                  className={`btn btn--ghost file-btn ${projectBusy.upload ? "btn--disabled" : ""}`}
                 >
                   <span>
                     {project.assets.cover_relpath ? "替换封面图" : "上传封面图"}
@@ -923,12 +1241,12 @@ export function ProjectWorkspace({
                         autoAnalyze: false,
                       }))
                     }
-                    disabled={busy}
+                    disabled={projectBusy.upload}
                   />
                 </label>
 
                 <label
-                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                  className={`btn btn--ghost file-btn ${projectBusy.upload ? "btn--disabled" : ""}`}
                 >
                   <span>
                     {project.assets.background_relpath
@@ -946,12 +1264,12 @@ export function ProjectWorkspace({
                         autoAnalyze: false,
                       }))
                     }
-                    disabled={busy}
+                    disabled={projectBusy.upload}
                   />
                 </label>
 
                 <label
-                  className={`btn btn--ghost file-btn ${busy ? "btn--disabled" : ""}`}
+                  className={`btn btn--ghost file-btn ${projectBusy.upload ? "btn--disabled" : ""}`}
                 >
                   <span>替换原曲音频</span>
                   <input
@@ -965,7 +1283,7 @@ export function ProjectWorkspace({
                         autoAnalyze: true,
                       }))
                     }
-                    disabled={busy}
+                    disabled={projectBusy.upload}
                   />
                 </label>
               </div>
@@ -997,9 +1315,9 @@ export function ProjectWorkspace({
               type="button"
               className="btn btn--ghost"
               onClick={() => void onReanalyze(project.project_id)}
-              disabled={busy}
+              disabled={projectBusy.upload}
             >
-              {busy ? "分析中..." : "重新分析音频"}
+              {projectBusy.upload ? "分析中..." : "重新分析音频"}
             </button>
           )}
         </div>
@@ -1073,14 +1391,14 @@ export function ProjectWorkspace({
           backgroundUrl={project.asset_urls.effective_background}
           coverUrl={project.asset_urls.cover}
           trackTitle={title}
-          disabled={busy}
+          disabled={projectBusy.save}
           onChangeRect={handleChangeRect}
         />
         <VisualComponentsPanel
           templates={templates}
           templateId={templateId}
           components={components}
-          busy={busy}
+          busy={projectBusy.save}
           dirty={componentsDirty}
           savedNotice={componentsSavedNotice}
           onSelectTemplate={handleSelectTemplate}
@@ -1097,7 +1415,7 @@ export function ProjectWorkspace({
           canPreview={Boolean(
             project.assets.audio_relpath && project.audio_overview,
           )}
-          busy={busy || renderingKind !== null}
+          busy={projectBusy.ai}
           onTune={onTuneProject}
           onUndo={onUndoAiTune}
           onRenderFrame={() => handleRenderFrame(false)}
@@ -1110,14 +1428,21 @@ export function ProjectWorkspace({
         canPreview={Boolean(
           project.assets.audio_relpath && project.audio_overview,
         )}
-        busy={busy || renderingKind !== null}
-        renderingKind={renderingKind}
+        busy={
+          projectBusy.preview ||
+          projectBusy.save ||
+          previewView.renderingKind !== null
+        }
+        hasUnsavedDraft={hasUnsavedProjectDraft}
+        staleNotice={previewView.staleNotice}
+        retryingPoll={previewView.retryingPoll}
+        renderingKind={previewView.renderingKind}
         selectedStartSec={previewWindow.startSec}
         selectedDurationSec={previewWindow.durationSec}
-        frameArtifact={frameArtifact}
-        clipArtifact={clipArtifact}
-        frameJob={frameJob}
-        clipJob={clipJob}
+        frameArtifact={previewView.frameArtifact}
+        clipArtifact={previewView.clipArtifact}
+        frameJob={previewView.frameJob}
+        clipJob={previewView.clipJob}
         hasCustomScene={hasCustomScene}
         sceneSource={sceneSource}
         onChangeSceneSource={setSceneSource}
@@ -1127,16 +1452,16 @@ export function ProjectWorkspace({
         onRenderFrame={() => void handleRenderFrame(false)}
         onRenderClip={() => void handleRenderClip(false)}
         onForceRefreshFrame={
-          onSubmitFramePreviewJob
+          canForceRefreshPreview
             ? () => void handleRenderFrame(true)
             : undefined
         }
         onForceRefreshClip={
-          onSubmitClipPreviewJob ? () => void handleRenderClip(true) : undefined
+          canForceRefreshPreview ? () => void handleRenderClip(true) : undefined
         }
         onCancelJob={
           onCancelPreviewJob
-            ? (job) => void handleCancelPreviewJob(job)
+            ? (job) => void onCancelPreviewJob(project.project_id, job)
             : undefined
         }
       />
@@ -1146,7 +1471,7 @@ export function ProjectWorkspace({
           canExport={Boolean(
             project.assets.audio_relpath && project.audio_overview,
           )}
-          busy={busy || renderingKind !== null}
+          busy={projectBusy.export || previewView.renderingKind !== null}
           status={escapeHatchStatus ?? null}
           notice={escapeHatchNotice}
           onRefresh={() =>
@@ -1192,7 +1517,8 @@ export function ProjectWorkspace({
           canRender={Boolean(
             project.assets.audio_relpath && project.audio_overview,
           )}
-          busy={busy}
+          busy={projectBusy.export}
+          retryingPoll={renderPollRetrying}
           steps={project.steps}
           renderState={project.render_state}
           pipelineLogs={project.pipeline_logs}
@@ -1232,7 +1558,9 @@ export function ProjectWorkspace({
               自动从音频标签或文件名兜底提取，创作者可随时微调并持久保存到工程配置。
             </p>
           </div>
-          {savedNotice && <span className="pill pill--ok">已保存</span>}
+          {savedNotice && !metadataDirty && (
+            <span className="pill pill--ok">已保存</span>
+          )}
         </div>
 
         <div className="form-grid">
@@ -1248,7 +1576,7 @@ export function ProjectWorkspace({
                 setMetadataDirty(true);
                 setSavedNotice(false);
               }}
-              disabled={busy}
+              disabled={projectBusy.save}
             />
           </label>
 
@@ -1264,7 +1592,7 @@ export function ProjectWorkspace({
                 setMetadataDirty(true);
                 setSavedNotice(false);
               }}
-              disabled={busy}
+              disabled={projectBusy.save}
             />
           </label>
 
@@ -1280,13 +1608,17 @@ export function ProjectWorkspace({
                 setMetadataDirty(true);
                 setSavedNotice(false);
               }}
-              disabled={busy}
+              disabled={projectBusy.save}
             />
           </label>
         </div>
 
         <div className="actions-row">
-          <button type="submit" className="btn btn--primary" disabled={busy}>
+          <button
+            type="submit"
+            className="btn btn--primary"
+            disabled={projectBusy.save}
+          >
             保存曲目信息
           </button>
         </div>
@@ -1307,9 +1639,9 @@ export function ProjectWorkspace({
                 type="button"
                 className="btn btn--primary"
                 onClick={() => void onKickstart(project.project_id)}
-                disabled={busy || !overview}
+                disabled={projectBusy.ai || !overview}
               >
-                {busy
+                {projectBusy.ai
                   ? "执行中..."
                   : llmConfigured
                     ? "运行 AI 智能起手"
@@ -1345,15 +1677,27 @@ export function ProjectWorkspace({
 
       {onSaveNotes && (
         <PublishingNotesPanel
-          projectId={project.project_id}
-          content={notesContent}
-          notesVersion={notesVersion}
+          draft={notesDraft}
+          dirty={notesDirty}
+          baseNotesVersion={baseNotesVersion}
           conflict={notesConflict}
-          busy={busy}
-          onSave={(content, expectedVersion) =>
-            onSaveNotes(project.project_id, content, expectedVersion)
-          }
-          onAdoptLatest={onAdoptLatestNotes}
+          busy={projectBusy.save}
+          savedNotice={notesSavedNotice}
+          onChangeDraft={(next) => {
+            setNotesDraft(next);
+            setNotesDirty(true);
+            setNotesSavedNotice(false);
+          }}
+          onSave={handleSaveNotesInternal}
+          onAdoptLatest={() => {
+            if (notesConflict) {
+              setNotesDraft(notesConflict.latestNotes.content);
+              setBaseNotesVersion(notesConflict.latestNotes.notes_version);
+            }
+            setNotesDirty(false);
+            setNotesSavedNotice(false);
+            onAdoptLatestNotes?.();
+          }}
         />
       )}
     </>

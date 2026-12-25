@@ -8,6 +8,9 @@ import { formatTimecode } from "../utils/format";
 interface TruePreviewPanelProps {
   canPreview: boolean;
   busy: boolean;
+  hasUnsavedDraft?: boolean;
+  staleNotice?: string | null;
+  retryingPoll?: boolean;
   renderingKind: "frame" | "clip" | null;
   selectedStartSec: number;
   selectedDurationSec: number;
@@ -93,6 +96,9 @@ function PreviewJobBanner({
 export function TruePreviewPanel({
   canPreview,
   busy,
+  hasUnsavedDraft = false,
+  staleNotice = null,
+  retryingPoll = false,
   renderingKind,
   selectedStartSec,
   selectedDurationSec,
@@ -169,7 +175,11 @@ export function TruePreviewPanel({
             onClick={onRenderFrame}
             disabled={busy || !canPreview}
           >
-            {frameActive ? "渲染单帧中..." : "单帧快览"}
+            {hasUnsavedDraft
+              ? "保存并预览单帧"
+              : frameActive
+                ? "渲染单帧中..."
+                : "单帧快览"}
           </button>
 
           <button
@@ -178,7 +188,11 @@ export function TruePreviewPanel({
             onClick={onRenderClip}
             disabled={busy || !canPreview}
           >
-            {clipActive ? "渲染短片中..." : "局部动效预览"}
+            {hasUnsavedDraft
+              ? "保存并预览"
+              : clipActive
+                ? "渲染短片中..."
+                : "局部动效预览"}
           </button>
         </div>
       </div>
@@ -208,6 +222,22 @@ export function TruePreviewPanel({
               </span>
             )}
           </div>
+
+          {retryingPoll && (
+            <div className="alert alert--reminder" role="status">
+              <span>网络波动，正在自动重试同步预览进度...</span>
+            </div>
+          )}
+
+          {staleNotice && (
+            <div
+              className="alert alert--reminder"
+              role="status"
+              data-testid="stale-preview-notice"
+            >
+              <span>{staleNotice}</span>
+            </div>
+          )}
 
           <div className="preview-grid">
             <div className="preview-box">
