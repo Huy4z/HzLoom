@@ -20,6 +20,8 @@ import {
   type FullRenderInput,
   type NormalizedRect,
   type PreviewArtifactResponse,
+  type PreviewJobListResponse,
+  type PreviewJobResponse,
   type ProjectCacheCleanupInput,
   type ProjectCacheSummaryResponse,
   type RerunStepName,
@@ -88,6 +90,26 @@ interface ProjectWorkspaceProps {
     projectId: string,
     input: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse | null>;
+  onSubmitFramePreviewJob?: (
+    projectId: string,
+    input: FramePreviewInput,
+  ) => Promise<PreviewJobResponse | null>;
+  onSubmitClipPreviewJob?: (
+    projectId: string,
+    input: ClipPreviewInput,
+  ) => Promise<PreviewJobResponse | null>;
+  onGetPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse | null>;
+  onListPreviewJobs?: (
+    projectId: string,
+    activeOnly?: boolean,
+  ) => Promise<PreviewJobListResponse | null>;
+  onCancelPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse | null>;
   onStartFullRender?: (
     projectId: string,
     input: FullRenderInput,
@@ -134,6 +156,11 @@ export function ProjectWorkspace({
   onDeleteProject,
   onRenderFramePreview,
   onRenderClipPreview,
+  onSubmitFramePreviewJob,
+  onSubmitClipPreviewJob,
+  onGetPreviewJob,
+  onListPreviewJobs,
+  onCancelPreviewJob,
   onStartFullRender,
   onCancelFullRender,
   onRerunStep,
@@ -194,6 +221,12 @@ export function ProjectWorkspace({
     useState<PreviewArtifactResponse | null>(null);
   const [clipArtifact, setClipArtifact] =
     useState<PreviewArtifactResponse | null>(null);
+  const [frameJob, setFrameJob] = useState<PreviewJobResponse | null>(null);
+  const [clipJob, setClipJob] = useState<PreviewJobResponse | null>(null);
+  const currentProjectIdRef = useRef(project.project_id);
+  currentProjectIdRef.current = project.project_id;
+  const currentEditVersionRef = useRef(project.edit_version);
+  currentEditVersionRef.current = project.edit_version;
 
   useEffect(() => {
     const prev = syncedRef.current;
@@ -281,8 +314,98 @@ export function ProjectWorkspace({
   useEffect(() => {
     setFrameArtifact(null);
     setClipArtifact(null);
+    setFrameJob(null);
+    setClipJob(null);
     setComponentsSavedNotice(false);
-  }, [project.project_id]);
+    if (!onListPreviewJobs) return;
+    let cancelled = false;
+    const pid = project.project_id;
+    void onListPreviewJobs(pid, true).then((res) => {
+      if (cancelled || !res || currentProjectIdRef.current !== pid) return;
+      const activeFrame = res.items.find((j) => j.kind === "frame") ?? null;
+      const activeClip = res.items.find((j) => j.kind === "clip") ?? null;
+      setFrameJob(activeFrame);
+      setClipJob(activeClip);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [onListPreviewJobs, project.project_id]);
+
+  function applyCompletedPreviewJob(job: PreviewJobResponse) {
+    if (currentProjectIdRef.current !== job.project_id) return;
+    if (job.kind === "frame") {
+      setFrameJob(job);
+    } else {
+      setClipJob(job);
+    }
+    const versionMatches =
+      currentEditVersionRef.current === undefined ||
+      job.source_edit_version === currentEditVersionRef.current;
+    if (job.status === "completed" && job.artifact && versionMatches) {
+      if (job.kind === "frame") {
+        setFrameArtifact(job.artifact);
+      } else {
+        setClipArtifact(job.artifact);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!onGetPreviewJob) return;
+    const activeJobs = [frameJob, clipJob].filter(
+      (job): job is PreviewJobResponse =>
+        job !== null &&
+        job.project_id === project.project_id &&
+        (job.status === "queued" ||
+          job.status === "running" ||
+          job.status === "cancelling"),
+    );
+    if (activeJobs.length === 0) return;
+
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const pid = project.project_id;
+
+    const pollOnce = async () => {
+      await Promise.all(
+        activeJobs.map(async (job) => {
+          const updated = await onGetPreviewJob(pid, job.job_id);
+          if (cancelled || !updated || currentProjectIdRef.current !== pid) {
+            return;
+          }
+          applyCompletedPreviewJob(updated);
+        }),
+      );
+      if (!cancelled) {
+        const delay = document.hidden ? 2500 : 800;
+        timerId = setTimeout(() => void pollOnce(), delay);
+      }
+    };
+
+    const initialDelay = document.hidden ? 2500 : 800;
+    timerId = setTimeout(() => void pollOnce(), initialDelay);
+    const onVisibility = () => {
+      if (!document.hidden && !cancelled) {
+        if (timerId !== null) clearTimeout(timerId);
+        void pollOnce();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [
+    clipJob?.job_id,
+    clipJob?.status,
+    frameJob?.job_id,
+    frameJob?.status,
+    onGetPreviewJob,
+    project.project_id,
+  ]);
 
   function handleSelectTemplate(nextTemplateId: string) {
     setTemplateId(nextTemplateId);
@@ -356,13 +479,36 @@ export function ProjectWorkspace({
     }
   }
 
-  async function handleRenderFrame() {
+  async function handleRenderFrame(force = false, useCustomScene?: boolean) {
+    const frameTime =
+      Math.round(
+        (previewWindow.startSec + previewWindow.durationSec * 0.45) * 1000,
+      ) / 1000;
+    const payload: FramePreviewInput = {
+      frame_time_sec: frameTime,
+      ...(force ? { force: true } : { force: false }),
+      ...(useCustomScene !== undefined
+        ? { use_custom_scene: useCustomScene }
+        : {}),
+      ...(project.edit_version !== undefined
+        ? { expected_edit_version: project.edit_version }
+        : {}),
+    };
+    if (onSubmitFramePreviewJob) {
+      const job = await onSubmitFramePreviewJob(project.project_id, payload);
+      if (job) {
+        applyCompletedPreviewJob(job);
+      }
+      return;
+    }
     setRenderingKind("frame");
     try {
-      const frameTime =
-        previewWindow.startSec + previewWindow.durationSec * 0.45;
       const result = await onRenderFramePreview(project.project_id, {
-        frame_time_sec: Math.round(frameTime * 1000) / 1000,
+        frame_time_sec: frameTime,
+        ...(force ? { force: true } : {}),
+        ...(useCustomScene !== undefined
+          ? { use_custom_scene: useCustomScene }
+          : {}),
       });
       if (result) {
         setFrameArtifact(result);
@@ -372,18 +518,42 @@ export function ProjectWorkspace({
     }
   }
 
-  async function handleRenderClip() {
+  async function handleRenderClip(force = false) {
+    const payload: ClipPreviewInput = {
+      start_sec: previewWindow.startSec,
+      duration_sec: previewWindow.durationSec,
+      force,
+      ...(project.edit_version !== undefined
+        ? { expected_edit_version: project.edit_version }
+        : {}),
+    };
+    if (onSubmitClipPreviewJob) {
+      const job = await onSubmitClipPreviewJob(project.project_id, payload);
+      if (job) {
+        applyCompletedPreviewJob(job);
+      }
+      return;
+    }
     setRenderingKind("clip");
     try {
       const result = await onRenderClipPreview(project.project_id, {
         start_sec: previewWindow.startSec,
         duration_sec: previewWindow.durationSec,
+        ...(force ? { force: true } : {}),
       });
       if (result) {
         setClipArtifact(result);
       }
     } finally {
       setRenderingKind(null);
+    }
+  }
+
+  async function handleCancelPreviewJob(job: PreviewJobResponse) {
+    if (!onCancelPreviewJob) return;
+    const updated = await onCancelPreviewJob(project.project_id, job.job_id);
+    if (updated) {
+      applyCompletedPreviewJob(updated);
     }
   }
 
@@ -882,8 +1052,8 @@ export function ProjectWorkspace({
           busy={busy || renderingKind !== null}
           onTune={onTuneProject}
           onUndo={onUndoAiTune}
-          onRenderFrame={handleRenderFrame}
-          onRenderClip={handleRenderClip}
+          onRenderFrame={() => handleRenderFrame(false)}
+          onRenderClip={() => handleRenderClip(false)}
           onOpenLlmSettings={onOpenLlmSettings}
         />
       )}
@@ -898,11 +1068,26 @@ export function ProjectWorkspace({
         selectedDurationSec={previewWindow.durationSec}
         frameArtifact={frameArtifact}
         clipArtifact={clipArtifact}
+        frameJob={frameJob}
+        clipJob={clipJob}
         onChangeDurationSec={(durationSec) =>
           setPreviewWindow((prev) => ({ ...prev, durationSec }))
         }
-        onRenderFrame={() => void handleRenderFrame()}
-        onRenderClip={() => void handleRenderClip()}
+        onRenderFrame={() => void handleRenderFrame(false)}
+        onRenderClip={() => void handleRenderClip(false)}
+        onForceRefreshFrame={
+          onSubmitFramePreviewJob
+            ? () => void handleRenderFrame(true)
+            : undefined
+        }
+        onForceRefreshClip={
+          onSubmitClipPreviewJob ? () => void handleRenderClip(true) : undefined
+        }
+        onCancelJob={
+          onCancelPreviewJob
+            ? (job) => void handleCancelPreviewJob(job)
+            : undefined
+        }
       />
 
       {(onExportEscapeHatch || onRefreshEscapeHatch) && (
@@ -933,20 +1118,7 @@ export function ProjectWorkspace({
               ? onReassembleEscapeHatch(project.project_id)
               : Promise.resolve()
           }
-          onRenderCustomFrame={async () => {
-            setRenderingKind("frame");
-            try {
-              const frameTime =
-                previewWindow.startSec + previewWindow.durationSec * 0.45;
-              const result = await onRenderFramePreview(project.project_id, {
-                frame_time_sec: Math.round(frameTime * 1000) / 1000,
-                use_custom_scene: true,
-              });
-              if (result) setFrameArtifact(result);
-            } finally {
-              setRenderingKind(null);
-            }
-          }}
+          onRenderCustomFrame={() => handleRenderFrame(false, true)}
           onRenderCustomMp4={() =>
             onStartFullRender
               ? onStartFullRender(project.project_id, {

@@ -7,8 +7,13 @@ from fastapi.responses import JSONResponse
 
 from hzloom.asset_publishing import AssetConflictError
 from hzloom.escape_hatch_service import EscapeHatchConflictError
+from hzloom.gpu_queue import GpuQueueTimeoutError
 from hzloom.media_assets import MediaValidationError
-from hzloom.preview_service import PreviewRenderError
+from hzloom.preview_models import (
+    PreviewJobCancelledError,
+    PreviewJobNotFoundError,
+    PreviewRenderError,
+)
 from hzloom.project_models import ProjectDetailResponse, PublishingNotesResponse
 from hzloom.project_service import AssetNotFoundError, AudioAnalysisError
 from hzloom.project_store import (
@@ -86,8 +91,23 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProjectNotFoundError)
     @app.exception_handler(InvalidProjectPathError)
     @app.exception_handler(AssetNotFoundError)
+    @app.exception_handler(PreviewJobNotFoundError)
     async def _handle_not_found(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+
+    @app.exception_handler(GpuQueueTimeoutError)
+    async def _handle_gpu_queue_timeout(
+        _request: Request, exc: GpuQueueTimeoutError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": str(exc),
+                "code": "preview_queue_timeout",
+                "job_id": exc.task_id,
+                "wait_timeout_sec": exc.timeout_sec,
+            },
+        )
 
     @app.exception_handler(MediaValidationError)
     async def _handle_bad_request(_request: Request, exc: MediaValidationError) -> JSONResponse:
@@ -105,6 +125,15 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": str(exc)},
+        )
+
+    @app.exception_handler(PreviewJobCancelledError)
+    async def _handle_preview_cancelled(
+        _request: Request, exc: PreviewJobCancelledError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": str(exc), "code": "preview_cancelled"},
         )
 
     _register_conflict_handlers(app)

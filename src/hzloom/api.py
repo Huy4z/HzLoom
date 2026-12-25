@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from hzloom.api_errors import register_exception_handlers
+from hzloom.api_preview_jobs import register_preview_job_routes
 from hzloom.cache_cleanup import (
     DEFAULT_PREVIEW_RETENTION_DAYS,
     CacheCleanupService,
@@ -27,6 +28,7 @@ from hzloom.escape_hatch_service import (
     EscapeHatchService,
     EscapeHatchStatusResponse,
 )
+from hzloom.gpu_queue import SharedGpuQueue
 from hzloom.llm_gateway import (
     LlmConfig,
     LlmConfigPublicView,
@@ -39,6 +41,7 @@ from hzloom.llm_gateway import (
 from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_streaming import register_media_routes
 from hzloom.models import AudioFeatures
+from hzloom.preview_jobs import DEFAULT_SYNC_QUEUE_TIMEOUT_SEC
 from hzloom.preview_service import (
     ClipPreviewRequest,
     FramePreviewRequest,
@@ -112,11 +115,14 @@ def create_app(
     templates_root: str | Path | None = None,
     now_fn: Callable[[], datetime] | None = None,
     preview_retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
+    gpu_queue: SharedGpuQueue | None = None,
+    preview_sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
     resolved_llm_store = llm_settings_store or FilesystemLlmSettingsStore(_default_config_dir())
     resolved_llm_gateway: LlmGateway = llm_gateway or OpenAICompatibleGateway()
+    resolved_gpu_queue = gpu_queue or SharedGpuQueue(now_fn=now_fn)
     service = ProjectService(
         store=resolved_store,
         analyzer=analyzer,
@@ -127,8 +133,10 @@ def create_app(
     preview_service = PreviewService(
         store=resolved_store,
         runner=preview_runner,
+        gpu_queue=resolved_gpu_queue,
         now_fn=now_fn,
         retention_days=preview_retention_days,
+        sync_queue_timeout_sec=preview_sync_queue_timeout_sec,
     )
     cache_service = CacheCleanupService(
         store=resolved_store,
@@ -163,6 +171,8 @@ def create_app(
     register_exception_handlers(app)
     register_media_routes(app, resolved_store)
     register_cache_routes(app, cache_service)
+    register_preview_job_routes(app, preview_service.jobs)
+    app.state.gpu_queue = resolved_gpu_queue
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

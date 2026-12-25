@@ -230,8 +230,9 @@ def record_published_preview(
     cache_key: str,
     filename: str,
     now: datetime | None = None,
+    update_current: bool = True,
 ) -> SongProject:
-    """Return updated SongProject registering a published preview and marking it current."""
+    """Return updated SongProject registering a published preview and optionally marking current."""
     ts = now or utc_now()
     media_type: Literal["image/png", "video/mp4"] = "image/png" if kind == "frame" else "video/mp4"
     relpath = f"previews/{filename}"
@@ -250,10 +251,11 @@ def record_published_preview(
         )
     )
     updates: dict[str, object] = {"published_previews": kept}
-    if kind == "frame":
-        updates["current_frame_preview"] = filename
-    else:
-        updates["current_clip_preview"] = filename
+    if update_current:
+        if kind == "frame":
+            updates["current_frame_preview"] = filename
+        else:
+            updates["current_clip_preview"] = filename
     return project.model_copy(update=updates)
 
 
