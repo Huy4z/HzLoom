@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+tree=$(git write-tree)
+gate=$(mktemp -d)
+trap 'rm -rf -- "$gate"' EXIT
+git show "$tree:tools/development/quality.py" > "$gate/quality.py"
+git show "$tree:tools/development/python_budget.py" > "$gate/python_budget.py"
+HZLOOM_CHECK_ROOT="$root" HZLOOM_CHECK_TREE="$tree" \
+  uv run --locked --no-sync python "$gate/quality.py" --staged
+if [ "$(git write-tree)" != "$tree" ]; then
+  echo "The index changed during pre-commit checks. Review and retry." >&2
+  exit 1
+fi

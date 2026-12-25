@@ -44,32 +44,26 @@
 ### 1. 安装依赖
 
 ```bash
-# 安装 Python 后端与开发依赖
-uv sync
-
-# 安装 Web 工作台前端依赖
-npm --prefix web install
+make setup
 ```
 
-### 2. 验证 Blender 5.x 独显环境
+依赖来自 Python 与 npm 的锁文件。参考环境为 Python 3.14.4、Node 26.15.0、uv 0.14.0、npm 11.21.3。仍检查 Python 3.12 与 Node 20 的最低支持组合。需要安装带 libmp3lame 的 FFmpeg 和 ffprobe，普通检查用它们处理测试样例。
+
+### 2. 启动工作台
 
 ```bash
-uv run hzloom gpu-check
+make dev
 ```
 
-成功时会输出 Blender 5.x 版本及 NVIDIA 独显设备信息；若误回退至 CPU 软渲染（如 `llvmpipe`）会立即报错提示。
-
-### 3. 启动 Web 工作台
-
-在两个终端中分别启动后端 API 与前端开发服务器：
+默认使用工作台端口 5173、API 端口 8000。并行开发时，给新实例指定独立端口和目录。例如：
 
 ```bash
-# 终端 1：启动 FastAPI 后端（默认 http://127.0.0.1:8000）
-uv run python -m hzloom.api
-
-# 终端 2：启动 Vite + React Web 工作台（默认 http://localhost:5173，自动代理 /api）
-npm --prefix web run dev
+HZLOOM_API_PORT=18000 HZLOOM_WEB_PORT=15173 HZLOOM_DEV_DATA_DIR=.scratch/second-dev make dev
 ```
+
+默认开发数据放在当前工作树的 `.scratch/dev`。端口被占用时启动会失败，并提示改端口。结束命令会关闭本次启动的进程。
+
+### 3. 使用工作台
 
 打开浏览器访问 `http://localhost:5173` 即可：
 1. 新建曲目工程（`SongProject`）并上传原曲音频与可选封面/背景图；
@@ -151,22 +145,10 @@ HzLoom/
 
 ## 开发与测试
 
-```bash
-# 后端单元测试与 HTTP 契约测试（不依赖 GPU）
-uv run pytest -m "not gpu"
-
-# 后端真机 GPU 端到端测试（需本地 NVIDIA GPU + Blender 5.x + FFmpeg NVENC）
-uv run pytest -m gpu
-
-# Python 代码风格与静态类型检查
-uv run ruff check src tests
-uv run mypy src
-
-# 前端类型检查、Vitest 测试与生产构建
-npm --prefix web run typecheck
-npm --prefix web test -- --run
-npm --prefix web run build
-```
+- `make lint` 检查 Python 代码，`make format` 应用格式化。错误会给出具体文件和行号。
+- `make check` 运行类型检查、普通后端测试、前端测试和构建。它不探测显卡。
+- GPU 空闲且允许由这次验收占用时，运行 `HZLOOM_GPU_IDLE=1 make check-gpu`。它先验证 Blender 5.x 与 NVIDIA，再跑真实渲染和 NVENC 用例。关键用例被跳过视为失败。当前已有出片工作时，使用独立验收机器或等任务结束。
+- 原有 `uv run hzloom gpu-check`、`uv run hzloom preview` 及手动启动命令仍可使用。手动启动后端为 `uv run python -m hzloom.api`，前端为 `npm --prefix web run dev`。
 
 ---
 

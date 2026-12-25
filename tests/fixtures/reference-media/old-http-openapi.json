@@ -1,0 +1,4227 @@
+{
+  "components": {
+    "schemas": {
+      "AiKickstartState": {
+        "description": "Outcome metadata for the optional AI kickstart step.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "rationale": {
+            "default": "",
+            "title": "Rationale",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "none",
+              "llm",
+              "deterministic_fallback"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "default": "not_run",
+            "enum": [
+              "not_run",
+              "applied",
+              "fallback",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "title": "AiKickstartState",
+        "type": "object"
+      },
+      "AiTuneRequest": {
+        "description": "Natural language parameter tuning instruction for the sidebar AI Agent.",
+        "properties": {
+          "instruction": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction"
+        ],
+        "title": "AiTuneRequest",
+        "type": "object"
+      },
+      "AiTuneResponse": {
+        "description": "Structured result of a natural language AI parameter tuning request.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "can_undo": {
+            "default": false,
+            "title": "Can Undo",
+            "type": "boolean"
+          },
+          "changed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Fields",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDetailResponse"
+          },
+          "status": {
+            "enum": [
+              "applied",
+              "rejected",
+              "unconfigured",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suggest_preview": {
+            "default": false,
+            "title": "Suggest Preview",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "applied",
+          "message",
+          "project"
+        ],
+        "title": "AiTuneResponse",
+        "type": "object"
+      },
+      "AiTuneSnapshot": {
+        "description": "Pre-tune project parameter snapshot enabling one-click undo of the last AI tune.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "instruction": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "track": {
+            "$ref": "#/components/schemas/ProjectTrackInfo"
+          },
+          "visual_components": {
+            "$ref": "#/components/schemas/VisualComponents"
+          }
+        },
+        "required": [
+          "template_id",
+          "visual_components",
+          "track"
+        ],
+        "title": "AiTuneSnapshot",
+        "type": "object"
+      },
+      "AiTuneUndoResponse": {
+        "description": "Result of reverting the most recent AI parameter tuning operation.",
+        "properties": {
+          "can_undo": {
+            "default": false,
+            "title": "Can Undo",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDetailResponse"
+          },
+          "reverted": {
+            "title": "Reverted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reverted",
+          "message",
+          "project"
+        ],
+        "title": "AiTuneUndoResponse",
+        "type": "object"
+      },
+      "AudioFeatures": {
+        "description": "Structured frame-aligned audio analysis output (`AudioFeatures`).",
+        "properties": {
+          "bands_count": {
+            "maximum": 256.0,
+            "minimum": 8.0,
+            "title": "Bands Count",
+            "type": "integer"
+          },
+          "bass": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Bass",
+            "type": "array"
+          },
+          "beat_times": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Beat Times",
+            "type": "array"
+          },
+          "bpm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Bpm",
+            "type": "number"
+          },
+          "climax": {
+            "$ref": "#/components/schemas/ClimaxWindow"
+          },
+          "cover_palette": {
+            "items": {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            "title": "Cover Palette",
+            "type": "array"
+          },
+          "fft_bands": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Fft Bands",
+            "type": "array"
+          },
+          "fft_peaks": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Fft Peaks",
+            "type": "array"
+          },
+          "fps": {
+            "maximum": 240.0,
+            "minimum": 1.0,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "highs": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Highs",
+            "type": "array"
+          },
+          "loudness": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Loudness",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/TrackMetadata"
+          },
+          "mids": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Mids",
+            "type": "array"
+          },
+          "num_frames": {
+            "minimum": 1.0,
+            "title": "Num Frames",
+            "type": "integer"
+          },
+          "onset_strength": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Onset Strength",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "stems": {
+            "$ref": "#/components/schemas/AudioStemsExtension"
+          },
+          "sub_bass": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Sub Bass",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fps",
+          "num_frames",
+          "bands_count",
+          "metadata",
+          "bpm",
+          "climax",
+          "loudness",
+          "sub_bass",
+          "bass",
+          "mids",
+          "highs",
+          "onset_strength",
+          "fft_bands",
+          "fft_peaks"
+        ],
+        "title": "AudioFeatures",
+        "type": "object"
+      },
+      "AudioOverview": {
+        "description": "Compact audio analysis summary cached inside SongProject for instant UI loading.",
+        "properties": {
+          "analyzed_at": {
+            "format": "date-time",
+            "title": "Analyzed At",
+            "type": "string"
+          },
+          "bands_count": {
+            "maximum": 256.0,
+            "minimum": 8.0,
+            "title": "Bands Count",
+            "type": "integer"
+          },
+          "bass_curve": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Bass Curve",
+            "type": "array"
+          },
+          "beat_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Beat Count",
+            "type": "integer"
+          },
+          "bpm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Bpm",
+            "type": "number"
+          },
+          "climax": {
+            "$ref": "#/components/schemas/ClimaxWindow"
+          },
+          "cover_palette": {
+            "items": {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            "title": "Cover Palette",
+            "type": "array"
+          },
+          "duration_sec": {
+            "exclusiveMinimum": 0.0,
+            "title": "Duration Sec",
+            "type": "number"
+          },
+          "fps": {
+            "maximum": 240.0,
+            "minimum": 1.0,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "loudness_curve": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Loudness Curve",
+            "type": "array"
+          },
+          "num_frames": {
+            "minimum": 1.0,
+            "title": "Num Frames",
+            "type": "integer"
+          },
+          "stems_available": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stems Available",
+            "type": "array"
+          },
+          "stems_enabled": {
+            "default": false,
+            "title": "Stems Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bpm",
+          "duration_sec",
+          "fps",
+          "num_frames",
+          "bands_count",
+          "climax"
+        ],
+        "title": "AudioOverview",
+        "type": "object"
+      },
+      "AudioStemsExtension": {
+        "description": "Reserved extension slot for optional Demucs 4-stem audio separation.",
+        "properties": {
+          "bass": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bass"
+          },
+          "drums": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drums"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other"
+          },
+          "vocals": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vocals"
+          }
+        },
+        "title": "AudioStemsExtension",
+        "type": "object"
+      },
+      "BackgroundComponent": {
+        "additionalProperties": false,
+        "description": "Group 1: Background presentation, blur strength, and bass breathing scale.",
+        "properties": {
+          "bass_zoom_strength": {
+            "default": 0.8,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Bass Zoom Strength",
+            "type": "number"
+          },
+          "blur_strength": {
+            "default": 0.65,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Blur Strength",
+            "type": "number"
+          },
+          "mode": {
+            "default": "blurred_cover",
+            "enum": [
+              "artwork",
+              "blurred_cover"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "BackgroundComponent",
+        "type": "object"
+      },
+      "Body_upload_project_assets_api_projects__project_id__assets_post": {
+        "properties": {
+          "audio": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "auto_analyze": {
+            "default": true,
+            "title": "Auto Analyze",
+            "type": "boolean"
+          },
+          "background": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          }
+        },
+        "title": "Body_upload_project_assets_api_projects__project_id__assets_post",
+        "type": "object"
+      },
+      "ClimaxWindow": {
+        "description": "Automatically detected highest-energy preview segment.",
+        "properties": {
+          "duration_sec": {
+            "exclusiveMinimum": 0.0,
+            "title": "Duration Sec",
+            "type": "number"
+          },
+          "end_sec": {
+            "exclusiveMinimum": 0.0,
+            "title": "End Sec",
+            "type": "number"
+          },
+          "energy_score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Energy Score",
+            "type": "number"
+          },
+          "start_sec": {
+            "minimum": 0.0,
+            "title": "Start Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_sec",
+          "end_sec",
+          "duration_sec",
+          "energy_score"
+        ],
+        "title": "ClimaxWindow",
+        "type": "object"
+      },
+      "ClipPreviewRequest": {
+        "description": "Request payload for on-demand 5-8s audio-synced Blender TruePreview clip.",
+        "properties": {
+          "duration_sec": {
+            "default": 5.0,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Duration Sec",
+            "type": "number"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "fps": {
+            "default": 30,
+            "maximum": 60.0,
+            "minimum": 15.0,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "height": {
+            "default": 720,
+            "maximum": 2160.0,
+            "minimum": 180.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "start_sec": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sec"
+          },
+          "use_custom_scene": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Custom Scene"
+          },
+          "width": {
+            "default": 1280,
+            "maximum": 3840.0,
+            "minimum": 320.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "title": "ClipPreviewRequest",
+        "type": "object"
+      },
+      "CoverComponent": {
+        "additionalProperties": false,
+        "description": "Group 2: Cover frame geometry (square / circle / hidden), layout, and halo.",
+        "properties": {
+          "glow_enabled": {
+            "default": true,
+            "title": "Glow Enabled",
+            "type": "boolean"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          },
+          "shape": {
+            "default": "square",
+            "enum": [
+              "square",
+              "circle",
+              "hidden"
+            ],
+            "title": "Shape",
+            "type": "string"
+          },
+          "show_border": {
+            "default": true,
+            "title": "Show Border",
+            "type": "boolean"
+          }
+        },
+        "title": "CoverComponent",
+        "type": "object"
+      },
+      "CreateProjectRequest": {
+        "description": "Payload to create a new SongProject.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "template_id": {
+            "default": "cyber-hud",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "title": "CreateProjectRequest",
+        "type": "object"
+      },
+      "EffectsComponent": {
+        "additionalProperties": false,
+        "description": "Group 5: Optical post-processing and ambient 3D particle controls.",
+        "properties": {
+          "bass_shake": {
+            "default": 0.45,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Bass Shake",
+            "type": "number"
+          },
+          "bloom_intensity": {
+            "default": 0.34,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Bloom Intensity",
+            "type": "number"
+          },
+          "chromatic_aberration": {
+            "default": 0.012,
+            "maximum": 0.08,
+            "minimum": 0.0,
+            "title": "Chromatic Aberration",
+            "type": "number"
+          },
+          "floating_particles": {
+            "default": true,
+            "title": "Floating Particles",
+            "type": "boolean"
+          }
+        },
+        "title": "EffectsComponent",
+        "type": "object"
+      },
+      "EscapeHatchExportRequest": {
+        "description": "Optional parameters for exporting scene.blend.",
+        "properties": {
+          "force_reassemble": {
+            "default": false,
+            "title": "Force Reassemble",
+            "type": "boolean"
+          }
+        },
+        "title": "EscapeHatchExportRequest",
+        "type": "object"
+      },
+      "EscapeHatchOpenResponse": {
+        "description": "Result of launching or locating scene.blend in local Blender GUI.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "boolean"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "scene_blend_abspath": {
+            "title": "Scene Blend Abspath",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "opened",
+          "scene_blend_abspath",
+          "message"
+        ],
+        "title": "EscapeHatchOpenResponse",
+        "type": "object"
+      },
+      "EscapeHatchReassembleRequest": {
+        "description": "Explicit confirmation payload to discard manual edits and reassemble from Web params.",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "title": "EscapeHatchReassembleRequest",
+        "type": "object"
+      },
+      "EscapeHatchState": {
+        "description": "Metadata tracking optional manual Blender editing (BlenderEscapeHatch).",
+        "properties": {
+          "exported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "exported_mtime_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported Mtime Ns"
+          },
+          "exported_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported Sha256"
+          },
+          "exported_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported Size Bytes"
+          },
+          "is_custom_edited": {
+            "default": false,
+            "title": "Is Custom Edited",
+            "type": "boolean"
+          },
+          "last_detected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Detected At"
+          },
+          "last_detected_mtime_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Detected Mtime Ns"
+          },
+          "last_detected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Detected Sha256"
+          },
+          "scene_blend_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Blend Relpath"
+          },
+          "use_custom_scene_for_render": {
+            "default": false,
+            "title": "Use Custom Scene For Render",
+            "type": "boolean"
+          }
+        },
+        "title": "EscapeHatchState",
+        "type": "object"
+      },
+      "EscapeHatchStatusResponse": {
+        "description": "Public status of a project's BlenderEscapeHatch.",
+        "properties": {
+          "exists": {
+            "default": false,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "exported_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported Sha256"
+          },
+          "is_custom_edited": {
+            "default": false,
+            "title": "Is Custom Edited",
+            "type": "boolean"
+          },
+          "last_detected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Detected At"
+          },
+          "last_detected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Detected Sha256"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "scene_blend_abspath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Blend Abspath"
+          },
+          "scene_blend_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Blend Relpath"
+          },
+          "use_custom_scene_for_render": {
+            "default": false,
+            "title": "Use Custom Scene For Render",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "EscapeHatchStatusResponse",
+        "type": "object"
+      },
+      "FramePreviewRequest": {
+        "description": "Request payload for on-demand single-frame Blender TruePreview.",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "frame_time_sec": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Time Sec"
+          },
+          "height": {
+            "default": 720,
+            "maximum": 2160.0,
+            "minimum": 180.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "use_custom_scene": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Custom Scene"
+          },
+          "width": {
+            "default": 1280,
+            "maximum": 3840.0,
+            "minimum": 320.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "title": "FramePreviewRequest",
+        "type": "object"
+      },
+      "FullRenderRequest": {
+        "description": "Payload to start or resume a full-track MP4 render.",
+        "properties": {
+          "encode_only": {
+            "default": false,
+            "title": "Encode Only",
+            "type": "boolean"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 15.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": 180.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "preset": {
+            "default": "1080p60",
+            "enum": [
+              "1080p60",
+              "1080p30",
+              "2k60",
+              "2k30",
+              "4k60",
+              "4k30"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "resume": {
+            "default": true,
+            "title": "Resume",
+            "type": "boolean"
+          },
+          "use_custom_scene": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Custom Scene"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": 320.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "title": "FullRenderRequest",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LlmConfigPublicView": {
+        "description": "Public LLM configuration view returned over HTTP (never contains raw api_key).",
+        "properties": {
+          "api_key_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Masked"
+          },
+          "auto_kickstart": {
+            "title": "Auto Kickstart",
+            "type": "boolean"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "has_api_key": {
+            "title": "Has Api Key",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "timeout_sec": {
+            "title": "Timeout Sec",
+            "type": "number"
+          }
+        },
+        "required": [
+          "configured",
+          "base_url",
+          "model",
+          "auto_kickstart",
+          "timeout_sec",
+          "has_api_key"
+        ],
+        "title": "LlmConfigPublicView",
+        "type": "object"
+      },
+      "LlmTestRequest": {
+        "description": "Optional overrides for testing an OpenAI-Compatible endpoint before saving.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "timeout_sec": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Sec"
+          }
+        },
+        "title": "LlmTestRequest",
+        "type": "object"
+      },
+      "LlmTestResult": {
+        "description": "Result of an OpenAI-Compatible connectivity check.",
+        "properties": {
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "model",
+          "latency_ms",
+          "message"
+        ],
+        "title": "LlmTestResult",
+        "type": "object"
+      },
+      "NormalizedRect": {
+        "description": "Resolution-independent top-left normalized bounding box in [0, 1].",
+        "properties": {
+          "h": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "H",
+            "type": "number"
+          },
+          "w": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "W",
+            "type": "number"
+          },
+          "x": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "NormalizedRect",
+        "type": "object"
+      },
+      "PipelineLogEntry": {
+        "description": "Structured pipeline execution log entry surfaced in the workbench.",
+        "properties": {
+          "level": {
+            "default": "info",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "step": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Step",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "message"
+        ],
+        "title": "PipelineLogEntry",
+        "type": "object"
+      },
+      "PreviewArtifactResponse": {
+        "description": "API response describing a rendered or cached TruePreview artifact.",
+        "properties": {
+          "cache_hit": {
+            "title": "Cache Hit",
+            "type": "boolean"
+          },
+          "cache_key": {
+            "title": "Cache Key",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          },
+          "elapsed_sec": {
+            "minimum": 0.0,
+            "title": "Elapsed Sec",
+            "type": "number"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "frame_time_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Time Sec"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "frame",
+              "clip"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "start_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sec"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "cache_key",
+          "cache_hit",
+          "filename",
+          "url",
+          "width",
+          "height",
+          "elapsed_sec"
+        ],
+        "title": "PreviewArtifactResponse",
+        "type": "object"
+      },
+      "ProjectAssetUrls": {
+        "description": "HTTP URLs for streaming project-scoped media assets in the Web workbench.",
+        "properties": {
+          "audio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "background": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "effective_background": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Background"
+          }
+        },
+        "title": "ProjectAssetUrls",
+        "type": "object"
+      },
+      "ProjectAssets": {
+        "description": "Project-relative asset references and cover/background fallback state.",
+        "properties": {
+          "audio_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Filename"
+          },
+          "audio_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Relpath"
+          },
+          "background_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Filename"
+          },
+          "background_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Relpath"
+          },
+          "background_source": {
+            "default": "none",
+            "enum": [
+              "none",
+              "uploaded",
+              "cover_reuse"
+            ],
+            "title": "Background Source",
+            "type": "string"
+          },
+          "cover_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Filename"
+          },
+          "cover_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Relpath"
+          },
+          "cover_source": {
+            "default": "none",
+            "enum": [
+              "none",
+              "uploaded",
+              "embedded"
+            ],
+            "title": "Cover Source",
+            "type": "string"
+          }
+        },
+        "title": "ProjectAssets",
+        "type": "object"
+      },
+      "ProjectDetailResponse": {
+        "description": "API response view of a SongProject enriched with resolved media & reminder hints.",
+        "properties": {
+          "ai_kickstart": {
+            "$ref": "#/components/schemas/AiKickstartState"
+          },
+          "archived": {
+            "default": false,
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "asset_urls": {
+            "$ref": "#/components/schemas/ProjectAssetUrls"
+          },
+          "assets": {
+            "$ref": "#/components/schemas/ProjectAssets"
+          },
+          "audio_features_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Features Relpath"
+          },
+          "audio_overview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioOverview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_undo_ai_tune": {
+            "default": false,
+            "title": "Can Undo Ai Tune",
+            "type": "boolean"
+          },
+          "cover_reminder_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Reminder Message"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "effective_background_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Background Relpath"
+          },
+          "escape_hatch": {
+            "$ref": "#/components/schemas/EscapeHatchState"
+          },
+          "last_ai_tune_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiTuneSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "needs_cover_reminder": {
+            "default": false,
+            "title": "Needs Cover Reminder",
+            "type": "boolean"
+          },
+          "notes_relpath": {
+            "default": "notes.md",
+            "title": "Notes Relpath",
+            "type": "string"
+          },
+          "pipeline_logs": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineLogEntry"
+            },
+            "title": "Pipeline Logs",
+            "type": "array"
+          },
+          "project_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "recommended_preview_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClimaxWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "render_state": {
+            "$ref": "#/components/schemas/RenderState"
+          },
+          "schema_version": {
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "default": "draft",
+            "enum": [
+              "draft",
+              "assets_uploaded",
+              "analyzed",
+              "preview_ready",
+              "rendered",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "$ref": "#/components/schemas/ProjectPipelineSteps"
+          },
+          "template_id": {
+            "default": "cyber-hud",
+            "title": "Template Id",
+            "type": "string"
+          },
+          "track": {
+            "$ref": "#/components/schemas/ProjectTrackInfo"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uses_default_music_icon": {
+            "default": true,
+            "title": "Uses Default Music Icon",
+            "type": "boolean"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "visual_components": {
+            "$ref": "#/components/schemas/VisualComponents"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "ProjectDetailResponse",
+        "type": "object"
+      },
+      "ProjectListResponse": {
+        "description": "Paginated list response for historical SongProjects.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectDetailResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ProjectListResponse",
+        "type": "object"
+      },
+      "ProjectPipelineSteps": {
+        "description": "Explicit linear step states for the music visualization pipeline.",
+        "properties": {
+          "ai_kickstart": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Ai Kickstart",
+            "type": "string"
+          },
+          "analyze": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Analyze",
+            "type": "string"
+          },
+          "preview": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Preview",
+            "type": "string"
+          },
+          "render": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Render",
+            "type": "string"
+          },
+          "upload": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Upload",
+            "type": "string"
+          }
+        },
+        "title": "ProjectPipelineSteps",
+        "type": "object"
+      },
+      "ProjectTrackInfo": {
+        "description": "Editable track metadata associated with a SongProject.",
+        "properties": {
+          "artist": {
+            "default": "",
+            "title": "Artist",
+            "type": "string"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          },
+          "genre": {
+            "default": "Electronic",
+            "title": "Genre",
+            "type": "string"
+          },
+          "has_embedded_cover": {
+            "default": false,
+            "title": "Has Embedded Cover",
+            "type": "boolean"
+          },
+          "metadata_source": {
+            "default": "filename_fallback",
+            "enum": [
+              "tags",
+              "filename_fallback",
+              "manual"
+            ],
+            "title": "Metadata Source",
+            "type": "string"
+          },
+          "sample_rate": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Rate"
+          },
+          "source_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Filename"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "ProjectTrackInfo",
+        "type": "object"
+      },
+      "PublishingNotesResponse": {
+        "description": "Free-form PublishingNotes (`notes.md`) response with zero rigid validation.",
+        "properties": {
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "notes_relpath": {
+            "default": "notes.md",
+            "title": "Notes Relpath",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "PublishingNotesResponse",
+        "type": "object"
+      },
+      "RenderJobResponse": {
+        "description": "Live render progress, pipeline step states, and structured logs.",
+        "properties": {
+          "pipeline_logs": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineLogEntry"
+            },
+            "title": "Pipeline Logs",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "render_state": {
+            "$ref": "#/components/schemas/RenderState"
+          },
+          "steps": {
+            "$ref": "#/components/schemas/ProjectPipelineSteps"
+          }
+        },
+        "required": [
+          "project_id",
+          "render_state",
+          "steps"
+        ],
+        "title": "RenderJobResponse",
+        "type": "object"
+      },
+      "RenderState": {
+        "description": "Full-track MP4 render job state, frame progress, and resume metadata.",
+        "properties": {
+          "completed_frames": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Completed Frames",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "fps": {
+            "default": 60,
+            "maximum": 120.0,
+            "minimum": 15.0,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "frames_dir_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frames Dir Relpath"
+          },
+          "height": {
+            "default": 1080,
+            "maximum": 2160.0,
+            "minimum": 180.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "output_relpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Relpath"
+          },
+          "output_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Url"
+          },
+          "preset": {
+            "default": "1080p60",
+            "enum": [
+              "1080p60",
+              "1080p30",
+              "2k60",
+              "2k30",
+              "4k60",
+              "4k30"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "progress_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Progress Pct",
+            "type": "number"
+          },
+          "resumed": {
+            "default": false,
+            "title": "Resumed",
+            "type": "boolean"
+          },
+          "skipped_frames": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped Frames",
+            "type": "integer"
+          },
+          "stage_message": {
+            "default": "",
+            "title": "Stage Message",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "queued",
+              "rendering_frames",
+              "encoding",
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_frames": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Frames",
+            "type": "integer"
+          },
+          "width": {
+            "default": 1920,
+            "maximum": 3840.0,
+            "minimum": 320.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "title": "RenderState",
+        "type": "object"
+      },
+      "SpectrumComponent": {
+        "additionalProperties": false,
+        "description": "Group 3: Audio spectrum visual style, layout region, colors, and sensitivity.",
+        "properties": {
+          "primary_color": {
+            "default": "#FF0A28",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          },
+          "secondary_color": {
+            "default": "#38E4FF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Secondary Color",
+            "type": "string"
+          },
+          "sensitivity": {
+            "default": 1.0,
+            "maximum": 2.5,
+            "minimum": 0.2,
+            "title": "Sensitivity",
+            "type": "number"
+          },
+          "style": {
+            "default": "waveform",
+            "enum": [
+              "bars",
+              "waveform",
+              "radial",
+              "particles"
+            ],
+            "title": "Style",
+            "type": "string"
+          }
+        },
+        "title": "SpectrumComponent",
+        "type": "object"
+      },
+      "StepRerunRequest": {
+        "description": "Optional parameters when rerunning a specific pipeline step.",
+        "properties": {
+          "fps": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 15.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": 180.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "preset": {
+            "default": "1080p60",
+            "enum": [
+              "1080p60",
+              "1080p30",
+              "2k60",
+              "2k30",
+              "4k60",
+              "4k30"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "resume": {
+            "default": true,
+            "title": "Resume",
+            "type": "boolean"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": 320.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "title": "StepRerunRequest",
+        "type": "object"
+      },
+      "StepRerunResponse": {
+        "description": "Outcome of a single-step rerun request.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDetailResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "render_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderJobResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "enum": [
+              "analyze",
+              "ai_kickstart",
+              "preview",
+              "render",
+              "encode"
+            ],
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "status",
+          "message"
+        ],
+        "title": "StepRerunResponse",
+        "type": "object"
+      },
+      "TemplateListResponse": {
+        "description": "List of available TemplatePacks for the Web workbench.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateSummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TemplateListResponse",
+        "type": "object"
+      },
+      "TemplateSummaryResponse": {
+        "description": "Public metadata for a discoverable Blender TemplatePack.",
+        "properties": {
+          "aspect_ratio": {
+            "title": "Aspect Ratio",
+            "type": "string"
+          },
+          "default_components": {
+            "$ref": "#/components/schemas/VisualComponents"
+          },
+          "default_fps": {
+            "title": "Default Fps",
+            "type": "integer"
+          },
+          "default_resolution": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Default Resolution",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "style_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Style Tags",
+            "type": "array"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id",
+          "version",
+          "name",
+          "description",
+          "style_tags",
+          "aspect_ratio",
+          "default_resolution",
+          "default_fps",
+          "default_components"
+        ],
+        "title": "TemplateSummaryResponse",
+        "type": "object"
+      },
+      "TextOverlayComponent": {
+        "additionalProperties": false,
+        "description": "Group 4: Track typography overlay (Cyber HUD card / artistic title / hidden).",
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "genre": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Genre"
+          },
+          "primary_color": {
+            "default": "#F5F8FF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          },
+          "show_progress": {
+            "default": true,
+            "title": "Show Progress",
+            "type": "boolean"
+          },
+          "style": {
+            "default": "hud",
+            "enum": [
+              "hud",
+              "artistic",
+              "hidden"
+            ],
+            "title": "Style",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "TextOverlayComponent",
+        "type": "object"
+      },
+      "TrackMetadata": {
+        "description": "Extracted metadata for a local audio track (with filename fallback).",
+        "properties": {
+          "artist": {
+            "minLength": 1,
+            "title": "Artist",
+            "type": "string"
+          },
+          "channels": {
+            "default": 2,
+            "minimum": 1.0,
+            "title": "Channels",
+            "type": "integer"
+          },
+          "duration_sec": {
+            "exclusiveMinimum": 0.0,
+            "title": "Duration Sec",
+            "type": "number"
+          },
+          "genre": {
+            "default": "Electronic",
+            "minLength": 1,
+            "title": "Genre",
+            "type": "string"
+          },
+          "has_embedded_cover": {
+            "default": false,
+            "title": "Has Embedded Cover",
+            "type": "boolean"
+          },
+          "metadata_source": {
+            "default": "filename_fallback",
+            "enum": [
+              "tags",
+              "filename_fallback"
+            ],
+            "title": "Metadata Source",
+            "type": "string"
+          },
+          "sample_rate": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sample Rate",
+            "type": "integer"
+          },
+          "source_filename": {
+            "minLength": 1,
+            "title": "Source Filename",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "artist",
+          "duration_sec",
+          "sample_rate",
+          "source_filename"
+        ],
+        "title": "TrackMetadata",
+        "type": "object"
+      },
+      "TrackUpdatePatch": {
+        "description": "Partial update for editable track metadata fields.",
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "genre": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Genre"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "TrackUpdatePatch",
+        "type": "object"
+      },
+      "UpdateLlmConfigRequest": {
+        "description": "Partial update payload for custom OpenAI-Compatible LLM configuration.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "auto_kickstart": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Kickstart"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "clear_api_key": {
+            "default": false,
+            "title": "Clear Api Key",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "timeout_sec": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Sec"
+          }
+        },
+        "title": "UpdateLlmConfigRequest",
+        "type": "object"
+      },
+      "UpdateProjectRequest": {
+        "description": "Partial update payload for a SongProject.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reset_components_to_template": {
+            "default": false,
+            "title": "Reset Components To Template",
+            "type": "boolean"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackUpdatePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visual_components": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisualComponents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "UpdateProjectRequest",
+        "type": "object"
+      },
+      "UpdatePublishingNotesRequest": {
+        "description": "Free-form PublishingNotes update payload (empty text is valid).",
+        "properties": {
+          "content": {
+            "default": "",
+            "maxLength": 100000,
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "title": "UpdatePublishingNotesRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VisualComponents": {
+        "additionalProperties": false,
+        "description": "Unified 5-group configurable visual components contract (`VisualComponents`).",
+        "properties": {
+          "background": {
+            "$ref": "#/components/schemas/BackgroundComponent"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/CoverComponent"
+          },
+          "effects": {
+            "$ref": "#/components/schemas/EffectsComponent"
+          },
+          "spectrum": {
+            "$ref": "#/components/schemas/SpectrumComponent"
+          },
+          "text_overlay": {
+            "$ref": "#/components/schemas/TextOverlayComponent"
+          }
+        },
+        "title": "VisualComponents",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "SongProject management, fast audio feature analysis, and workbench API.",
+    "title": "HzLoom 2.0 API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health Api Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/api/llm/config": {
+      "get": {
+        "operationId": "get_llm_config_api_llm_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmConfigPublicView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Llm Config"
+      },
+      "put": {
+        "operationId": "update_llm_config_api_llm_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLlmConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmConfigPublicView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Llm Config"
+      }
+    },
+    "/api/llm/test": {
+      "post": {
+        "operationId": "test_llm_connection_api_llm_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LlmTestRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Llm Connection"
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "list_projects_api_projects_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "assets_uploaded",
+                    "analyzed",
+                    "preview_ready",
+                    "rendered",
+                    "archived"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Projects"
+      },
+      "post": {
+        "operationId": "create_project_api_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreateProjectRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Project"
+      }
+    },
+    "/api/projects/{project_id}": {
+      "delete": {
+        "operationId": "delete_project_api_projects__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Project"
+      },
+      "get": {
+        "operationId": "get_project_api_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project"
+      },
+      "patch": {
+        "operationId": "update_project_api_projects__project_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Project"
+      }
+    },
+    "/api/projects/{project_id}/ai-kickstart": {
+      "post": {
+        "operationId": "kickstart_project_api_projects__project_id__ai_kickstart_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kickstart Project"
+      }
+    },
+    "/api/projects/{project_id}/ai-tune": {
+      "post": {
+        "operationId": "tune_project_api_projects__project_id__ai_tune_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTuneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiTuneResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tune Project"
+      }
+    },
+    "/api/projects/{project_id}/ai-tune/undo": {
+      "post": {
+        "operationId": "undo_ai_tune_api_projects__project_id__ai_tune_undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiTuneUndoResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Ai Tune"
+      }
+    },
+    "/api/projects/{project_id}/analyze": {
+      "post": {
+        "operationId": "analyze_project_api_projects__project_id__analyze_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fps",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "maximum": 120,
+              "minimum": 24,
+              "title": "Fps",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "climax_duration_sec",
+            "required": false,
+            "schema": {
+              "default": 5.0,
+              "exclusiveMinimum": 0.5,
+              "maximum": 30.0,
+              "title": "Climax Duration Sec",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Analyze Project"
+      }
+    },
+    "/api/projects/{project_id}/assets": {
+      "post": {
+        "operationId": "upload_project_assets_api_projects__project_id__assets_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_project_assets_api_projects__project_id__assets_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Project Assets"
+      }
+    },
+    "/api/projects/{project_id}/audio-features": {
+      "get": {
+        "operationId": "get_audio_features_api_projects__project_id__audio_features_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioFeatures"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Audio Features"
+      }
+    },
+    "/api/projects/{project_id}/escape-hatch": {
+      "get": {
+        "operationId": "get_escape_hatch_status_api_projects__project_id__escape_hatch_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscapeHatchStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Escape Hatch Status"
+      }
+    },
+    "/api/projects/{project_id}/escape-hatch/export": {
+      "post": {
+        "operationId": "export_escape_hatch_scene_api_projects__project_id__escape_hatch_export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EscapeHatchExportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscapeHatchStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Escape Hatch Scene"
+      }
+    },
+    "/api/projects/{project_id}/escape-hatch/open": {
+      "post": {
+        "operationId": "open_escape_hatch_scene_api_projects__project_id__escape_hatch_open_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscapeHatchOpenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Escape Hatch Scene"
+      }
+    },
+    "/api/projects/{project_id}/escape-hatch/reassemble": {
+      "post": {
+        "operationId": "reassemble_escape_hatch_scene_api_projects__project_id__escape_hatch_reassemble_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscapeHatchReassembleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscapeHatchStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassemble Escape Hatch Scene"
+      }
+    },
+    "/api/projects/{project_id}/files/{asset_kind}": {
+      "get": {
+        "operationId": "get_asset_file_api_projects__project_id__files__asset_kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "audio",
+                "cover",
+                "background",
+                "effective_background"
+              ],
+              "title": "Asset Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Asset File"
+      }
+    },
+    "/api/projects/{project_id}/notes": {
+      "get": {
+        "operationId": "get_project_notes_api_projects__project_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingNotesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Notes"
+      },
+      "put": {
+        "operationId": "update_project_notes_api_projects__project_id__notes_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePublishingNotesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingNotesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Project Notes"
+      }
+    },
+    "/api/projects/{project_id}/output/{filename}": {
+      "get": {
+        "operationId": "get_output_file_api_projects__project_id__output__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Output File"
+      }
+    },
+    "/api/projects/{project_id}/preview/clip": {
+      "post": {
+        "operationId": "render_clip_preview_api_projects__project_id__preview_clip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ClipPreviewRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Render Clip Preview"
+      }
+    },
+    "/api/projects/{project_id}/preview/frame": {
+      "post": {
+        "operationId": "render_frame_preview_api_projects__project_id__preview_frame_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FramePreviewRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Render Frame Preview"
+      }
+    },
+    "/api/projects/{project_id}/previews/{filename}": {
+      "get": {
+        "operationId": "get_preview_file_api_projects__project_id__previews__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Preview File"
+      }
+    },
+    "/api/projects/{project_id}/render": {
+      "get": {
+        "operationId": "get_full_render_status_api_projects__project_id__render_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Full Render Status"
+      },
+      "post": {
+        "operationId": "start_full_render_api_projects__project_id__render_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FullRenderRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Full Render"
+      }
+    },
+    "/api/projects/{project_id}/render/cancel": {
+      "post": {
+        "operationId": "cancel_full_render_api_projects__project_id__render_cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Full Render"
+      }
+    },
+    "/api/projects/{project_id}/steps/{step_name}/rerun": {
+      "post": {
+        "operationId": "rerun_pipeline_step_api_projects__project_id__steps__step_name__rerun_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_name",
+            "required": true,
+            "schema": {
+              "enum": [
+                "analyze",
+                "ai_kickstart",
+                "preview",
+                "render",
+                "encode"
+              ],
+              "title": "Step Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StepRerunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepRerunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rerun Pipeline Step"
+      }
+    },
+    "/api/templates": {
+      "get": {
+        "operationId": "list_templates_api_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Templates"
+      }
+    }
+  }
+}
