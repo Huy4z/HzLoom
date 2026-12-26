@@ -5,15 +5,34 @@ import type {
   AiTuneProposalResponse,
   AiTuneResponse,
   AiTuneUndoResponse,
+  AiUndoConflictField,
 } from "../api/projects";
 import { AiProposalDiffList } from "./AiProposalDiffList";
+
+function formatUndoValue(value: unknown): string {
+  if (value === null || value === undefined) return "空";
+  if (typeof value === "string") return value || "（空）";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
 
 export interface AiTuneMessage {
   id: string;
   role: "user" | "assistant";
-  status?: "applied" | "rejected" | "unconfigured" | "error" | "reverted";
+  status?:
+    | "applied"
+    | "rejected"
+    | "unconfigured"
+    | "error"
+    | "reverted"
+    | "conflict";
   text: string;
   changedFields?: string[];
+  restoredFields?: string[];
+  conflictFields?: string[];
+  conflicts?: AiUndoConflictField[];
   suggestPreview?: boolean;
 }
 
@@ -63,6 +82,7 @@ export function AiTuneSidebar({
   const [proposal, setProposal] = useState<AiTuneProposalResponse | null>(null);
   const [selectedFields, setSelectedFields] = useState<Set<string>>(new Set());
   const reqSeqRef = useRef(0);
+  const undoInFlightRef = useRef(false);
 
   const previewApplyMode = Boolean(onProposeTune && onApplyTune);
   const isProposalStale =
@@ -175,7 +195,7 @@ export function AiTuneSidebar({
         authorized_sensitive_fields: authorizedSensitive,
         expected_before: expectedBefore,
       });
-      if (res) {
+      if (res && res.project.project_id === projectId) {
         if (res.applied) {
           setProposal(null);
           setSelectedFields(new Set());
@@ -198,22 +218,34 @@ export function AiTuneSidebar({
   }
 
   async function handleUndoClick() {
-    if (!canUndo || !onUndo || submitting || busy) return;
+    if (!canUndo || !onUndo || submitting || busy || undoInFlightRef.current) {
+      return;
+    }
+    undoInFlightRef.current = true;
     setSubmitting(true);
     try {
       const res = await onUndo(projectId);
-      if (res) {
+      if (res && res.project.project_id === projectId) {
+        const msgStatus: AiTuneMessage["status"] = res.reverted
+          ? "reverted"
+          : res.status === "conflict"
+            ? "conflict"
+            : "rejected";
         setMessages((prev) => [
           ...prev,
           {
             id: `undo-${Date.now()}`,
             role: "assistant",
-            status: res.reverted ? "reverted" : "rejected",
+            status: msgStatus,
             text: res.message,
+            restoredFields: res.restored_fields,
+            conflictFields: res.conflict_fields,
+            conflicts: res.conflicts,
           },
         ]);
       }
     } finally {
+      undoInFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -235,21 +267,68 @@ export function AiTuneSidebar({
       </div>
 
       {!llmConfigured ? (
-        <div className="alert alert--reminder" role="status">
-          <span>
-            未配置 LLM API Key，自然语言调参助手已友好降级；常规手动编辑、2D
-            拖拽布局与局部预览功能 100% 正常可用。
-          </span>
-          {onOpenLlmSettings && (
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={onOpenLlmSettings}
-            >
-              前往配置 AI 模型
-            </button>
+        <>
+          <div className="alert alert--reminder" role="status">
+            <span>
+              未配置 LLM API Key，自然语言调参助手已友好降级；常规手动编辑、2D
+              拖拽布局与局部预览功能 100% 正常可用。
+            </span>
+            {onOpenLlmSettings && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={onOpenLlmSettings}
+              >
+                前往配置 AI 模型
+              </button>
+            )}
+          </div>
+          {canUndo && onUndo && (
+            <div className="actions-row" style={{ marginTop: "8px" }}>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => void handleUndoClick()}
+                disabled={busy || submitting}
+              >
+                撤回上次 AI 调参
+              </button>
+            </div>
           )}
-        </div>
+          {messages.length > 0 && (
+            <div className="ai-tune-messages" aria-live="polite">
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`ai-tune-msg ai-tune-msg--${msg.role}${
+                    msg.status ? ` ai-tune-msg--${msg.status}` : ""
+                  }`}
+                >
+                  <p className="ai-tune-msg__text">{msg.text}</p>
+                  {msg.conflicts && msg.conflicts.length > 0 && (
+                    <div
+                      className="alert alert--error"
+                      role="alert"
+                      data-testid="ai-undo-conflict-details"
+                    >
+                      <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                        {msg.conflicts.map((item) => (
+                          <li key={item.field}>
+                            <strong>{item.label}</strong>（
+                            <code>{item.field}</code>）：AI 曾设为{" "}
+                            <code>{formatUndoValue(item.ai_after)}</code>
+                            ，当前已手动改为{" "}
+                            <code>{formatUndoValue(item.current)}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       ) : (
         <>
           <div className="ai-tune-messages" aria-live="polite">
@@ -275,6 +354,45 @@ export function AiTuneSidebar({
                       ))}
                     </div>
                   )}
+                  {msg.restoredFields && msg.restoredFields.length > 0 && (
+                    <div className="ai-tune-msg__fields">
+                      {msg.restoredFields.map((field) => (
+                        <span key={field} className="pill">
+                          已还原：{field}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {msg.conflicts && msg.conflicts.length > 0 && (
+                    <div
+                      className="alert alert--error"
+                      role="alert"
+                      data-testid="ai-undo-conflict-details"
+                    >
+                      <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                        {msg.conflicts.map((item) => (
+                          <li key={item.field}>
+                            <strong>{item.label}</strong>（
+                            <code>{item.field}</code>）：AI 曾设为{" "}
+                            <code>{formatUndoValue(item.ai_after)}</code>
+                            ，当前已手动改为{" "}
+                            <code>{formatUndoValue(item.current)}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {(!msg.conflicts || msg.conflicts.length === 0) &&
+                    msg.conflictFields &&
+                    msg.conflictFields.length > 0 && (
+                      <div
+                        className="alert alert--error"
+                        role="alert"
+                        data-testid="ai-undo-conflict-details"
+                      >
+                        冲突字段：{msg.conflictFields.join("、")}
+                      </div>
+                    )}
                   {msg.suggestPreview && (
                     <div className="ai-tune-msg__preview-prompt">
                       <span>

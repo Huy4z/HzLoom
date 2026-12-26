@@ -519,10 +519,27 @@ class AiTuneResponse(BaseModel):
     project: ProjectDetailResponse
 
 
+AiUndoStatus = Literal["reverted", "conflict", "nothing_to_undo"]
+
+
+class AiUndoConflictField(BaseModel):
+    """Field modified after the last AI apply, blocking safe undo without writing."""
+
+    field: str
+    label: str
+    ai_before: Any = None
+    ai_after: Any = None
+    current: Any = None
+
+
 class AiTuneUndoResponse(BaseModel):
     """Result of reverting the most recent AI parameter tuning operation."""
 
     reverted: bool
+    status: AiUndoStatus = "reverted"
     message: str
+    restored_fields: list[str] = Field(default_factory=list)
+    conflict_fields: list[str] = Field(default_factory=list)
+    conflicts: list[AiUndoConflictField] = Field(default_factory=list)
     can_undo: bool = False
     project: ProjectDetailResponse

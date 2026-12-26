@@ -22,3 +22,7 @@ HzLoom 将 AI 定位为可选助手：所有手动制作、局部真渲染预览
 
 - `POST /api/projects/{project_id}/ai-tune`：复用同一套严格字段校验、越界拦截与敏感字段保护。若模型建议涉及 `template_id` 或 `track.*` 且未显式传入 `authorized_sensitive_fields`，将返回 `status="rejected", applied=false` 且不写入工程。
 - `POST /api/projects/{project_id}/ai-kickstart`：保护已手改的曲目字段与已有的非空 `notes.md`；当未配置 Key、调用失败、超时或输出非法时仅记录状态提示，不再把确定性默认配置自动覆盖到工程设置或笔记中。
+- `POST /api/projects/{project_id}/ai-tune/undo`（Spec #34 / #48）：按最近一次 AI 应用记录的字段级 `applied_changes`（`field` / `before` / `after`）逐项核对当前值。
+  - **安全撤回**：仅还原本次 AI 修改过的字段，保留后来对其他无关字段（含视觉组件、曲目元数据及手改标记、工程名称等）的手动修改。
+  - **冲突拒绝（零写入）**：若任一本次 AI 修改过的字段后来已被手动或其他操作改动，拒绝整次撤回、不写入任何部分还原内容，并在响应（`status="conflict"`、`conflict_fields`、`conflicts`）与工作台提示中明确列出冲突字段。
+  - **幂等与跨工程隔离**：重复或并发撤回在已撤回或无快照时返回 `status="nothing_to_undo"` 且不触发磁盘写入；不同工程的 AI 建议、应用与撤回请求严格按 `project_id` 隔离，迟到回包不会影响当前已切换的工程。

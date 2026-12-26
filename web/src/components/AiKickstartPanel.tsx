@@ -64,7 +64,7 @@ export function AiKickstartPanel({
     setApplyNotice(null);
     try {
       const res = await onProposeKickstart(project.project_id);
-      if (res) {
+      if (res && res.project_id === project.project_id) {
         setProposal(res);
         setSelectedFields(
           new Set(
@@ -135,7 +135,7 @@ export function AiKickstartPanel({
         rationale: proposal.rationale,
         warning: proposal.warning,
       });
-      if (res) {
+      if (res && res.project.project_id === project.project_id) {
         setApplyNotice(res.message);
         setProposal(null);
         setSelectedFields(new Set());
