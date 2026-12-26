@@ -1,0 +1,4571 @@
+{
+  "schema_version": 1,
+  "issue": 51,
+  "spec": 34,
+  "status": "passed",
+  "generated_at": "2026-12-26T07:33:10.273384+00:00",
+  "environment": {
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "python": "Python 3.14.4",
+    "uv": "uv 0.14.0 (x86_64-unknown-linux-gnu)",
+    "node": "v26.15.0",
+    "npm": "11.21.3",
+    "blender": "Blender 5.1.2",
+    "ffmpeg": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.73.04, 8188 MiB",
+    "clean_env_import": {
+      "hzloom_file": ".scratch/release-acceptance-51/clean-env/new/lib/python3.14/site-packages/hzloom/__init__.py",
+      "hzloom_version": "0.1.0",
+      "distribution_version": "0.1.0"
+    }
+  },
+  "artifact_root": ".scratch/release-acceptance-51",
+  "software_only": false,
+  "acceptance": {
+    "checks": [
+      {
+        "name": "prepare_isolated_inputs",
+        "status": "passed",
+        "duration_sec": 0.013,
+        "metrics": {
+          "legacy_projects": [
+            "legacy-draft-minimal",
+            "legacy-analyzed",
+            "legacy-archived",
+            "legacy-manual-scene",
+            "legacy-partial-render"
+          ],
+          "legacy_manifest_sha256": "be2977de3d0be8d1de9221de03f7e2b0f936d0eb49f1b9352d5c9209948f2625",
+          "reference_manifest_sha256": "e2d8305c754ffa4f46f6c1e704f872ee16db0b16ccc16ea9e5ae82cb6fc2ef39"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/data/acceptance/projects",
+          ".scratch/release-acceptance-51/inputs/reference-media"
+        ],
+        "error": null
+      },
+      {
+        "name": "launch_clean_release_server",
+        "status": "passed",
+        "duration_sec": 1.238,
+        "metrics": {
+          "base_url": "http://127.0.0.1:53825",
+          "port": 53825
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/acceptance-server.log"
+        ],
+        "error": null
+      },
+      {
+        "name": "clean_import_and_launch",
+        "status": "passed",
+        "duration_sec": 0.459,
+        "metrics": {
+          "hzloom_file": ".scratch/release-acceptance-51/clean-env/new/lib/python3.14/site-packages/hzloom/__init__.py",
+          "hzloom_version": "0.1.0",
+          "distribution_version": "0.1.0",
+          "templates": [
+            "anime-ambient",
+            "cyber-hud",
+            "minimal-studio"
+          ],
+          "openapi_paths": 36,
+          "cli_help_log": ".scratch/release-acceptance-51/logs/cli-help.log"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/probes/clean-import.json",
+          ".scratch/release-acceptance-51/logs/clean-import.log",
+          ".scratch/release-acceptance-51/logs/cli-help.log",
+          ".scratch/release-acceptance-51/logs/acceptance-server.log"
+        ],
+        "error": null
+      },
+      {
+        "name": "frozen_legacy_http_contract",
+        "status": "passed",
+        "duration_sec": 0.003,
+        "metrics": {
+          "frozen_operations": 31,
+          "frozen_schemas": 51,
+          "fixture_sha256": "c675802ab6ce2be9a42bf64cce4b254f58c8a346ab5e3ac2afc9657d059098f6"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/inputs/reference-media/old-http-openapi.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "frontend_dist_launch",
+        "status": "passed",
+        "duration_sec": 0.107,
+        "metrics": {
+          "index_bytes": 427,
+          "index_header": "<!doctype html>",
+          "assets": [
+            {
+              "path": "/assets/index-0oqH9WU1.css",
+              "status": 200,
+              "size": 13163
+            },
+            {
+              "path": "/assets/index-C4Gcvzso.js",
+              "status": 200,
+              "size": 356703
+            }
+          ],
+          "content_type": "text/html"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/frontend-static-server.log",
+          ".scratch/release-acceptance-51/packages/new/web-dist/index.html"
+        ],
+        "error": null
+      },
+      {
+        "name": "legacy_project_read_write",
+        "status": "passed",
+        "duration_sec": 0.406,
+        "metrics": {
+          "reads": {
+            "projects_listed": [
+              "legacy-analyzed",
+              "legacy-archived",
+              "legacy-draft-minimal",
+              "legacy-manual-scene",
+              "legacy-partial-render"
+            ],
+            "assets": [
+              {
+                "asset": "audio",
+                "bytes": 176444
+              },
+              {
+                "asset": "cover",
+                "bytes": 273
+              },
+              {
+                "asset": "background",
+                "bytes": 294
+              }
+            ],
+            "features_frames": 30
+          },
+          "manual_scene": {
+            "scene_sha256": "579724a01efe5081223e360a79f875d3a39c33e60daf67f0c2f7b7c05d6e3538"
+          },
+          "partial_render": {
+            "valid_frames": [
+              "frame_00001.png",
+              "frame_00002.png",
+              "frame_00003.png"
+            ],
+            "encode_only_rejected": true
+          },
+          "writes": {
+            "draft_name": "Legacy Minimal Draft Renamed",
+            "analyzed_name": "Legacy Analyzed Compat Name",
+            "notes_sha256": "62bac2d4cf396e7a3c0b9d69b82a6b76184b53fc8231328bb4070d54e5081fc0"
+          },
+          "installed_model_checks": {
+            "legacy-draft-minimal": {
+              "project_id": "legacy-draft-minimal",
+              "name": "Legacy Minimal Draft",
+              "template_id": "cyber-hud",
+              "status": "draft",
+              "edit_version": 1,
+              "notes_version": 1,
+              "uses_default_music_icon": true,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/legacy-model-legacy-draft-minimal.json",
+                "log": ".scratch/release-acceptance-51/logs/legacy-model-legacy-draft-minimal.log",
+                "duration_sec": 0.11
+              }
+            },
+            "legacy-analyzed": {
+              "project_id": "legacy-analyzed",
+              "name": "Legacy legacy-analyzed",
+              "template_id": "cyber-hud",
+              "status": "analyzed",
+              "edit_version": 1,
+              "notes_version": 1,
+              "uses_default_music_icon": false,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/legacy-model-legacy-analyzed.json",
+                "log": ".scratch/release-acceptance-51/logs/legacy-model-legacy-analyzed.log",
+                "duration_sec": 0.113
+              }
+            },
+            "legacy-manual-scene": {
+              "project_id": "legacy-manual-scene",
+              "name": "Legacy legacy-manual-scene",
+              "template_id": "cyber-hud",
+              "status": "preview_ready",
+              "edit_version": 1,
+              "notes_version": 1,
+              "uses_default_music_icon": false,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/legacy-model-legacy-manual-scene.json",
+                "log": ".scratch/release-acceptance-51/logs/legacy-model-legacy-manual-scene.log",
+                "duration_sec": 0.107
+              }
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/probes/legacy-model-legacy-draft-minimal.json",
+          ".scratch/release-acceptance-51/probes/legacy-model-legacy-analyzed.json",
+          ".scratch/release-acceptance-51/probes/legacy-model-legacy-manual-scene.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "draft_recovery",
+        "status": "passed",
+        "duration_sec": 0.021,
+        "metrics": {
+          "edit_conflict_status": 409,
+          "edit_version_after_first": 2,
+          "notes_version_after_first": 2,
+          "notes_conflict_status": 409,
+          "draft_recovery_semantics": "latest saved edits preserved; stale drafts rejected",
+          "frontend_draft_tests": {
+            "ran": true,
+            "passed": true,
+            "log": ".scratch/release-acceptance-51/logs/new-npm-test.log"
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/new-npm-test.log"
+        ],
+        "error": null
+      },
+      {
+        "name": "reference_media_compat",
+        "status": "passed",
+        "duration_sec": 1.838,
+        "metrics": {
+          "anime-short": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "duration_sec": 1.0,
+              "video_duration_sec": 1.0,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0,
+              "nb_video_frames": 24,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "decoded": {
+              "min_luma": 49.74,
+              "max_luma": 54.95,
+              "min_frame_diff": 5.49
+            }
+          },
+          "cyber-short": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 60.0,
+              "duration_sec": 3.008,
+              "video_duration_sec": 3.0,
+              "audio_duration_sec": 3.008,
+              "av_sync_delta_sec": 0.008,
+              "nb_video_frames": 180,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "decoded": {
+              "min_luma": 13.55,
+              "max_luma": 24.99,
+              "min_frame_diff": 8.12
+            }
+          },
+          "hand-edited": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "duration_sec": 1.0,
+              "video_duration_sec": 1.0,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0,
+              "nb_video_frames": 24,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "decoded": {
+              "min_luma": 111.3,
+              "max_luma": 112.62,
+              "min_frame_diff": 2.33
+            }
+          },
+          "hand_edited_marker": {
+            "frame": {
+              "path": ".scratch/release-acceptance-51/keyframes/reference_media/hand-edited-mid.png",
+              "time_sec": 0.5,
+              "sha256": "d5cc3ed72838a9509e6cb245b229d3d503fff5da372cf001208763133047da2a",
+              "size_bytes": 138107
+            },
+            "image_metrics": {
+              "width": 640,
+              "height": 360,
+              "mean_rgb": [
+                95.37,
+                126.25,
+                76.11
+              ],
+              "std_rgb": 84.089,
+              "max_rgb": 237.0,
+              "center_mean_rgb": [
+                157.98,
+                221.98,
+                137.34
+              ],
+              "green_dominant": true,
+              "center_green_dominant": true,
+              "green_pixel_count": 118079,
+              "green_pixel_ratio": 0.512496,
+              "green_centroid_x": 0.5005,
+              "green_centroid_y": 0.5082,
+              "sha256": "d5cc3ed72838a9509e6cb245b229d3d503fff5da372cf001208763133047da2a",
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/reference-hand-edited-image.json",
+                "log": ".scratch/release-acceptance-51/logs/reference-hand-edited-image.log",
+                "duration_sec": 0.093
+              }
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/probes/reference-anime-short-media-check.json",
+          ".scratch/release-acceptance-51/probes/reference-cyber-short-media-check.json",
+          ".scratch/release-acceptance-51/probes/reference-hand-edited-media-check.json",
+          ".scratch/release-acceptance-51/keyframes/reference_media/hand-edited-mid.png",
+          ".scratch/release-acceptance-51/probes/reference-hand-edited-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "gpu_cli_probe",
+        "status": "passed",
+        "duration_sec": 1.146,
+        "metrics": {
+          "gpu_probe": {
+            "blender_path": "/home/huy/.local/opt/blender-5.1.2-linux-x64/blender",
+            "blender_version": "5.1.2",
+            "gpu_backend": "OPENGL",
+            "gpu_renderer": "NVIDIA GeForce RTX 4060 Laptop GPU/PCIe/SSE2",
+            "gpu_vendor": "NVIDIA Corporation",
+            "is_nvidia_discrete": true,
+            "is_software_fallback": false
+          },
+          "log": ".scratch/release-acceptance-51/logs/cli-gpu-check.log"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/cli-gpu-check.log",
+          ".scratch/release-acceptance-51/probes/cli-gpu-check.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "template_cyber_hud_gpu",
+        "status": "passed",
+        "duration_sec": 8.089,
+        "metrics": {
+          "template_id": "cyber-hud",
+          "project_id": "legacy-analyzed",
+          "render_state": {
+            "job_id": "render-1b730d16",
+            "status": "completed",
+            "phase": "completed",
+            "preset": "1080p30",
+            "scene_source": "workbench",
+            "width": 640,
+            "height": 360,
+            "fps": 24,
+            "png_compression": 15,
+            "total_frames": 24,
+            "completed_frames": 24,
+            "skipped_frames": 0,
+            "progress_pct": 100.0,
+            "stage_message": "全片 MP4 渲染完成",
+            "error": null,
+            "output_relpath": "output/final_1080p30.mp4",
+            "output_url": "/api/projects/legacy-analyzed/output/final_1080p30.mp4?job=render-1b730d16",
+            "frames_dir_relpath": "render/frames_1080p30__render-1b730d16",
+            "resumed": false,
+            "queue_position": null,
+            "ahead_count": 0,
+            "queued_at": "2026-12-26T07:31:51.440199Z",
+            "execution_started_at": "2026-12-26T07:31:51.445569Z",
+            "queue_wait_sec": 0.005,
+            "execution_elapsed_sec": 4.79,
+            "last_progress_at": "2026-12-26T07:31:55.852244Z",
+            "cancel_requested_at": null,
+            "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+            "recovery_status": "encode_ready",
+            "can_resume": false,
+            "can_encode_only": true,
+            "valid_frames": 24,
+            "missing_frames": 0,
+            "invalid_frames": 0,
+            "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+            "recoverable_jobs": [
+              {
+                "job_id": "render-1b730d16",
+                "preset": "1080p30",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "total_frames": 24,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "frames_dir_relpath": "render/frames_1080p30__render-1b730d16",
+                "template_id": "cyber-hud",
+                "scene_source": "workbench",
+                "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                "audio_sha256": "e5df5fd63f28ed74",
+                "matches_current_inputs": true,
+                "can_resume": false,
+                "can_encode_only": true,
+                "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "updated_at": "2026-12-26T07:31:56.225719Z"
+              }
+            ],
+            "started_at": "2026-12-26T07:31:51.440199Z",
+            "finished_at": "2026-12-26T07:31:56.235482Z"
+          },
+          "download": {
+            "path": ".scratch/release-acceptance-51/media/cyber-hud/final.mp4",
+            "sha256": "bd372e136aa0849d08df1f75441c811b0ad9fa727435f40eb0feb202e29a2467",
+            "size_bytes": 366960,
+            "url": "/api/projects/legacy-analyzed/output/final_1080p30.mp4?job=render-1b730d16",
+            "content_type": "video/mp4"
+          },
+          "media": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "duration_sec": 1.0,
+              "video_duration_sec": 1.0,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0,
+              "nb_video_frames": 24,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "installed_validation": {
+              "path": ".scratch/release-acceptance-51/media/cyber-hud/final.mp4",
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "video_duration_sec": 1.0,
+              "nb_video_frames": 24,
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0
+            },
+            "decoded": {
+              "min_luma": 34.15,
+              "max_luma": 36.74,
+              "min_frame_diff": 9.95
+            },
+            "audio_alignment": {
+              "positions": [
+                {
+                  "time_sec": 0.5,
+                  "audio_offset_ms": 0.0,
+                  "similarity": 1.0
+                }
+              ],
+              "offset_limit_ms": 43.667,
+              "passed": true,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/cyber-hud-audio-align.json",
+                "log": ".scratch/release-acceptance-51/logs/cyber-hud-audio-align.log",
+                "duration_sec": 1.039
+              }
+            },
+            "keyframes": [
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/start.png",
+                "time_sec": 0.1,
+                "sha256": "617ae654f0aa8d5366130557d81580010b1b1398f2a84aa1d85d0f73023bef6a",
+                "size_bytes": 147373,
+                "label": "start"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/mid.png",
+                "time_sec": 0.5,
+                "sha256": "965b3e2df9c09ddd8abb299c2a0fef4c02f36b8b1ecf88944d4753981f1eb0c0",
+                "size_bytes": 149613,
+                "label": "mid"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/end.png",
+                "time_sec": 0.9,
+                "sha256": "d0087737c6575702fa01c525b2fa3ca80f1d76ae07e2d27e693394d6f5860ac4",
+                "size_bytes": 150547,
+                "label": "end"
+              }
+            ],
+            "artifacts": [
+              ".scratch/release-acceptance-51/media/cyber-hud/ffprobe.json",
+              ".scratch/release-acceptance-51/media/cyber-hud/media_metrics.json",
+              ".scratch/release-acceptance-51/probes/cyber-hud-media-check.json",
+              ".scratch/release-acceptance-51/probes/cyber-hud-audio-align.json",
+              ".scratch/release-acceptance-51/keyframes/cyber-hud/start.png",
+              ".scratch/release-acceptance-51/keyframes/cyber-hud/mid.png",
+              ".scratch/release-acceptance-51/keyframes/cyber-hud/end.png"
+            ]
+          },
+          "preview_png": {
+            "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+            "sha256": "57ad383819bb7ddbd2835ca8c0db6aac66eb8140873f4db5026c1bf0fcbdfe4b",
+            "size_bytes": 259435,
+            "url": "/api/projects/legacy-analyzed/previews/frame_af6f31e1f35cab94.png",
+            "cache_key": "af6f31e1f35cab94",
+            "cache_hit": false
+          },
+          "preview_image_metrics": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              36.67,
+              30.3,
+              48.15
+            ],
+            "std_rgb": 49.546,
+            "max_rgb": 233.0,
+            "center_mean_rgb": [
+              11.89,
+              12.23,
+              26.68
+            ],
+            "green_dominant": false,
+            "center_green_dominant": false,
+            "green_pixel_count": 0,
+            "green_pixel_ratio": 0.0,
+            "green_centroid_x": null,
+            "green_centroid_y": null,
+            "sha256": "57ad383819bb7ddbd2835ca8c0db6aac66eb8140873f4db5026c1bf0fcbdfe4b",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/cyber-hud-preview-image.json",
+              "log": ".scratch/release-acceptance-51/logs/cyber-hud-preview-image.log",
+              "duration_sec": 0.125
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/media/cyber-hud/ffprobe.json",
+          ".scratch/release-acceptance-51/media/cyber-hud/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/cyber-hud-media-check.json",
+          ".scratch/release-acceptance-51/probes/cyber-hud-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/cyber-hud/start.png",
+          ".scratch/release-acceptance-51/keyframes/cyber-hud/mid.png",
+          ".scratch/release-acceptance-51/keyframes/cyber-hud/end.png",
+          ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+          ".scratch/release-acceptance-51/probes/cyber-hud-preview-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "template_anime_ambient_gpu",
+        "status": "passed",
+        "duration_sec": 7.426,
+        "metrics": {
+          "template_id": "anime-ambient",
+          "project_id": "legacy-archived",
+          "render_state": {
+            "job_id": "render-86c90f52",
+            "status": "completed",
+            "phase": "completed",
+            "preset": "1080p30",
+            "scene_source": "workbench",
+            "width": 640,
+            "height": 360,
+            "fps": 24,
+            "png_compression": 15,
+            "total_frames": 24,
+            "completed_frames": 24,
+            "skipped_frames": 0,
+            "progress_pct": 100.0,
+            "stage_message": "全片 MP4 渲染完成",
+            "error": null,
+            "output_relpath": "output/final_1080p30.mp4",
+            "output_url": "/api/projects/legacy-archived/output/final_1080p30.mp4?job=render-86c90f52",
+            "frames_dir_relpath": "render/frames_1080p30__render-86c90f52",
+            "resumed": false,
+            "queue_position": null,
+            "ahead_count": 0,
+            "queued_at": "2026-12-26T07:31:59.509063Z",
+            "execution_started_at": "2026-12-26T07:31:59.513408Z",
+            "queue_wait_sec": 0.004,
+            "execution_elapsed_sec": 4.697,
+            "last_progress_at": "2026-12-26T07:32:03.834688Z",
+            "cancel_requested_at": null,
+            "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+            "recovery_status": "encode_ready",
+            "can_resume": false,
+            "can_encode_only": true,
+            "valid_frames": 24,
+            "missing_frames": 0,
+            "invalid_frames": 0,
+            "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+            "recoverable_jobs": [
+              {
+                "job_id": "render-86c90f52",
+                "preset": "1080p30",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "total_frames": 24,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "frames_dir_relpath": "render/frames_1080p30__render-86c90f52",
+                "template_id": "anime-ambient",
+                "scene_source": "workbench",
+                "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                "audio_sha256": "e5df5fd63f28ed74",
+                "matches_current_inputs": true,
+                "can_resume": false,
+                "can_encode_only": true,
+                "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "updated_at": "2026-12-26T07:32:04.200387Z"
+              }
+            ],
+            "started_at": "2026-12-26T07:31:59.509063Z",
+            "finished_at": "2026-12-26T07:32:04.210304Z"
+          },
+          "download": {
+            "path": ".scratch/release-acceptance-51/media/anime-ambient/final.mp4",
+            "sha256": "f394121a1a37a9149050218a3be169e2f38d81d36401f1e6805541c36f1d2e97",
+            "size_bytes": 290642,
+            "url": "/api/projects/legacy-archived/output/final_1080p30.mp4?job=render-86c90f52",
+            "content_type": "video/mp4"
+          },
+          "media": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "duration_sec": 1.0,
+              "video_duration_sec": 1.0,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0,
+              "nb_video_frames": 24,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "installed_validation": {
+              "path": ".scratch/release-acceptance-51/media/anime-ambient/final.mp4",
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "video_duration_sec": 1.0,
+              "nb_video_frames": 24,
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0
+            },
+            "decoded": {
+              "min_luma": 72.56,
+              "max_luma": 72.9,
+              "min_frame_diff": 5.98
+            },
+            "audio_alignment": {
+              "positions": [
+                {
+                  "time_sec": 0.5,
+                  "audio_offset_ms": 0.0,
+                  "similarity": 1.0
+                }
+              ],
+              "offset_limit_ms": 43.667,
+              "passed": true,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/anime-ambient-audio-align.json",
+                "log": ".scratch/release-acceptance-51/logs/anime-ambient-audio-align.log",
+                "duration_sec": 0.551
+              }
+            },
+            "keyframes": [
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/start.png",
+                "time_sec": 0.1,
+                "sha256": "430792ebabffaa99f0ade33fbb9b79b5db80bf76e4b18aefa2a697c8176ce121",
+                "size_bytes": 135276,
+                "label": "start"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/mid.png",
+                "time_sec": 0.5,
+                "sha256": "9974bd1efc28d31cf70066081e605c0a9305750cb7cba2e84b594a952d52ca4a",
+                "size_bytes": 138957,
+                "label": "mid"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/end.png",
+                "time_sec": 0.9,
+                "sha256": "c84f9be3b45ce9f3862fd75615f9a8017ffba87176417dc430aead3b5b35846e",
+                "size_bytes": 124555,
+                "label": "end"
+              }
+            ],
+            "artifacts": [
+              ".scratch/release-acceptance-51/media/anime-ambient/ffprobe.json",
+              ".scratch/release-acceptance-51/media/anime-ambient/media_metrics.json",
+              ".scratch/release-acceptance-51/probes/anime-ambient-media-check.json",
+              ".scratch/release-acceptance-51/probes/anime-ambient-audio-align.json",
+              ".scratch/release-acceptance-51/keyframes/anime-ambient/start.png",
+              ".scratch/release-acceptance-51/keyframes/anime-ambient/mid.png",
+              ".scratch/release-acceptance-51/keyframes/anime-ambient/end.png"
+            ]
+          },
+          "preview_png": {
+            "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+            "sha256": "76d01d32056fcdf160e8db22ba724fd9827577fab985902260070d6f78599753",
+            "size_bytes": 240937,
+            "url": "/api/projects/legacy-archived/previews/frame_edb5e7c4cd907715.png",
+            "cache_key": "edb5e7c4cd907715",
+            "cache_hit": false
+          },
+          "preview_image_metrics": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              29.43,
+              86.01,
+              120.73
+            ],
+            "std_rgb": 47.463,
+            "max_rgb": 220.0,
+            "center_mean_rgb": [
+              37.85,
+              94.49,
+              129.66
+            ],
+            "green_dominant": false,
+            "center_green_dominant": false,
+            "green_pixel_count": 0,
+            "green_pixel_ratio": 0.0,
+            "green_centroid_x": null,
+            "green_centroid_y": null,
+            "sha256": "76d01d32056fcdf160e8db22ba724fd9827577fab985902260070d6f78599753",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/anime-ambient-preview-image.json",
+              "log": ".scratch/release-acceptance-51/logs/anime-ambient-preview-image.log",
+              "duration_sec": 0.102
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/media/anime-ambient/ffprobe.json",
+          ".scratch/release-acceptance-51/media/anime-ambient/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/anime-ambient-media-check.json",
+          ".scratch/release-acceptance-51/probes/anime-ambient-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/anime-ambient/start.png",
+          ".scratch/release-acceptance-51/keyframes/anime-ambient/mid.png",
+          ".scratch/release-acceptance-51/keyframes/anime-ambient/end.png",
+          ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+          ".scratch/release-acceptance-51/probes/anime-ambient-preview-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "previous_release_baseline_previews",
+        "status": "passed",
+        "duration_sec": 5.214,
+        "metrics": {
+          "baseline_packages": [
+            "legacy-draft-minimal",
+            "legacy-analyzed",
+            "legacy-archived",
+            "legacy-manual-scene",
+            "legacy-partial-render"
+          ],
+          "previews": {
+            "cyber-hud": {
+              "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/cyber-hud.png",
+              "sha256": "7fd8e847749046a8cd92928edfe4023ad8a88f3e0898c43e24feb55af4cc3b53",
+              "size_bytes": 259440,
+              "url": "/api/projects/legacy-analyzed/previews/frame_af6f31e1f35cab94.png"
+            },
+            "anime-ambient": {
+              "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/anime-ambient.png",
+              "sha256": "298f33bfe8420d1d3a8a64cd4cf5617cf7203090d085fd2a3d5ce73940edfe18",
+              "size_bytes": 240942,
+              "url": "/api/projects/legacy-archived/previews/frame_edb5e7c4cd907715.png"
+            },
+            "manual-scene": {
+              "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/manual-scene.png",
+              "sha256": "2153825b8e7c5ecb7ae38caad6758e2f781958b42b31c0a2110922953a94e8c1",
+              "size_bytes": 236997,
+              "url": "/api/projects/legacy-manual-scene/previews/frame_d1f9ccd2229f883d.png"
+            }
+          },
+          "server_exit": {
+            "returncode": -15,
+            "log": ".scratch/release-acceptance-51/logs/previous-baseline-server.log"
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/cyber-hud.png",
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/anime-ambient.png",
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/manual-scene.png",
+          ".scratch/release-acceptance-51/logs/previous-baseline-server.log"
+        ],
+        "error": null
+      },
+      {
+        "name": "legacy_manual_scene_custom_gpu",
+        "status": "passed",
+        "duration_sec": 10.06,
+        "metrics": {
+          "manual_scene": {
+            "render_result": {
+              "start": {
+                "project_id": "legacy-manual-scene",
+                "render_state": {
+                  "job_id": "render-989e5625",
+                  "status": "queued",
+                  "phase": "queued",
+                  "preset": "1080p30",
+                  "scene_source": "custom_scene",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "png_compression": 15,
+                  "total_frames": 24,
+                  "completed_frames": 0,
+                  "skipped_frames": 0,
+                  "progress_pct": 0.0,
+                  "stage_message": "排队中，等待显卡队列...",
+                  "error": null,
+                  "output_relpath": null,
+                  "output_url": null,
+                  "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                  "resumed": false,
+                  "queue_position": 1,
+                  "ahead_count": 0,
+                  "queued_at": "2026-12-26T07:32:12.146899Z",
+                  "execution_started_at": null,
+                  "queue_wait_sec": 0.005,
+                  "execution_elapsed_sec": 0.0,
+                  "last_progress_at": null,
+                  "cancel_requested_at": null,
+                  "verification_summary": null,
+                  "recovery_status": "none",
+                  "can_resume": false,
+                  "can_encode_only": false,
+                  "valid_frames": 0,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "resume_reason": null,
+                  "recoverable_jobs": [],
+                  "started_at": "2026-12-26T07:32:12.146899Z",
+                  "finished_at": null
+                },
+                "steps": {
+                  "upload": "completed",
+                  "analyze": "completed",
+                  "ai_kickstart": "pending",
+                  "preview": "completed",
+                  "render": "running"
+                },
+                "pipeline_logs": [
+                  {
+                    "timestamp": "2026-12-01T00:10:00Z",
+                    "step": "analyze",
+                    "level": "info",
+                    "message": "Legacy fixture audio analysis completed."
+                  },
+                  {
+                    "timestamp": "2026-12-01T00:40:00Z",
+                    "step": "escape_hatch",
+                    "level": "info",
+                    "message": "检测到本地 Blender 手工精修保存，已开启保护模式并默认使用手改工程渲染"
+                  },
+                  {
+                    "timestamp": "2026-12-26T07:32:12.147404Z",
+                    "step": "render",
+                    "level": "info",
+                    "message": "已加入共享显卡队列：全片渲染 1080p30（基于手改 scene.blend）（640x360 @ 24fps，共 24 帧）"
+                  }
+                ]
+              },
+              "final": {
+                "job_id": "render-989e5625",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "custom_scene",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 0,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/legacy-manual-scene/output/final_1080p30.mp4?job=render-989e5625",
+                "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                "resumed": false,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:12.146899Z",
+                "execution_started_at": "2026-12-26T07:32:12.151678Z",
+                "queue_wait_sec": 0.005,
+                "execution_elapsed_sec": 6.078,
+                "last_progress_at": "2026-12-26T07:32:17.854691Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-989e5625",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                    "template_id": "cyber-hud",
+                    "scene_source": "custom_scene",
+                    "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                    "audio_sha256": "e5df5fd63f28ed74",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:18.219638Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:12.146899Z",
+                "finished_at": "2026-12-26T07:32:18.229426Z"
+              },
+              "state": {
+                "job_id": "render-989e5625",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "custom_scene",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 0,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/legacy-manual-scene/output/final_1080p30.mp4?job=render-989e5625",
+                "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                "resumed": false,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:12.146899Z",
+                "execution_started_at": "2026-12-26T07:32:12.151678Z",
+                "queue_wait_sec": 0.005,
+                "execution_elapsed_sec": 6.078,
+                "last_progress_at": "2026-12-26T07:32:17.854691Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-989e5625",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                    "template_id": "cyber-hud",
+                    "scene_source": "custom_scene",
+                    "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                    "audio_sha256": "e5df5fd63f28ed74",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:18.219638Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:12.146899Z",
+                "finished_at": "2026-12-26T07:32:18.229426Z"
+              }
+            },
+            "state": {
+              "job_id": "render-989e5625",
+              "status": "completed",
+              "phase": "completed",
+              "preset": "1080p30",
+              "scene_source": "custom_scene",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 24,
+              "skipped_frames": 0,
+              "progress_pct": 100.0,
+              "stage_message": "全片 MP4 渲染完成",
+              "error": null,
+              "output_relpath": "output/final_1080p30.mp4",
+              "output_url": "/api/projects/legacy-manual-scene/output/final_1080p30.mp4?job=render-989e5625",
+              "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+              "resumed": false,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:32:12.146899Z",
+              "execution_started_at": "2026-12-26T07:32:12.151678Z",
+              "queue_wait_sec": 0.005,
+              "execution_elapsed_sec": 6.078,
+              "last_progress_at": "2026-12-26T07:32:17.854691Z",
+              "cancel_requested_at": null,
+              "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+              "recovery_status": "encode_ready",
+              "can_resume": false,
+              "can_encode_only": true,
+              "valid_frames": 24,
+              "missing_frames": 0,
+              "invalid_frames": 0,
+              "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-989e5625",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 24,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-989e5625",
+                  "template_id": "cyber-hud",
+                  "scene_source": "custom_scene",
+                  "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                  "audio_sha256": "e5df5fd63f28ed74",
+                  "matches_current_inputs": true,
+                  "can_resume": false,
+                  "can_encode_only": true,
+                  "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                  "updated_at": "2026-12-26T07:32:18.219638Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:32:12.146899Z",
+              "finished_at": "2026-12-26T07:32:18.229426Z"
+            },
+            "download": {
+              "path": ".scratch/release-acceptance-51/media/manual-scene/final.mp4",
+              "sha256": "491ea908d79a17d0d6139209a448de65e235b2bad30e33bfa0ad014b68bc10b9",
+              "size_bytes": 273181,
+              "url": "/api/projects/legacy-manual-scene/output/final_1080p30.mp4?job=render-989e5625",
+              "content_type": "video/mp4"
+            },
+            "media": {
+              "metrics": {
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "duration_sec": 1.0,
+                "video_duration_sec": 1.0,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0,
+                "nb_video_frames": 24,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2
+              },
+              "installed_validation": {
+                "path": ".scratch/release-acceptance-51/media/manual-scene/final.mp4",
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "video_duration_sec": 1.0,
+                "nb_video_frames": 24,
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0
+              },
+              "decoded": {
+                "min_luma": 116.74,
+                "max_luma": 119.14,
+                "min_frame_diff": 5.0
+              },
+              "audio_alignment": {
+                "positions": [
+                  {
+                    "time_sec": 0.5,
+                    "audio_offset_ms": 0.0,
+                    "similarity": 1.0
+                  }
+                ],
+                "offset_limit_ms": 43.667,
+                "passed": true,
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/manual-scene-audio-align.json",
+                  "log": ".scratch/release-acceptance-51/logs/manual-scene-audio-align.log",
+                  "duration_sec": 0.519
+                }
+              },
+              "keyframes": [
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/manual-scene/start.png",
+                  "time_sec": 0.1,
+                  "sha256": "649019067eb47e722a00ab137b31c24e520f4bbd2cb39b827687e04f5a626def",
+                  "size_bytes": 122074,
+                  "label": "start"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/manual-scene/mid.png",
+                  "time_sec": 0.5,
+                  "sha256": "9cc0919c42047fc7007b052842aa0086ca73d044fb4c9322ff64c10c13b59f23",
+                  "size_bytes": 117890,
+                  "label": "mid"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/manual-scene/end.png",
+                  "time_sec": 0.9,
+                  "sha256": "1d121cb5fe2979af7768bc8b7dc47ccb3e345241ebf2b2019c794b72904e55cb",
+                  "size_bytes": 119329,
+                  "label": "end"
+                }
+              ],
+              "artifacts": [
+                ".scratch/release-acceptance-51/media/manual-scene/ffprobe.json",
+                ".scratch/release-acceptance-51/media/manual-scene/media_metrics.json",
+                ".scratch/release-acceptance-51/probes/manual-scene-media-check.json",
+                ".scratch/release-acceptance-51/probes/manual-scene-audio-align.json",
+                ".scratch/release-acceptance-51/keyframes/manual-scene/start.png",
+                ".scratch/release-acceptance-51/keyframes/manual-scene/mid.png",
+                ".scratch/release-acceptance-51/keyframes/manual-scene/end.png"
+              ]
+            },
+            "mp4_path": ".scratch/release-acceptance-51/media/manual-scene/final.mp4"
+          },
+          "extracted_mid_image": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              100.8,
+              133.06,
+              81.07
+            ],
+            "std_rgb": 84.246,
+            "max_rgb": 245.0,
+            "center_mean_rgb": [
+              161.95,
+              224.21,
+              142.05
+            ],
+            "green_dominant": true,
+            "center_green_dominant": true,
+            "green_pixel_count": 119889,
+            "green_pixel_ratio": 0.520352,
+            "green_centroid_x": 0.4997,
+            "green_centroid_y": 0.5101,
+            "sha256": "9cc0919c42047fc7007b052842aa0086ca73d044fb4c9322ff64c10c13b59f23",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/manual-scene-extracted-mid-image.json",
+              "log": ".scratch/release-acceptance-51/logs/manual-scene-extracted-mid-image.log",
+              "duration_sec": 0.095
+            }
+          },
+          "preview_png": {
+            "path": ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+            "sha256": "9cd0e1376cac9cfbd2ac10ed16d4a97343c61f33ec5e4e642d267158e8a895f4",
+            "size_bytes": 236979,
+            "url": "/api/projects/legacy-manual-scene/previews/frame_7571b29d42c45030.png",
+            "cache_key": "7571b29d42c45030",
+            "cache_hit": false
+          },
+          "preview_image_metrics": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              100.52,
+              133.43,
+              81.58
+            ],
+            "std_rgb": 84.813,
+            "max_rgb": 233.0,
+            "center_mean_rgb": [
+              161.92,
+              225.3,
+              143.56
+            ],
+            "green_dominant": true,
+            "center_green_dominant": true,
+            "green_pixel_count": 120193,
+            "green_pixel_ratio": 0.521671,
+            "green_centroid_x": 0.5012,
+            "green_centroid_y": 0.5063,
+            "sha256": "9cd0e1376cac9cfbd2ac10ed16d4a97343c61f33ec5e4e642d267158e8a895f4",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/manual-scene-preview-image.json",
+              "log": ".scratch/release-acceptance-51/logs/manual-scene-preview-image.log",
+              "duration_sec": 0.094
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/media/manual-scene/ffprobe.json",
+          ".scratch/release-acceptance-51/media/manual-scene/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/manual-scene-media-check.json",
+          ".scratch/release-acceptance-51/probes/manual-scene-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/manual-scene/start.png",
+          ".scratch/release-acceptance-51/keyframes/manual-scene/mid.png",
+          ".scratch/release-acceptance-51/keyframes/manual-scene/end.png",
+          ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+          ".scratch/release-acceptance-51/probes/manual-scene-extracted-mid-image.json",
+          ".scratch/release-acceptance-51/probes/manual-scene-preview-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "escape_hatch_slotted_action_gpu",
+        "status": "passed",
+        "duration_sec": 7.513,
+        "metrics": {
+          "export": {
+            "project_id": "legacy-analyzed",
+            "exists": true,
+            "scene_blend_relpath": "scene.blend",
+            "scene_blend_abspath": ".scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/scene.blend",
+            "is_custom_edited": false,
+            "use_custom_scene_for_render": false,
+            "exported_sha256": "a7ff14f5b706d4718a59a06a00ce085378a370bb3c28bf5020338597a1f2cb88",
+            "exported_at": "2026-12-26T07:32:24.309317Z",
+            "last_detected_sha256": "a7ff14f5b706d4718a59a06a00ce085378a370bb3c28bf5020338597a1f2cb88",
+            "last_detected_at": "2026-12-26T07:32:24.309317Z",
+            "message": "已完成导出独立 Blender 工程"
+          },
+          "slotted_action_edit": {
+            "blender_version": "5.1.2",
+            "fps": 60.0,
+            "actions": [
+              {
+                "name": "HZ_Acceptance_Slotted_MarkerAction",
+                "slot_count": 1,
+                "slots": [
+                  {
+                    "identifier": "OBHZ_Acceptance_Slotted_Marker",
+                    "name": "HZ_Acceptance_Slotted_Marker",
+                    "target_id_type": "OBJECT"
+                  }
+                ],
+                "fcurve_count": 3,
+                "layered": true
+              }
+            ],
+            "slotted_action_count": 1,
+            "total_fcurves": 3,
+            "scene_objects": [
+              "HZ_Acceptance_Slotted_Marker",
+              "HZ_Backdrop",
+              "HZ_Camera",
+              "HZ_CoverArt",
+              "HZ_CoverGlow",
+              "HZ_HudBackplate",
+              "HZ_MiniEQ",
+              "HZ_MiniEQ_Caps",
+              "HZ_Particles",
+              "HZ_ProgressFill",
+              "HZ_ProgressHead",
+              "HZ_RadialHalo",
+              "HZ_SpecBars_Accent",
+              "HZ_SpecLine_Electric",
+              "HZ_SpecStyle_BarCaps",
+              "HZ_SpecStyle_Bars",
+              "HZ_SpecStyle_Particles",
+              "HZ_SpecStyle_Radial",
+              "HZ_SpecWave_Back",
+              "HZ_SpecWave_Front"
+            ],
+            "scene_sha256": "baa75abdae0af7b938e2c072850d0b183666aa0fe9be1e48db8c8c8fa4491913",
+            "edit_log": ".scratch/release-acceptance-51/logs/blender-slotted-edit.log",
+            "inspect_log": ".scratch/release-acceptance-51/logs/blender-inspect-actions.log",
+            "edit_script": ".scratch/release-acceptance-51/scripts/escape_hatch_slotted_edit.py"
+          },
+          "verification": {
+            "status": {
+              "project_id": "legacy-analyzed",
+              "exists": true,
+              "scene_blend_relpath": "scene.blend",
+              "scene_blend_abspath": ".scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/scene.blend",
+              "is_custom_edited": true,
+              "use_custom_scene_for_render": true,
+              "exported_sha256": "a7ff14f5b706d4718a59a06a00ce085378a370bb3c28bf5020338597a1f2cb88",
+              "exported_at": "2026-12-26T07:32:24.309317Z",
+              "last_detected_sha256": "baa75abdae0af7b938e2c072850d0b183666aa0fe9be1e48db8c8c8fa4491913",
+              "last_detected_at": "2026-12-26T07:32:24.992538Z",
+              "message": "已检测到手工精修，工程受保护不会被 Web 参数静默覆盖"
+            },
+            "protection_export_status": 409,
+            "scene_sha256": "baa75abdae0af7b938e2c072850d0b183666aa0fe9be1e48db8c8c8fa4491913",
+            "early_preview": {
+              "path": ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.200.png",
+              "sha256": "30617cb1a374f49e82cef94f5322bb02c123640bb8eb1430a144cbb8da7d1f15",
+              "size_bytes": 255267,
+              "url": "/api/projects/legacy-analyzed/previews/frame_bc8d97375ce35934.png",
+              "cache_key": "bc8d97375ce35934",
+              "cache_hit": false
+            },
+            "late_preview": {
+              "path": ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.800.png",
+              "sha256": "09e2b269cf332ce73662a2ac413c0aa0763eb8b76cb459ab5337e02a938907dc",
+              "size_bytes": 251919,
+              "url": "/api/projects/legacy-analyzed/previews/frame_a996d7b19419a130.png",
+              "cache_key": "a996d7b19419a130",
+              "cache_hit": false
+            },
+            "early_image": {
+              "width": 640,
+              "height": 360,
+              "mean_rgb": [
+                46.75,
+                43.0,
+                51.08
+              ],
+              "std_rgb": 59.318,
+              "max_rgb": 235.0,
+              "center_mean_rgb": [
+                70.08,
+                94.74,
+                62.87
+              ],
+              "green_dominant": true,
+              "center_green_dominant": false,
+              "green_pixel_count": 10241,
+              "green_pixel_ratio": 0.044449,
+              "green_centroid_x": 0.377,
+              "green_centroid_y": 0.4992,
+              "sha256": "30617cb1a374f49e82cef94f5322bb02c123640bb8eb1430a144cbb8da7d1f15",
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/escape-hatch-early-image.json",
+                "log": ".scratch/release-acceptance-51/logs/escape-hatch-early-image.log",
+                "duration_sec": 0.101
+              }
+            },
+            "late_image": {
+              "width": 640,
+              "height": 360,
+              "mean_rgb": [
+                44.89,
+                43.06,
+                52.26
+              ],
+              "std_rgb": 58.095,
+              "max_rgb": 234.0,
+              "center_mean_rgb": [
+                72.48,
+                97.37,
+                69.0
+              ],
+              "green_dominant": true,
+              "center_green_dominant": false,
+              "green_pixel_count": 10185,
+              "green_pixel_ratio": 0.044206,
+              "green_centroid_x": 0.6206,
+              "green_centroid_y": 0.4982,
+              "sha256": "09e2b269cf332ce73662a2ac413c0aa0763eb8b76cb459ab5337e02a938907dc",
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/escape-hatch-late-image.json",
+                "log": ".scratch/release-acceptance-51/logs/escape-hatch-late-image.log",
+                "duration_sec": 0.111
+              }
+            },
+            "marker_centroid_shift": 0.2436
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/blender-slotted-edit.log",
+          ".scratch/release-acceptance-51/logs/blender-inspect-actions.log",
+          ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.200.png",
+          ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.800.png",
+          ".scratch/release-acceptance-51/probes/escape-hatch-early-image.json",
+          ".scratch/release-acceptance-51/probes/escape-hatch-late-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "visual_parity_previous_release",
+        "status": "passed",
+        "duration_sec": 1.189,
+        "metrics": {
+          "parity": {
+            "cyber-hud": {
+              "previous_release_parity": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/keyframes/previous_baseline/cyber-hud.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/visual-parity-cyber-hud.json",
+                  "log": ".scratch/release-acceptance-51/logs/visual-parity-cyber-hud.log",
+                  "duration_sec": 0.193
+                }
+              },
+              "preview_full_consistency": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/render/frames_1080p30__render-1b730d16/frame_00001.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/preview-full-consistency-cyber-hud.json",
+                  "log": ".scratch/release-acceptance-51/logs/preview-full-consistency-cyber-hud.log",
+                  "duration_sec": 0.186
+                }
+              }
+            },
+            "anime-ambient": {
+              "previous_release_parity": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/keyframes/previous_baseline/anime-ambient.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/visual-parity-anime-ambient.json",
+                  "log": ".scratch/release-acceptance-51/logs/visual-parity-anime-ambient.log",
+                  "duration_sec": 0.216
+                }
+              },
+              "preview_full_consistency": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/data/acceptance/projects/legacy-archived/render/frames_1080p30__render-86c90f52/frame_00001.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/preview-full-consistency-anime-ambient.json",
+                  "log": ".scratch/release-acceptance-51/logs/preview-full-consistency-anime-ambient.log",
+                  "duration_sec": 0.185
+                }
+              }
+            },
+            "manual-scene": {
+              "previous_release_parity": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/keyframes/previous_baseline/manual-scene.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/visual-parity-manual-scene.json",
+                  "log": ".scratch/release-acceptance-51/logs/visual-parity-manual-scene.log",
+                  "duration_sec": 0.187
+                }
+              },
+              "preview_full_consistency": {
+                "passed": true,
+                "baseline_path": ".scratch/release-acceptance-51/data/acceptance/projects/legacy-manual-scene/render/frames_1080p30__render-989e5625/frame_00001.png",
+                "candidate_path": ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+                "full_frame": {
+                  "name": "full_frame",
+                  "mean_channel_diff": 0.0,
+                  "mean_channel_diff_255": 0.0,
+                  "outlier_pixel_ratio": 0.0,
+                  "max_channel_diff": 0.0,
+                  "max_channel_diff_255": 0.0,
+                  "passed": true
+                },
+                "regions": {
+                  "title": {
+                    "name": "title",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "cover": {
+                    "name": "cover",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  },
+                  "spectrum": {
+                    "name": "spectrum",
+                    "mean_channel_diff": 0.0,
+                    "mean_channel_diff_255": 0.0,
+                    "outlier_pixel_ratio": 0.0,
+                    "max_channel_diff": 0.0,
+                    "max_channel_diff_255": 0.0,
+                    "passed": true
+                  }
+                },
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/preview-full-consistency-manual-scene.json",
+                  "log": ".scratch/release-acceptance-51/logs/preview-full-consistency-manual-scene.log",
+                  "duration_sec": 0.218
+                }
+              }
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/cyber-hud.png",
+          ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+          ".scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/render/frames_1080p30__render-1b730d16/frame_00001.png",
+          ".scratch/release-acceptance-51/probes/visual-parity-cyber-hud.json",
+          ".scratch/release-acceptance-51/probes/preview-full-consistency-cyber-hud.json",
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/anime-ambient.png",
+          ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+          ".scratch/release-acceptance-51/data/acceptance/projects/legacy-archived/render/frames_1080p30__render-86c90f52/frame_00001.png",
+          ".scratch/release-acceptance-51/probes/visual-parity-anime-ambient.json",
+          ".scratch/release-acceptance-51/probes/preview-full-consistency-anime-ambient.json",
+          ".scratch/release-acceptance-51/keyframes/previous_baseline/manual-scene.png",
+          ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+          ".scratch/release-acceptance-51/data/acceptance/projects/legacy-manual-scene/render/frames_1080p30__render-989e5625/frame_00001.png",
+          ".scratch/release-acceptance-51/probes/visual-parity-manual-scene.json",
+          ".scratch/release-acceptance-51/probes/preview-full-consistency-manual-scene.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "queue_cancel_resume_gpu",
+        "status": "passed",
+        "duration_sec": 15.807,
+        "metrics": {
+          "project_id": "release-resume-check-20261226-c150b2",
+          "generated_wav": {
+            "path": ".scratch/release-acceptance-51/data/acceptance/generated/resume-tone.wav",
+            "duration_sec": 1.0,
+            "sample_rate": 44100,
+            "channels": 2,
+            "size_bytes": 176444,
+            "sha256": "445e5eb3f77406325898e72fe0af9d51ec5469b390d46e1fcd0a89f52ebceb3b"
+          },
+          "cancelled": {
+            "cancel_response": {
+              "project_id": "release-resume-check-20261226-c150b2",
+              "render_state": {
+                "job_id": "render-443bb8b3",
+                "status": "rendering_frames",
+                "phase": "cancelling",
+                "preset": "1080p30",
+                "scene_source": "workbench",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 3,
+                "skipped_frames": 0,
+                "progress_pct": 10.6,
+                "stage_message": "正在停止渲染任务，等待子进程退出...",
+                "error": null,
+                "output_relpath": null,
+                "output_url": null,
+                "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                "resumed": false,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:37.216467Z",
+                "execution_started_at": "2026-12-26T07:32:37.220656Z",
+                "queue_wait_sec": 0.004,
+                "execution_elapsed_sec": 2.346,
+                "last_progress_at": "2026-12-26T07:32:39.501298Z",
+                "cancel_requested_at": "2026-12-26T07:32:39.561450Z",
+                "verification_summary": null,
+                "recovery_status": "none",
+                "can_resume": false,
+                "can_encode_only": false,
+                "valid_frames": 0,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": null,
+                "recoverable_jobs": [],
+                "started_at": "2026-12-26T07:32:37.216467Z",
+                "finished_at": null
+              },
+              "steps": {
+                "upload": "completed",
+                "analyze": "completed",
+                "ai_kickstart": "pending",
+                "preview": "pending",
+                "render": "running"
+              },
+              "pipeline_logs": [
+                {
+                  "timestamp": "2026-12-26T07:32:37.216811Z",
+                  "step": "render",
+                  "level": "info",
+                  "message": "已加入共享显卡队列：全片渲染 1080p30（640x360 @ 24fps，共 24 帧）"
+                }
+              ]
+            },
+            "state": {
+              "job_id": "render-443bb8b3",
+              "status": "cancelled",
+              "phase": "cancelled",
+              "preset": "1080p30",
+              "scene_source": "workbench",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 3,
+              "skipped_frames": 0,
+              "progress_pct": 10.6,
+              "stage_message": "渲染任务已取消（已落盘帧已保留，可断点续渲）",
+              "error": null,
+              "output_relpath": null,
+              "output_url": null,
+              "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+              "resumed": false,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:32:37.216467Z",
+              "execution_started_at": "2026-12-26T07:32:37.220656Z",
+              "queue_wait_sec": 0.004,
+              "execution_elapsed_sec": 2.463,
+              "last_progress_at": "2026-12-26T07:32:39.501298Z",
+              "cancel_requested_at": null,
+              "verification_summary": null,
+              "recovery_status": "resumable",
+              "can_resume": true,
+              "can_encode_only": false,
+              "valid_frames": 3,
+              "missing_frames": 21,
+              "invalid_frames": 0,
+              "resume_reason": "可续渲，已有效落盘 3/24 帧，缺 21 帧",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-443bb8b3",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 3,
+                  "missing_frames": 21,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                  "template_id": "cyber-hud",
+                  "scene_source": "workbench",
+                  "audio_filename": "Release Artist - Release Tone.wav",
+                  "audio_sha256": "445e5eb3f7740632",
+                  "matches_current_inputs": true,
+                  "can_resume": true,
+                  "can_encode_only": false,
+                  "reason": "可续渲，已有效落盘 3/24 帧，缺 21 帧",
+                  "updated_at": "2026-12-26T07:32:39.675813Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:32:37.216467Z",
+              "finished_at": "2026-12-26T07:32:39.683350Z"
+            },
+            "terminal": {
+              "job_id": "render-443bb8b3",
+              "status": "cancelled",
+              "phase": "cancelled",
+              "preset": "1080p30",
+              "scene_source": "workbench",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 3,
+              "skipped_frames": 0,
+              "progress_pct": 10.6,
+              "stage_message": "渲染任务已取消（已落盘帧已保留，可断点续渲）",
+              "error": null,
+              "output_relpath": null,
+              "output_url": null,
+              "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+              "resumed": false,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:32:37.216467Z",
+              "execution_started_at": "2026-12-26T07:32:37.220656Z",
+              "queue_wait_sec": 0.004,
+              "execution_elapsed_sec": 2.463,
+              "last_progress_at": "2026-12-26T07:32:39.501298Z",
+              "cancel_requested_at": null,
+              "verification_summary": null,
+              "recovery_status": "resumable",
+              "can_resume": true,
+              "can_encode_only": false,
+              "valid_frames": 3,
+              "missing_frames": 21,
+              "invalid_frames": 0,
+              "resume_reason": "可续渲，已有效落盘 3/24 帧，缺 21 帧",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-443bb8b3",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 3,
+                  "missing_frames": 21,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                  "template_id": "cyber-hud",
+                  "scene_source": "workbench",
+                  "audio_filename": "Release Artist - Release Tone.wav",
+                  "audio_sha256": "445e5eb3f7740632",
+                  "matches_current_inputs": true,
+                  "can_resume": true,
+                  "can_encode_only": false,
+                  "reason": "可续渲，已有效落盘 3/24 帧，缺 21 帧",
+                  "updated_at": "2026-12-26T07:32:39.675813Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:32:37.216467Z",
+              "finished_at": "2026-12-26T07:32:39.683350Z"
+            },
+            "valid_frames_before_resume": 3,
+            "delete_blocked_status": 409
+          },
+          "resumed": {
+            "render_result": {
+              "start": {
+                "project_id": "release-resume-check-20261226-c150b2",
+                "render_state": {
+                  "job_id": "render-b596f6ea",
+                  "status": "queued",
+                  "phase": "queued",
+                  "preset": "1080p30",
+                  "scene_source": "workbench",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "png_compression": 15,
+                  "total_frames": 24,
+                  "completed_frames": 0,
+                  "skipped_frames": 0,
+                  "progress_pct": 0.0,
+                  "stage_message": "排队中，等待显卡队列...",
+                  "error": null,
+                  "output_relpath": null,
+                  "output_url": null,
+                  "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                  "resumed": false,
+                  "queue_position": 1,
+                  "ahead_count": 0,
+                  "queued_at": "2026-12-26T07:32:39.829045Z",
+                  "execution_started_at": null,
+                  "queue_wait_sec": 0.004,
+                  "execution_elapsed_sec": 0.0,
+                  "last_progress_at": null,
+                  "cancel_requested_at": null,
+                  "verification_summary": null,
+                  "recovery_status": "none",
+                  "can_resume": false,
+                  "can_encode_only": false,
+                  "valid_frames": 0,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "resume_reason": null,
+                  "recoverable_jobs": [],
+                  "started_at": "2026-12-26T07:32:39.829045Z",
+                  "finished_at": null
+                },
+                "steps": {
+                  "upload": "completed",
+                  "analyze": "completed",
+                  "ai_kickstart": "pending",
+                  "preview": "pending",
+                  "render": "running"
+                },
+                "pipeline_logs": [
+                  {
+                    "timestamp": "2026-12-26T07:32:37.216811Z",
+                    "step": "render",
+                    "level": "info",
+                    "message": "已加入共享显卡队列：全片渲染 1080p30（640x360 @ 24fps，共 24 帧）"
+                  },
+                  {
+                    "timestamp": "2026-12-26T07:32:39.683659Z",
+                    "step": "render",
+                    "level": "warning",
+                    "message": "渲染任务已取消，已完成的 PNG 帧已保留用于下次断点续渲"
+                  },
+                  {
+                    "timestamp": "2026-12-26T07:32:39.829393Z",
+                    "step": "render",
+                    "level": "info",
+                    "message": "已加入共享显卡队列：全片渲染 1080p30（640x360 @ 24fps，共 24 帧）"
+                  }
+                ]
+              },
+              "final": {
+                "job_id": "render-b596f6ea",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "workbench",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 3,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/release-resume-check-20261226-c150b2/output/final_1080p30.mp4?job=render-b596f6ea",
+                "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                "resumed": true,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:39.829045Z",
+                "execution_started_at": "2026-12-26T07:32:39.833396Z",
+                "queue_wait_sec": 0.004,
+                "execution_elapsed_sec": 5.294,
+                "last_progress_at": "2026-12-26T07:32:44.752436Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-b596f6ea",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                    "template_id": "cyber-hud",
+                    "scene_source": "workbench",
+                    "audio_filename": "Release Artist - Release Tone.wav",
+                    "audio_sha256": "445e5eb3f7740632",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:45.117223Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:39.829045Z",
+                "finished_at": "2026-12-26T07:32:45.127427Z"
+              },
+              "state": {
+                "job_id": "render-b596f6ea",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "workbench",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 3,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/release-resume-check-20261226-c150b2/output/final_1080p30.mp4?job=render-b596f6ea",
+                "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                "resumed": true,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:39.829045Z",
+                "execution_started_at": "2026-12-26T07:32:39.833396Z",
+                "queue_wait_sec": 0.004,
+                "execution_elapsed_sec": 5.294,
+                "last_progress_at": "2026-12-26T07:32:44.752436Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-b596f6ea",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                    "template_id": "cyber-hud",
+                    "scene_source": "workbench",
+                    "audio_filename": "Release Artist - Release Tone.wav",
+                    "audio_sha256": "445e5eb3f7740632",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:45.117223Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:39.829045Z",
+                "finished_at": "2026-12-26T07:32:45.127427Z"
+              }
+            },
+            "state": {
+              "job_id": "render-b596f6ea",
+              "status": "completed",
+              "phase": "completed",
+              "preset": "1080p30",
+              "scene_source": "workbench",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 24,
+              "skipped_frames": 3,
+              "progress_pct": 100.0,
+              "stage_message": "全片 MP4 渲染完成",
+              "error": null,
+              "output_relpath": "output/final_1080p30.mp4",
+              "output_url": "/api/projects/release-resume-check-20261226-c150b2/output/final_1080p30.mp4?job=render-b596f6ea",
+              "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+              "resumed": true,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:32:39.829045Z",
+              "execution_started_at": "2026-12-26T07:32:39.833396Z",
+              "queue_wait_sec": 0.004,
+              "execution_elapsed_sec": 5.294,
+              "last_progress_at": "2026-12-26T07:32:44.752436Z",
+              "cancel_requested_at": null,
+              "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+              "recovery_status": "encode_ready",
+              "can_resume": false,
+              "can_encode_only": true,
+              "valid_frames": 24,
+              "missing_frames": 0,
+              "invalid_frames": 0,
+              "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-b596f6ea",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 24,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-443bb8b3",
+                  "template_id": "cyber-hud",
+                  "scene_source": "workbench",
+                  "audio_filename": "Release Artist - Release Tone.wav",
+                  "audio_sha256": "445e5eb3f7740632",
+                  "matches_current_inputs": true,
+                  "can_resume": false,
+                  "can_encode_only": true,
+                  "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                  "updated_at": "2026-12-26T07:32:45.117223Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:32:39.829045Z",
+              "finished_at": "2026-12-26T07:32:45.127427Z"
+            },
+            "download": {
+              "path": ".scratch/release-acceptance-51/media/resume/final.mp4",
+              "sha256": "65379fe1e04c67e1de3fd440f35e5e97e5b020f9a491955cb09831fddfd50e31",
+              "size_bytes": 308208,
+              "url": "/api/projects/release-resume-check-20261226-c150b2/output/final_1080p30.mp4?job=render-b596f6ea",
+              "content_type": "video/mp4"
+            },
+            "media": {
+              "metrics": {
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "duration_sec": 1.0,
+                "video_duration_sec": 1.0,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0,
+                "nb_video_frames": 24,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2
+              },
+              "installed_validation": {
+                "path": ".scratch/release-acceptance-51/media/resume/final.mp4",
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "video_duration_sec": 1.0,
+                "nb_video_frames": 24,
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0
+              },
+              "decoded": {
+                "min_luma": 19.27,
+                "max_luma": 21.39,
+                "min_frame_diff": 7.9
+              },
+              "audio_alignment": {
+                "positions": [
+                  {
+                    "time_sec": 0.5,
+                    "audio_offset_ms": 0.0,
+                    "similarity": 0.99999
+                  }
+                ],
+                "offset_limit_ms": 43.667,
+                "passed": true,
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/resume-audio-align.json",
+                  "log": ".scratch/release-acceptance-51/logs/resume-audio-align.log",
+                  "duration_sec": 0.536
+                }
+              },
+              "keyframes": [
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/resume/start.png",
+                  "time_sec": 0.1,
+                  "sha256": "674fc513a3cac33243f0ab1bc784ef0af0f456930a5942506d9a4153d561aab4",
+                  "size_bytes": 153227,
+                  "label": "start"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/resume/mid.png",
+                  "time_sec": 0.5,
+                  "sha256": "0ec7f0efebb084fb7fb9f74b7cf563d5cd63a215a61c96f1afe5724e959aa3fc",
+                  "size_bytes": 158377,
+                  "label": "mid"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/resume/end.png",
+                  "time_sec": 0.9,
+                  "sha256": "2b607815fe495d9189de7307c86e76621c92343fd338e10818ac965ae9339423",
+                  "size_bytes": 160492,
+                  "label": "end"
+                }
+              ],
+              "artifacts": [
+                ".scratch/release-acceptance-51/media/resume/ffprobe.json",
+                ".scratch/release-acceptance-51/media/resume/media_metrics.json",
+                ".scratch/release-acceptance-51/probes/resume-media-check.json",
+                ".scratch/release-acceptance-51/probes/resume-audio-align.json",
+                ".scratch/release-acceptance-51/keyframes/resume/start.png",
+                ".scratch/release-acceptance-51/keyframes/resume/mid.png",
+                ".scratch/release-acceptance-51/keyframes/resume/end.png"
+              ]
+            },
+            "mp4_path": ".scratch/release-acceptance-51/media/resume/final.mp4"
+          },
+          "edit_version_unchanged": 2,
+          "pipeline_logs": [
+            {
+              "timestamp": "2026-12-26T07:32:39.683659Z",
+              "step": "render",
+              "level": "warning",
+              "message": "渲染任务已取消，已完成的 PNG 帧已保留用于下次断点续渲"
+            },
+            {
+              "timestamp": "2026-12-26T07:32:39.829393Z",
+              "step": "render",
+              "level": "info",
+              "message": "已加入共享显卡队列：全片渲染 1080p30（640x360 @ 24fps，共 24 帧）"
+            },
+            {
+              "timestamp": "2026-12-26T07:32:44.276251Z",
+              "step": "render",
+              "level": "info",
+              "message": "帧序列渲染完成，断点续渲共跳过 3 帧已落盘帧"
+            },
+            {
+              "timestamp": "2026-12-26T07:32:44.283554Z",
+              "step": "render",
+              "level": "info",
+              "message": "开始 FFmpeg NVENC 封装（BT.709 + 原曲 AAC 音频）"
+            },
+            {
+              "timestamp": "2026-12-26T07:32:45.127721Z",
+              "step": "render",
+              "level": "info",
+              "message": "全片 MP4 导出成功：output/final_1080p30.mp4（校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709）"
+            }
+          ]
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/media/resume/ffprobe.json",
+          ".scratch/release-acceptance-51/media/resume/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/resume-media-check.json",
+          ".scratch/release-acceptance-51/probes/resume-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/resume/start.png",
+          ".scratch/release-acceptance-51/keyframes/resume/mid.png",
+          ".scratch/release-acceptance-51/keyframes/resume/end.png"
+        ],
+        "error": null
+      },
+      {
+        "name": "ai_disabled_full_flow_gpu",
+        "status": "passed",
+        "duration_sec": 9.367,
+        "metrics": {
+          "prepared": {
+            "project_id": "ai-disabled-flow-20261226-52e5e8",
+            "wav": {
+              "path": ".scratch/release-acceptance-51/data/acceptance/generated/ai-disabled-tone.wav",
+              "duration_sec": 1.0,
+              "sample_rate": 44100,
+              "channels": 2,
+              "size_bytes": 176444,
+              "sha256": "445e5eb3f77406325898e72fe0af9d51ec5469b390d46e1fcd0a89f52ebceb3b"
+            },
+            "edit_version": 3,
+            "notes_version": 2
+          },
+          "ai_disabled_guard": {
+            "config": {
+              "configured": false,
+              "base_url": "",
+              "model": "",
+              "auto_kickstart": false,
+              "timeout_sec": 30.0,
+              "has_api_key": false,
+              "api_key_masked": null
+            },
+            "tune_propose_status": "unconfigured",
+            "tune_status": "unconfigured",
+            "kickstart_ai_state": {
+              "status": "skipped",
+              "source": "deterministic_fallback",
+              "rationale": "根据曲目 BPM (129.2) 与高潮能量 (58%) 自动匹配 Cyber HUD Visualizer 确定性默认方案。",
+              "model": null,
+              "warning": "未配置自定义 LLM 接口或 API Key，已安全回退至确定性默认方案。",
+              "updated_at": "2026-12-26T07:32:46.846737Z"
+            },
+            "manual_edits_preserved": true,
+            "notes_version": 2
+          },
+          "preview_png": {
+            "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/preview_t0.500.png",
+            "sha256": "2b20b79054765f3529ad2ac75e0e752b9965b16b79392dd23fedd485b9792a8d",
+            "size_bytes": 263333,
+            "url": "/api/projects/ai-disabled-flow-20261226-52e5e8/previews/frame_37125b35d5a40721.png",
+            "cache_key": "37125b35d5a40721",
+            "cache_hit": false
+          },
+          "preview_image": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              14.35,
+              37.9,
+              33.87
+            ],
+            "std_rgb": 42.487,
+            "max_rgb": 228.0,
+            "center_mean_rgb": [
+              11.14,
+              29.82,
+              28.5
+            ],
+            "green_dominant": true,
+            "center_green_dominant": false,
+            "green_pixel_count": 20,
+            "green_pixel_ratio": 8.7e-05,
+            "green_centroid_x": 0.263,
+            "green_centroid_y": 0.5522,
+            "sha256": "2b20b79054765f3529ad2ac75e0e752b9965b16b79392dd23fedd485b9792a8d",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/ai-disabled-preview-image.json",
+              "log": ".scratch/release-acceptance-51/logs/ai-disabled-preview-image.log",
+              "duration_sec": 0.095
+            }
+          },
+          "render": {
+            "render_result": {
+              "start": {
+                "project_id": "ai-disabled-flow-20261226-52e5e8",
+                "render_state": {
+                  "job_id": "render-dbaf9079",
+                  "status": "queued",
+                  "phase": "queued",
+                  "preset": "1080p30",
+                  "scene_source": "workbench",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "png_compression": 15,
+                  "total_frames": 24,
+                  "completed_frames": 0,
+                  "skipped_frames": 0,
+                  "progress_pct": 0.0,
+                  "stage_message": "排队中，等待显卡队列...",
+                  "error": null,
+                  "output_relpath": null,
+                  "output_url": null,
+                  "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                  "resumed": false,
+                  "queue_position": 1,
+                  "ahead_count": 0,
+                  "queued_at": "2026-12-26T07:32:49.171033Z",
+                  "execution_started_at": null,
+                  "queue_wait_sec": 0.004,
+                  "execution_elapsed_sec": 0.0,
+                  "last_progress_at": null,
+                  "cancel_requested_at": null,
+                  "verification_summary": null,
+                  "recovery_status": "none",
+                  "can_resume": false,
+                  "can_encode_only": false,
+                  "valid_frames": 0,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "resume_reason": null,
+                  "recoverable_jobs": [],
+                  "started_at": "2026-12-26T07:32:49.171033Z",
+                  "finished_at": null
+                },
+                "steps": {
+                  "upload": "completed",
+                  "analyze": "completed",
+                  "ai_kickstart": "pending",
+                  "preview": "completed",
+                  "render": "running"
+                },
+                "pipeline_logs": [
+                  {
+                    "timestamp": "2026-12-26T07:32:46.846744Z",
+                    "step": "ai_kickstart",
+                    "level": "info",
+                    "message": "未配置 LLM API Key，AI 起手已降级为确定性默认配置（工作台纯手动功能 100% 可用）。"
+                  },
+                  {
+                    "timestamp": "2026-12-26T07:32:49.171385Z",
+                    "step": "render",
+                    "level": "info",
+                    "message": "已加入共享显卡队列：全片渲染 1080p30（640x360 @ 24fps，共 24 帧）"
+                  }
+                ]
+              },
+              "final": {
+                "job_id": "render-dbaf9079",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "workbench",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 0,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/ai-disabled-flow-20261226-52e5e8/output/final_1080p30.mp4?job=render-dbaf9079",
+                "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                "resumed": false,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:49.171033Z",
+                "execution_started_at": "2026-12-26T07:32:49.175369Z",
+                "queue_wait_sec": 0.004,
+                "execution_elapsed_sec": 5.541,
+                "last_progress_at": "2026-12-26T07:32:54.338343Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-dbaf9079",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                    "template_id": "cyber-hud",
+                    "scene_source": "workbench",
+                    "audio_filename": "Manual Artist - Manual Tone.wav",
+                    "audio_sha256": "445e5eb3f7740632",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:54.706920Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:49.171033Z",
+                "finished_at": "2026-12-26T07:32:54.716743Z"
+              },
+              "state": {
+                "job_id": "render-dbaf9079",
+                "status": "completed",
+                "phase": "completed",
+                "preset": "1080p30",
+                "scene_source": "workbench",
+                "width": 640,
+                "height": 360,
+                "fps": 24,
+                "png_compression": 15,
+                "total_frames": 24,
+                "completed_frames": 24,
+                "skipped_frames": 0,
+                "progress_pct": 100.0,
+                "stage_message": "全片 MP4 渲染完成",
+                "error": null,
+                "output_relpath": "output/final_1080p30.mp4",
+                "output_url": "/api/projects/ai-disabled-flow-20261226-52e5e8/output/final_1080p30.mp4?job=render-dbaf9079",
+                "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                "resumed": false,
+                "queue_position": null,
+                "ahead_count": 0,
+                "queued_at": "2026-12-26T07:32:49.171033Z",
+                "execution_started_at": "2026-12-26T07:32:49.175369Z",
+                "queue_wait_sec": 0.004,
+                "execution_elapsed_sec": 5.541,
+                "last_progress_at": "2026-12-26T07:32:54.338343Z",
+                "cancel_requested_at": null,
+                "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+                "recovery_status": "encode_ready",
+                "can_resume": false,
+                "can_encode_only": true,
+                "valid_frames": 24,
+                "missing_frames": 0,
+                "invalid_frames": 0,
+                "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                "recoverable_jobs": [
+                  {
+                    "job_id": "render-dbaf9079",
+                    "preset": "1080p30",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 24,
+                    "total_frames": 24,
+                    "valid_frames": 24,
+                    "missing_frames": 0,
+                    "invalid_frames": 0,
+                    "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                    "template_id": "cyber-hud",
+                    "scene_source": "workbench",
+                    "audio_filename": "Manual Artist - Manual Tone.wav",
+                    "audio_sha256": "445e5eb3f7740632",
+                    "matches_current_inputs": true,
+                    "can_resume": false,
+                    "can_encode_only": true,
+                    "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                    "updated_at": "2026-12-26T07:32:54.706920Z"
+                  }
+                ],
+                "started_at": "2026-12-26T07:32:49.171033Z",
+                "finished_at": "2026-12-26T07:32:54.716743Z"
+              }
+            },
+            "state": {
+              "job_id": "render-dbaf9079",
+              "status": "completed",
+              "phase": "completed",
+              "preset": "1080p30",
+              "scene_source": "workbench",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 24,
+              "skipped_frames": 0,
+              "progress_pct": 100.0,
+              "stage_message": "全片 MP4 渲染完成",
+              "error": null,
+              "output_relpath": "output/final_1080p30.mp4",
+              "output_url": "/api/projects/ai-disabled-flow-20261226-52e5e8/output/final_1080p30.mp4?job=render-dbaf9079",
+              "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+              "resumed": false,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:32:49.171033Z",
+              "execution_started_at": "2026-12-26T07:32:49.175369Z",
+              "queue_wait_sec": 0.004,
+              "execution_elapsed_sec": 5.541,
+              "last_progress_at": "2026-12-26T07:32:54.338343Z",
+              "cancel_requested_at": null,
+              "verification_summary": "校验通过：640x360 @ 24fps，24 帧，时长 1.00s，h264/aac BT.709",
+              "recovery_status": "encode_ready",
+              "can_resume": false,
+              "can_encode_only": true,
+              "valid_frames": 24,
+              "missing_frames": 0,
+              "invalid_frames": 0,
+              "resume_reason": "帧已齐全（24/24 帧），可直接仅重编码",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-dbaf9079",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 24,
+                  "missing_frames": 0,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-dbaf9079",
+                  "template_id": "cyber-hud",
+                  "scene_source": "workbench",
+                  "audio_filename": "Manual Artist - Manual Tone.wav",
+                  "audio_sha256": "445e5eb3f7740632",
+                  "matches_current_inputs": true,
+                  "can_resume": false,
+                  "can_encode_only": true,
+                  "reason": "帧已齐全（24/24 帧），可直接仅重编码",
+                  "updated_at": "2026-12-26T07:32:54.706920Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:32:49.171033Z",
+              "finished_at": "2026-12-26T07:32:54.716743Z"
+            },
+            "download": {
+              "path": ".scratch/release-acceptance-51/media/ai-disabled/final.mp4",
+              "sha256": "14e17aba7abd2cda7d2b3af112d3265a0bee4a05484597a79b2346cd25db4797",
+              "size_bytes": 298811,
+              "url": "/api/projects/ai-disabled-flow-20261226-52e5e8/output/final_1080p30.mp4?job=render-dbaf9079",
+              "content_type": "video/mp4"
+            },
+            "media": {
+              "metrics": {
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "duration_sec": 1.0,
+                "video_duration_sec": 1.0,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0,
+                "nb_video_frames": 24,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2
+              },
+              "installed_validation": {
+                "path": ".scratch/release-acceptance-51/media/ai-disabled/final.mp4",
+                "width": 640,
+                "height": 360,
+                "fps": 24.0,
+                "video_codec": "h264",
+                "pixel_format": "yuv420p",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+                "color_range": "tv",
+                "video_duration_sec": 1.0,
+                "nb_video_frames": 24,
+                "audio_codec": "aac",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2,
+                "audio_duration_sec": 1.0,
+                "av_sync_delta_sec": 0.0
+              },
+              "decoded": {
+                "min_luma": 25.97,
+                "max_luma": 29.64,
+                "min_frame_diff": 9.34
+              },
+              "audio_alignment": {
+                "positions": [
+                  {
+                    "time_sec": 0.5,
+                    "audio_offset_ms": 0.0,
+                    "similarity": 0.99999
+                  }
+                ],
+                "offset_limit_ms": 43.667,
+                "passed": true,
+                "evidence": {
+                  "output": ".scratch/release-acceptance-51/probes/ai-disabled-audio-align.json",
+                  "log": ".scratch/release-acceptance-51/logs/ai-disabled-audio-align.log",
+                  "duration_sec": 0.555
+                }
+              },
+              "keyframes": [
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/start.png",
+                  "time_sec": 0.1,
+                  "sha256": "6492ca0b12f24399308e1a607b08d88b372f51d393adc6aa1e341744d98940eb",
+                  "size_bytes": 172158,
+                  "label": "start"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/mid.png",
+                  "time_sec": 0.5,
+                  "sha256": "f4fc0fa45bef491776f21d4a4aff6324096def26d53a95bff3d65a0975adaf5b",
+                  "size_bytes": 175418,
+                  "label": "mid"
+                },
+                {
+                  "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/end.png",
+                  "time_sec": 0.9,
+                  "sha256": "928c618b56404424eb0a3ef04a1eac0b6e57c6dd7acf809f2840c32919b2a171",
+                  "size_bytes": 182442,
+                  "label": "end"
+                }
+              ],
+              "artifacts": [
+                ".scratch/release-acceptance-51/media/ai-disabled/ffprobe.json",
+                ".scratch/release-acceptance-51/media/ai-disabled/media_metrics.json",
+                ".scratch/release-acceptance-51/probes/ai-disabled-media-check.json",
+                ".scratch/release-acceptance-51/probes/ai-disabled-audio-align.json",
+                ".scratch/release-acceptance-51/keyframes/ai-disabled/start.png",
+                ".scratch/release-acceptance-51/keyframes/ai-disabled/mid.png",
+                ".scratch/release-acceptance-51/keyframes/ai-disabled/end.png"
+              ]
+            },
+            "mp4_path": ".scratch/release-acceptance-51/media/ai-disabled/final.mp4"
+          },
+          "final_notes_sha256": "8d0924bb771049b61863d8ea11ee14b3898923aa60c7d110c03fbc32b6088847"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/media/ai-disabled/ffprobe.json",
+          ".scratch/release-acceptance-51/media/ai-disabled/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/ai-disabled-media-check.json",
+          ".scratch/release-acceptance-51/probes/ai-disabled-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/ai-disabled/start.png",
+          ".scratch/release-acceptance-51/keyframes/ai-disabled/mid.png",
+          ".scratch/release-acceptance-51/keyframes/ai-disabled/end.png",
+          ".scratch/release-acceptance-51/keyframes/ai-disabled/preview_t0.500.png",
+          ".scratch/release-acceptance-51/probes/ai-disabled-preview-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "legacy_cli_preview_gpu",
+        "status": "passed",
+        "duration_sec": 10.826,
+        "metrics": {
+          "cli_output": {
+            "output_dir": ".scratch/release-acceptance-51/gpu/cli-preview",
+            "audio_features_json": ".scratch/release-acceptance-51/gpu/cli-preview/audio_features.json",
+            "scene_blend": ".scratch/release-acceptance-51/gpu/cli-preview/scene.blend",
+            "preview_frame_png": ".scratch/release-acceptance-51/gpu/cli-preview/preview_frame.png",
+            "preview_mp4": ".scratch/release-acceptance-51/gpu/cli-preview/preview.mp4",
+            "gpu": {
+              "blender_path": "/home/huy/.local/opt/blender-5.1.2-linux-x64/blender",
+              "blender_version": "5.1.2",
+              "gpu_backend": "OPENGL",
+              "gpu_renderer": "NVIDIA GeForce RTX 4060 Laptop GPU/PCIe/SSE2",
+              "gpu_vendor": "NVIDIA Corporation",
+              "is_nvidia_discrete": true,
+              "is_software_fallback": false
+            },
+            "media": {
+              "path": ".scratch/release-acceptance-51/gpu/cli-preview/preview.mp4",
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "video_duration_sec": 1.0,
+              "nb_video_frames": 24,
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0
+            },
+            "climax_start_sec": 0.0,
+            "climax_end_sec": 1.0,
+            "bpm": 143.55,
+            "timings_sec": {
+              "audio_analysis": 3.089,
+              "hud_generation": 1.192,
+              "single_frame_render": 1.041,
+              "clip_frames_render": 2.784,
+              "nvenc_encode_and_verify": 0.747,
+              "total": 8.853
+            }
+          },
+          "media": {
+            "metrics": {
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "duration_sec": 1.0,
+              "video_duration_sec": 1.0,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0,
+              "nb_video_frames": 24,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2
+            },
+            "installed_validation": {
+              "path": ".scratch/release-acceptance-51/gpu/cli-preview/preview.mp4",
+              "width": 640,
+              "height": 360,
+              "fps": 24.0,
+              "video_codec": "h264",
+              "pixel_format": "yuv420p",
+              "color_space": "bt709",
+              "color_primaries": "bt709",
+              "color_transfer": "bt709",
+              "color_range": "tv",
+              "video_duration_sec": 1.0,
+              "nb_video_frames": 24,
+              "audio_codec": "aac",
+              "audio_sample_rate": 48000,
+              "audio_channels": 2,
+              "audio_duration_sec": 1.0,
+              "av_sync_delta_sec": 0.0
+            },
+            "decoded": {
+              "min_luma": 18.36,
+              "max_luma": 19.11,
+              "min_frame_diff": 3.81
+            },
+            "audio_alignment": {
+              "positions": [
+                {
+                  "time_sec": 0.5,
+                  "audio_offset_ms": 0.0,
+                  "similarity": 1.0
+                }
+              ],
+              "offset_limit_ms": 43.667,
+              "passed": true,
+              "evidence": {
+                "output": ".scratch/release-acceptance-51/probes/cli-preview-audio-align.json",
+                "log": ".scratch/release-acceptance-51/logs/cli-preview-audio-align.log",
+                "duration_sec": 0.534
+              }
+            },
+            "keyframes": [
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cli-preview/start.png",
+                "time_sec": 0.1,
+                "sha256": "470e41e1ec7e6923ee49ac011c8a0e9992baf6a4e6cb8d995823e93d68dcc8d0",
+                "size_bytes": 147646,
+                "label": "start"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cli-preview/mid.png",
+                "time_sec": 0.5,
+                "sha256": "934a6477f9a5765f58760d2dc7ec1cd8157dcf884fb50a9a7f11162ed32ef4a4",
+                "size_bytes": 153099,
+                "label": "mid"
+              },
+              {
+                "path": ".scratch/release-acceptance-51/keyframes/cli-preview/end.png",
+                "time_sec": 0.9,
+                "sha256": "33084e6d235535118a6e162f73c08a99935f8c9d99291d1a27331be6968082a5",
+                "size_bytes": 158348,
+                "label": "end"
+              }
+            ],
+            "artifacts": [
+              ".scratch/release-acceptance-51/media/cli-preview/ffprobe.json",
+              ".scratch/release-acceptance-51/media/cli-preview/media_metrics.json",
+              ".scratch/release-acceptance-51/probes/cli-preview-media-check.json",
+              ".scratch/release-acceptance-51/probes/cli-preview-audio-align.json",
+              ".scratch/release-acceptance-51/keyframes/cli-preview/start.png",
+              ".scratch/release-acceptance-51/keyframes/cli-preview/mid.png",
+              ".scratch/release-acceptance-51/keyframes/cli-preview/end.png"
+            ]
+          },
+          "preview_frame_image": {
+            "width": 640,
+            "height": 360,
+            "mean_rgb": [
+              40.19,
+              15.7,
+              18.36
+            ],
+            "std_rgb": 42.916,
+            "max_rgb": 240.0,
+            "center_mean_rgb": [
+              33.67,
+              11.55,
+              15.04
+            ],
+            "green_dominant": false,
+            "center_green_dominant": false,
+            "green_pixel_count": 0,
+            "green_pixel_ratio": 0.0,
+            "green_centroid_x": null,
+            "green_centroid_y": null,
+            "sha256": "9a87e3cf0dfc5d05151caf92d851776feb9db6dbc278424a4b3451ad538f2a19",
+            "evidence": {
+              "output": ".scratch/release-acceptance-51/probes/cli-preview-frame-image.json",
+              "log": ".scratch/release-acceptance-51/logs/cli-preview-frame-image.log",
+              "duration_sec": 0.121
+            }
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/cli-preview.log",
+          ".scratch/release-acceptance-51/gpu/cli-preview/preview_frame.png",
+          ".scratch/release-acceptance-51/gpu/cli-preview/preview.mp4",
+          ".scratch/release-acceptance-51/media/cli-preview/ffprobe.json",
+          ".scratch/release-acceptance-51/media/cli-preview/media_metrics.json",
+          ".scratch/release-acceptance-51/probes/cli-preview-media-check.json",
+          ".scratch/release-acceptance-51/probes/cli-preview-audio-align.json",
+          ".scratch/release-acceptance-51/keyframes/cli-preview/start.png",
+          ".scratch/release-acceptance-51/keyframes/cli-preview/mid.png",
+          ".scratch/release-acceptance-51/keyframes/cli-preview/end.png",
+          ".scratch/release-acceptance-51/probes/cli-preview-frame-image.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "source_fixtures_unchanged",
+        "status": "passed",
+        "duration_sec": 0.004,
+        "metrics": {
+          "baseline_commit": "329f6f32cc69a429accc8a84f4cc726de850f3c6",
+          "project_ids": [
+            "legacy-draft-minimal",
+            "legacy-analyzed",
+            "legacy-archived",
+            "legacy-manual-scene",
+            "legacy-partial-render"
+          ],
+          "manifest_sha256": "be2977de3d0be8d1de9221de03f7e2b0f936d0eb49f1b9352d5c9209948f2625"
+        },
+        "artifacts": [
+          "tests/fixtures/legacy/MANIFEST.json"
+        ],
+        "error": null
+      },
+      {
+        "name": "acceptance_server_shutdown",
+        "status": "passed",
+        "duration_sec": 0.0,
+        "metrics": {
+          "returncode": -15,
+          "log": ".scratch/release-acceptance-51/logs/acceptance-server.log"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/acceptance-server.log"
+        ],
+        "error": null
+      }
+    ],
+    "summary": {
+      "total": 20,
+      "passed": 20,
+      "failed": 0
+    }
+  },
+  "rollback_drill": {
+    "verdict": "passed",
+    "checks": [
+      {
+        "name": "rollback_prepare_legacy_copies",
+        "status": "passed",
+        "duration_sec": 0.014,
+        "metrics": {
+          "root": ".scratch/release-acceptance-51/data/acceptance/rollback",
+          "project_ids": [
+            "legacy-draft-minimal",
+            "legacy-analyzed",
+            "legacy-archived",
+            "legacy-manual-scene",
+            "legacy-partial-render"
+          ],
+          "source_manifest_sha256": "be2977de3d0be8d1de9221de03f7e2b0f936d0eb49f1b9352d5c9209948f2625"
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/data/acceptance/rollback/projects"
+        ],
+        "error": null
+      },
+      {
+        "name": "rollback_new_release_apply_edits_stop_queue",
+        "status": "passed",
+        "duration_sec": 2.429,
+        "metrics": {
+          "health": {
+            "status": "ok"
+          },
+          "edits": {
+            "project_ids_checked": [
+              "legacy-analyzed",
+              "legacy-draft-minimal",
+              "legacy-archived"
+            ],
+            "expected": {
+              "legacy-analyzed": {
+                "edits": [
+                  {
+                    "path": "name",
+                    "value": "Rollback Edited Analyzed"
+                  },
+                  {
+                    "path": "track.title",
+                    "value": "Rollback Keep Title"
+                  },
+                  {
+                    "path": "track.artist",
+                    "value": "Rollback Artist"
+                  },
+                  {
+                    "path": "track.genre",
+                    "value": "Synthwave"
+                  },
+                  {
+                    "path": "visual_components.spectrum.style",
+                    "value": "bars"
+                  },
+                  {
+                    "path": "visual_components.spectrum.primary_color",
+                    "value": "#22DDAA"
+                  },
+                  {
+                    "path": "visual_components.text_overlay.title",
+                    "value": "Rollback Keep Title"
+                  }
+                ],
+                "notes": "# Rollback Notes\nKeep this user edit after rollback.\n"
+              },
+              "legacy-draft-minimal": {
+                "edits": [
+                  {
+                    "path": "name",
+                    "value": "Rollback Edited Draft"
+                  }
+                ],
+                "notes": ""
+              },
+              "legacy-archived": {
+                "edits": [
+                  {
+                    "path": "name",
+                    "value": "Rollback Edited Archived"
+                  },
+                  {
+                    "path": "archived",
+                    "value": true
+                  }
+                ],
+                "notes": "# Legacy fixture notes\n\nSynthetic sanitized note for reopening and comparison checks.\n"
+              }
+            },
+            "versions": {
+              "legacy-analyzed": 2,
+              "legacy-draft-minimal": 2,
+              "legacy-archived": 2
+            }
+          },
+          "queue_stop": {
+            "active_job_id": "render-96ed007d",
+            "cancel_state": {
+              "job_id": "render-96ed007d",
+              "status": "cancelled",
+              "phase": "cancelled",
+              "preset": "1080p30",
+              "scene_source": "workbench",
+              "width": 640,
+              "height": 360,
+              "fps": 24,
+              "png_compression": 15,
+              "total_frames": 24,
+              "completed_frames": 1,
+              "skipped_frames": 0,
+              "progress_pct": 3.5,
+              "stage_message": "渲染任务已取消（已落盘帧已保留，可断点续渲）",
+              "error": null,
+              "output_relpath": null,
+              "output_url": null,
+              "frames_dir_relpath": "render/frames_1080p30__render-96ed007d",
+              "resumed": false,
+              "queue_position": null,
+              "ahead_count": 0,
+              "queued_at": "2026-12-26T07:33:07.865126Z",
+              "execution_started_at": "2026-12-26T07:33:07.869411Z",
+              "queue_wait_sec": 0.004,
+              "execution_elapsed_sec": 1.353,
+              "last_progress_at": "2026-12-26T07:33:08.999857Z",
+              "cancel_requested_at": null,
+              "verification_summary": null,
+              "recovery_status": "resumable",
+              "can_resume": true,
+              "can_encode_only": false,
+              "valid_frames": 1,
+              "missing_frames": 23,
+              "invalid_frames": 0,
+              "resume_reason": "可续渲，已有效落盘 1/24 帧，缺 23 帧",
+              "recoverable_jobs": [
+                {
+                  "job_id": "render-96ed007d",
+                  "preset": "1080p30",
+                  "width": 640,
+                  "height": 360,
+                  "fps": 24,
+                  "total_frames": 24,
+                  "valid_frames": 1,
+                  "missing_frames": 23,
+                  "invalid_frames": 0,
+                  "frames_dir_relpath": "render/frames_1080p30__render-96ed007d",
+                  "template_id": "cyber-hud",
+                  "scene_source": "workbench",
+                  "audio_filename": "Synthetic Signal - Fixture Test Tone.wav",
+                  "audio_sha256": "e5df5fd63f28ed74",
+                  "matches_current_inputs": true,
+                  "can_resume": true,
+                  "can_encode_only": false,
+                  "reason": "可续渲，已有效落盘 1/24 帧，缺 23 帧",
+                  "updated_at": "2026-12-26T07:33:09.215189Z"
+                }
+              ],
+              "started_at": "2026-12-26T07:33:07.865126Z",
+              "finished_at": "2026-12-26T07:33:09.222624Z"
+            },
+            "delete_blocked_status": 409,
+            "stopped_cleanly": true
+          },
+          "server_exit": {
+            "returncode": -15,
+            "log": ".scratch/release-acceptance-51/logs/rollback-new-server.log"
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/data/acceptance/rollback/projects",
+          ".scratch/release-acceptance-51/logs/rollback-new-server.log"
+        ],
+        "error": null
+      },
+      {
+        "name": "rollback_previous_release_boot_read_preserve_edits",
+        "status": "passed",
+        "duration_sec": 0.674,
+        "metrics": {
+          "readback": {
+            "health": {
+              "status": "ok"
+            },
+            "projects_read": {
+              "legacy-analyzed": {
+                "name": "Rollback Edited Analyzed",
+                "edit_version": null,
+                "notes_sha256": "80f1c74265a1bb6ffae30bbb803905140a0215fee051ed524fd0190ab7bcdba0"
+              },
+              "legacy-draft-minimal": {
+                "name": "Rollback Edited Draft",
+                "edit_version": null,
+                "notes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              "legacy-archived": {
+                "name": "Rollback Edited Archived",
+                "edit_version": null,
+                "notes_sha256": "67ff7204a9a9b87aa8cc6d556f244c9bf5ce255ef964e1997902ebb3b2bd4e6f"
+              }
+            },
+            "legacy_audio_bytes": 176444,
+            "features_frames": 30,
+            "manual_scene_protected": true
+          },
+          "old_save": {
+            "old_saved_name": "Rollback Previous Save",
+            "preserved_after_old_save": true,
+            "notes_sha256": "80f1c74265a1bb6ffae30bbb803905140a0215fee051ed524fd0190ab7bcdba0"
+          },
+          "server_exit": {
+            "returncode": -15,
+            "log": ".scratch/release-acceptance-51/logs/rollback-previous-server.log"
+          }
+        },
+        "artifacts": [
+          ".scratch/release-acceptance-51/logs/rollback-previous-server.log"
+        ],
+        "error": null
+      }
+    ],
+    "summary": {
+      "total": 3,
+      "passed": 3,
+      "failed": 0
+    },
+    "gate": "release_blocking"
+  },
+  "error": null,
+  "release": {
+    "new": {
+      "revision": {
+        "sha": "fc9b8228d352b488ea0e75f914e5ad2dc50543a3",
+        "short": "fc9b822",
+        "resolved_sha": "fc9b8228d352b488ea0e75f914e5ad2dc50543a3",
+        "short_sha": "fc9b822",
+        "subject": "Record clean-env provenance and GPU artifacts in acceptance report (#51)",
+        "committed_at": "2026-12-26T15:31:29+08:00",
+        "input": "HEAD"
+      },
+      "version": "0.1.0",
+      "package_dir": ".scratch/release-acceptance-51/packages/new",
+      "manifest": {
+        "path": ".scratch/release-acceptance-51/packages/new/release-manifest.json",
+        "exists": true,
+        "size_bytes": 6171,
+        "sha256": "84230a5ab7bf5b0ab2c91eb78d9b27186ef50114e798867795c155742c6e908b"
+      },
+      "wheel": {
+        "filename": "hzloom-0.1.0-py3-none-any.whl",
+        "relpath": "dist/hzloom-0.1.0-py3-none-any.whl",
+        "sha256": "8b2a66118b009a640abc79bf04be537c96644805de6a58580e7da374ee114468",
+        "size_bytes": 216272,
+        "entries": [
+          "hzloom/__init__.py",
+          "hzloom/ai_agent.py",
+          "hzloom/ai_proposals.py",
+          "hzloom/ai_undo.py",
+          "hzloom/ai_workflows.py",
+          "hzloom/api.py",
+          "hzloom/api_ai.py",
+          "hzloom/api_errors.py",
+          "hzloom/api_preview_jobs.py",
+          "hzloom/asset_leases.py",
+          "hzloom/asset_publishing.py",
+          "hzloom/atomic_io.py",
+          "hzloom/audio.py",
+          "hzloom/blender_driver.py",
+          "hzloom/blender_env.py",
+          "hzloom/blender_render_runner.py",
+          "hzloom/cache_cleanup.py",
+          "hzloom/cli.py",
+          "hzloom/escape_hatch_queue.py",
+          "hzloom/escape_hatch_service.py",
+          "hzloom/ffmpeg_encoder.py",
+          "hzloom/gpu_queue.py",
+          "hzloom/llm_gateway.py",
+          "hzloom/llm_settings.py",
+          "hzloom/media_assets.py",
+          "hzloom/media_streaming.py",
+          "hzloom/models.py",
+          "hzloom/output_verification.py",
+          "hzloom/overlay.py",
+          "hzloom/overlay_artistic_text.py",
+          "hzloom/overlay_artwork.py",
+          "hzloom/overlay_hud_badges.py",
+          "hzloom/overlay_hud_card.py",
+          "hzloom/overlay_typography.py",
+          "hzloom/pipeline.py",
+          "hzloom/preview_cache.py",
+          "hzloom/preview_jobs.py",
+          "hzloom/preview_models.py",
+          "hzloom/preview_planning.py",
+          "hzloom/preview_service.py",
+          "hzloom/process_control.py",
+          "hzloom/project_deletion.py",
+          "hzloom/project_errors.py",
+          "hzloom/project_models.py",
+          "hzloom/project_mutations.py",
+          "hzloom/project_occupancy.py",
+          "hzloom/project_service.py",
+          "hzloom/project_store.py",
+          "hzloom/project_store_contract.py",
+          "hzloom/published_artifacts.py",
+          "hzloom/render_artifacts.py",
+          "hzloom/render_inspection.py",
+          "hzloom/render_manifest.py",
+          "hzloom/render_models.py",
+          "hzloom/render_queue_runner.py",
+          "hzloom/render_recovery.py",
+          "hzloom/render_resume.py",
+          "hzloom/render_service.py",
+          "hzloom/render_speedup_policy.py",
+          "hzloom/render_state_store.py",
+          "hzloom/renderer.py",
+          "hzloom/scene_source.py",
+          "hzloom/template_registry.py",
+          "hzloom/template_scene_contract.py",
+          "hzloom/timeline_mapping.py",
+          "hzloom/visual_components.py",
+          "hzloom/visual_diff.py"
+        ]
+      },
+      "archive": {
+        "path": ".scratch/release-acceptance-51/archives/hzloom-new-fc9b822.tar.gz",
+        "sha256": "fd09513ea2b14f85583054895f0938fb7044aec34ece4b50c7293be02f2ce737",
+        "size_bytes": 723475,
+        "file_count": 17
+      },
+      "frontend_checks": {
+        "ran": true,
+        "passed": true,
+        "log": ".scratch/release-acceptance-51/logs/new-npm-test.log"
+      }
+    },
+    "previous": {
+      "revision": {
+        "sha": "0aef9fee10a42b50ffd81e5aea9a60b3302db834",
+        "short": "0aef9fe",
+        "resolved_sha": "0aef9fee10a42b50ffd81e5aea9a60b3302db834",
+        "short_sha": "0aef9fe",
+        "subject": "Preserve export measurements and harden benchmark reruns",
+        "committed_at": "2026-12-24T13:31:47+08:00",
+        "input": "0aef9fe"
+      },
+      "version": "0.1.0",
+      "package_dir": ".scratch/release-acceptance-51/packages/previous",
+      "manifest": {
+        "path": ".scratch/release-acceptance-51/packages/previous/release-manifest.json",
+        "exists": true,
+        "size_bytes": 3807,
+        "sha256": "3ade8f5ddb10199daeb075d5dfbd5e6d60b85482f067460114608a246d27dce0"
+      },
+      "wheel": {
+        "filename": "hzloom-0.1.0-py3-none-any.whl",
+        "relpath": "dist/hzloom-0.1.0-py3-none-any.whl",
+        "sha256": "b39190ddb5ff8afeb599cdcf6bf4b96e4628c6092aec9a049c49da9da7825359",
+        "size_bytes": 115908,
+        "entries": [
+          "hzloom/__init__.py",
+          "hzloom/ai_agent.py",
+          "hzloom/api.py",
+          "hzloom/audio.py",
+          "hzloom/blender_driver.py",
+          "hzloom/blender_env.py",
+          "hzloom/cli.py",
+          "hzloom/escape_hatch_service.py",
+          "hzloom/ffmpeg_encoder.py",
+          "hzloom/hud.py",
+          "hzloom/llm_gateway.py",
+          "hzloom/llm_settings.py",
+          "hzloom/media_assets.py",
+          "hzloom/models.py",
+          "hzloom/overlay.py",
+          "hzloom/pipeline.py",
+          "hzloom/preview_service.py",
+          "hzloom/project_models.py",
+          "hzloom/project_service.py",
+          "hzloom/project_store.py",
+          "hzloom/render_service.py",
+          "hzloom/renderer.py",
+          "hzloom/template_registry.py",
+          "hzloom/visual_components.py"
+        ]
+      },
+      "archive": {
+        "path": ".scratch/release-acceptance-51/archives/hzloom-previous-0aef9fe.tar.gz",
+        "sha256": "cb89713a7c78d333855c95bfdc17b733c4fa29de207472c0fcdd58586b584313",
+        "size_bytes": 507972,
+        "file_count": 13
+      },
+      "frontend_checks": {
+        "ran": false
+      }
+    }
+  },
+  "artifacts": {
+    "root": ".scratch/release-acceptance-51",
+    "keyframes": [
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/end.png",
+        "exists": true,
+        "size_bytes": 182442,
+        "sha256": "928c618b56404424eb0a3ef04a1eac0b6e57c6dd7acf809f2840c32919b2a171"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/mid.png",
+        "exists": true,
+        "size_bytes": 175418,
+        "sha256": "f4fc0fa45bef491776f21d4a4aff6324096def26d53a95bff3d65a0975adaf5b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/preview_t0.500.png",
+        "exists": true,
+        "size_bytes": 263333,
+        "sha256": "2b20b79054765f3529ad2ac75e0e752b9965b16b79392dd23fedd485b9792a8d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/ai-disabled/start.png",
+        "exists": true,
+        "size_bytes": 172158,
+        "sha256": "6492ca0b12f24399308e1a607b08d88b372f51d393adc6aa1e341744d98940eb"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/end.png",
+        "exists": true,
+        "size_bytes": 124555,
+        "sha256": "c84f9be3b45ce9f3862fd75615f9a8017ffba87176417dc430aead3b5b35846e"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/mid.png",
+        "exists": true,
+        "size_bytes": 138957,
+        "sha256": "9974bd1efc28d31cf70066081e605c0a9305750cb7cba2e84b594a952d52ca4a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/preview_t0.000.png",
+        "exists": true,
+        "size_bytes": 240937,
+        "sha256": "76d01d32056fcdf160e8db22ba724fd9827577fab985902260070d6f78599753"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/anime-ambient/start.png",
+        "exists": true,
+        "size_bytes": 135276,
+        "sha256": "430792ebabffaa99f0ade33fbb9b79b5db80bf76e4b18aefa2a697c8176ce121"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cli-preview/end.png",
+        "exists": true,
+        "size_bytes": 158348,
+        "sha256": "33084e6d235535118a6e162f73c08a99935f8c9d99291d1a27331be6968082a5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cli-preview/mid.png",
+        "exists": true,
+        "size_bytes": 153099,
+        "sha256": "934a6477f9a5765f58760d2dc7ec1cd8157dcf884fb50a9a7f11162ed32ef4a4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cli-preview/start.png",
+        "exists": true,
+        "size_bytes": 147646,
+        "sha256": "470e41e1ec7e6923ee49ac011c8a0e9992baf6a4e6cb8d995823e93d68dcc8d0"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/end.png",
+        "exists": true,
+        "size_bytes": 150547,
+        "sha256": "d0087737c6575702fa01c525b2fa3ca80f1d76ae07e2d27e693394d6f5860ac4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/mid.png",
+        "exists": true,
+        "size_bytes": 149613,
+        "sha256": "965b3e2df9c09ddd8abb299c2a0fef4c02f36b8b1ecf88944d4753981f1eb0c0"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/preview_t0.000.png",
+        "exists": true,
+        "size_bytes": 259435,
+        "sha256": "57ad383819bb7ddbd2835ca8c0db6aac66eb8140873f4db5026c1bf0fcbdfe4b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/cyber-hud/start.png",
+        "exists": true,
+        "size_bytes": 147373,
+        "sha256": "617ae654f0aa8d5366130557d81580010b1b1398f2a84aa1d85d0f73023bef6a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.200.png",
+        "exists": true,
+        "size_bytes": 255267,
+        "sha256": "30617cb1a374f49e82cef94f5322bb02c123640bb8eb1430a144cbb8da7d1f15"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/escape-hatch/slotted_t0.800.png",
+        "exists": true,
+        "size_bytes": 251919,
+        "sha256": "09e2b269cf332ce73662a2ac413c0aa0763eb8b76cb459ab5337e02a938907dc"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/manual-scene/end.png",
+        "exists": true,
+        "size_bytes": 119329,
+        "sha256": "1d121cb5fe2979af7768bc8b7dc47ccb3e345241ebf2b2019c794b72904e55cb"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/manual-scene/mid.png",
+        "exists": true,
+        "size_bytes": 117890,
+        "sha256": "9cc0919c42047fc7007b052842aa0086ca73d044fb4c9322ff64c10c13b59f23"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/manual-scene/preview_t0.000.png",
+        "exists": true,
+        "size_bytes": 236979,
+        "sha256": "9cd0e1376cac9cfbd2ac10ed16d4a97343c61f33ec5e4e642d267158e8a895f4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/manual-scene/start.png",
+        "exists": true,
+        "size_bytes": 122074,
+        "sha256": "649019067eb47e722a00ab137b31c24e520f4bbd2cb39b827687e04f5a626def"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/anime-ambient.png",
+        "exists": true,
+        "size_bytes": 240942,
+        "sha256": "298f33bfe8420d1d3a8a64cd4cf5617cf7203090d085fd2a3d5ce73940edfe18"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/cyber-hud.png",
+        "exists": true,
+        "size_bytes": 259440,
+        "sha256": "7fd8e847749046a8cd92928edfe4023ad8a88f3e0898c43e24feb55af4cc3b53"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/previous_baseline/manual-scene.png",
+        "exists": true,
+        "size_bytes": 236997,
+        "sha256": "2153825b8e7c5ecb7ae38caad6758e2f781958b42b31c0a2110922953a94e8c1"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/reference_media/hand-edited-mid.png",
+        "exists": true,
+        "size_bytes": 138107,
+        "sha256": "d5cc3ed72838a9509e6cb245b229d3d503fff5da372cf001208763133047da2a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/resume/end.png",
+        "exists": true,
+        "size_bytes": 160492,
+        "sha256": "2b607815fe495d9189de7307c86e76621c92343fd338e10818ac965ae9339423"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/resume/mid.png",
+        "exists": true,
+        "size_bytes": 158377,
+        "sha256": "0ec7f0efebb084fb7fb9f74b7cf563d5cd63a215a61c96f1afe5724e959aa3fc"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/keyframes/resume/start.png",
+        "exists": true,
+        "size_bytes": 153227,
+        "sha256": "674fc513a3cac33243f0ab1bc784ef0af0f456930a5942506d9a4153d561aab4"
+      }
+    ],
+    "media": [
+      {
+        "path": ".scratch/release-acceptance-51/media/ai-disabled/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3767,
+        "sha256": "e3a418bbbaaf0f1566efcba98e275e7c5dfb39895b65a1818de343045d9bdb93"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/ai-disabled/final.mp4",
+        "exists": true,
+        "size_bytes": 298811,
+        "sha256": "14e17aba7abd2cda7d2b3af112d3265a0bee4a05484597a79b2346cd25db4797"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/ai-disabled/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/anime-ambient/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3769,
+        "sha256": "677566a0230d87c1d3f3340a7d231b5bf9cad526f0c3fa15142c7c6aa21430ef"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/anime-ambient/final.mp4",
+        "exists": true,
+        "size_bytes": 290642,
+        "sha256": "f394121a1a37a9149050218a3be169e2f38d81d36401f1e6805541c36f1d2e97"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/anime-ambient/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/cli-preview/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3767,
+        "sha256": "b06ad180a2ed67378ad2d839d5e116c567454f313299abe88b2675ef549339bc"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/cli-preview/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/cyber-hud/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3765,
+        "sha256": "a585628ccabdc870743665352b2a371123ade941e9c32281b774e559e4d83ca8"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/cyber-hud/final.mp4",
+        "exists": true,
+        "size_bytes": 366960,
+        "sha256": "bd372e136aa0849d08df1f75441c811b0ad9fa727435f40eb0feb202e29a2467"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/cyber-hud/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/manual-scene/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3768,
+        "sha256": "e6ad961cb6787b4e7511d447214b2ac05a699061b81fec062d81f468e711b5a3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/manual-scene/final.mp4",
+        "exists": true,
+        "size_bytes": 273181,
+        "sha256": "491ea908d79a17d0d6139209a448de65e235b2bad30e33bfa0ad014b68bc10b9"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/manual-scene/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-anime-short/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3778,
+        "sha256": "15cd8f76a79721ca30f0a5c166ccb568cb166085a4c51f42ea6c4c4d86d840cf"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-anime-short/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-cyber-short/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3780,
+        "sha256": "4c13d3c20360aef99b4198cda3192e474c299aaee2632ffba2e621c8fdf28be4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-cyber-short/media_metrics.json",
+        "exists": true,
+        "size_bytes": 431,
+        "sha256": "d317ebf41cce9f5927e9a5239375dd833a98902d92f08def3bfbdda9d4f598a1"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-hand-edited/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3778,
+        "sha256": "c8ae9e6d6b4fa189de993444212f73b457da0f53caba06d07d2ce0478d375d57"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/reference-hand-edited/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/resume/ffprobe.json",
+        "exists": true,
+        "size_bytes": 3762,
+        "sha256": "2ed08516b050b76447c7805a5caffda495db5cdbb23ff6980a695af39a7cea87"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/resume/final.mp4",
+        "exists": true,
+        "size_bytes": 308208,
+        "sha256": "65379fe1e04c67e1de3fd440f35e5e97e5b020f9a491955cb09831fddfd50e31"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/media/resume/media_metrics.json",
+        "exists": true,
+        "size_bytes": 424,
+        "sha256": "ffa453a979414826335a8ffa3086c3f163c32c2721681a86b19d9fb9bbf0ec6d"
+      }
+    ],
+    "gpu": [
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/audio_features.json",
+        "exists": true,
+        "size_bytes": 64611,
+        "sha256": "97991f48196be97e3110bc184fd1d2e6ed3eb68feb8c77e4d3f2b29f03d02961"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00001.png",
+        "exists": true,
+        "size_bytes": 263224,
+        "sha256": "117ca7d651ae323f9ac8579adbeb3fe57c0b0f8ad09a44e228a7da2255a0da09"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00002.png",
+        "exists": true,
+        "size_bytes": 261740,
+        "sha256": "8f8d3b83a6795a4c0f9821243b3255eaf43ff0aae1dbe61724334f59554da895"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00003.png",
+        "exists": true,
+        "size_bytes": 260786,
+        "sha256": "5c239b0ac78afd34d72dfd8c88cd263ecb9fa0c65857dcef399e36a178b51209"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00004.png",
+        "exists": true,
+        "size_bytes": 259522,
+        "sha256": "e4338975e59a68ace9b86a18feb90734f3ae724002e111aa9b57b4cebafa9e54"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00005.png",
+        "exists": true,
+        "size_bytes": 258499,
+        "sha256": "098342adbc73c80b41ed843f2609bec85fb648c5ea27fd9f811b93cf3679410b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00006.png",
+        "exists": true,
+        "size_bytes": 257707,
+        "sha256": "7cbb4daa81d2b66bf993be6f5e139c732a7cc224c1374dc159d396e66106e5d5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00007.png",
+        "exists": true,
+        "size_bytes": 257093,
+        "sha256": "d9e7af822d392b39b685490b905795bff985b694f405d409a528b465c4823571"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00008.png",
+        "exists": true,
+        "size_bytes": 257172,
+        "sha256": "e319a6f290669aed688d612d7fbb9b2c355ce4434d93d0eff8da7c3c5538d1cb"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00009.png",
+        "exists": true,
+        "size_bytes": 256796,
+        "sha256": "777c12e080940d7cf11bebaf8814f9d480cd2e214e7610e0899285e56dcf0065"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00010.png",
+        "exists": true,
+        "size_bytes": 257119,
+        "sha256": "08a85fe7f5a8148e7c46ba7d8cc07316295fa0a84361ca6ac13f65cbd6a077f8"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00011.png",
+        "exists": true,
+        "size_bytes": 257171,
+        "sha256": "b956819f82e457ce7db1eaf93a4c4883a7f8369da068715b677afbd4cc4e0878"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00012.png",
+        "exists": true,
+        "size_bytes": 257311,
+        "sha256": "c10ee77f93281d732305b9bbff40a58bb0d7abe28925f091520b6db1b4fc081f"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00013.png",
+        "exists": true,
+        "size_bytes": 257406,
+        "sha256": "5b45f7a053c4f2b4533ac1ae16acb383ce0d9f6184cc76cb5f0750f83ae48325"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00014.png",
+        "exists": true,
+        "size_bytes": 257493,
+        "sha256": "69f8e9bbe132095f0c253528807f6da7a465aab391a32dd2203fe9514f120dbb"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00015.png",
+        "exists": true,
+        "size_bytes": 257506,
+        "sha256": "64c61c2bcc69a00329abac639481db9c8bcb4f0e19813d1418be837ebf23391c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00016.png",
+        "exists": true,
+        "size_bytes": 257326,
+        "sha256": "d5762b5d8d52a0cf3bc39e66b751518aabe33bda91d6ce87de00cf33b45cde3a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00017.png",
+        "exists": true,
+        "size_bytes": 257145,
+        "sha256": "4fe1996052abb97a2bdca21f6736774fc4a9b1b8aa98637c5d25f5983933d61c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00018.png",
+        "exists": true,
+        "size_bytes": 257284,
+        "sha256": "2ffef399507dd3d06849f28a29808cffbf16d8c8eea6d91ce3e55229d395b198"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00019.png",
+        "exists": true,
+        "size_bytes": 257169,
+        "sha256": "155ec40bd72b279737c77eb78d4ea1d531bd0a41ee5cee99d4413a919b2b4a13"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00020.png",
+        "exists": true,
+        "size_bytes": 257467,
+        "sha256": "42d52fa0048e3071bcce1a59fc6c6d44bbffcb3e4f81fa77c1c359cd229cb9cb"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00021.png",
+        "exists": true,
+        "size_bytes": 257322,
+        "sha256": "15d80180160f9c0fcd1ba7deabd53fdb2c2c63ba189ba59598ee6d577ee7ebca"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00022.png",
+        "exists": true,
+        "size_bytes": 257096,
+        "sha256": "886bdf6b499f385960b248e297e38c3f007983429000d8b82a4526dd701bac48"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00023.png",
+        "exists": true,
+        "size_bytes": 257061,
+        "sha256": "c736437896640e4588b4f5e6146219cafd1307dd4c891c231a8d9693baa222ad"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/frames/frame_00024.png",
+        "exists": true,
+        "size_bytes": 266087,
+        "sha256": "122b2cc2238ea9b2f6e14ff2c627b20927c789830762d0ee326f5132fe9e6930"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/background_resolved.png",
+        "exists": true,
+        "size_bytes": 89619,
+        "sha256": "4a950bf0a1ed11afc895d153cb7adf8dd4e01f254908a53bb0ac6182a7b8a5b8"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/cover_resolved.png",
+        "exists": true,
+        "size_bytes": 1732838,
+        "sha256": "e03544e9b291b551d9a1f3eaa851b49ceca8d8cd6389b83f343d795504de62e3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/hud_backplate.png",
+        "exists": true,
+        "size_bytes": 13626,
+        "sha256": "cae4bebde7b71bc9667bb0eb6a885e4fde58a1a6975afc7988b6cef4e0c538b2"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/hud_foreground.png",
+        "exists": true,
+        "size_bytes": 23936,
+        "sha256": "46cce7a3bba0fc1be2f742be9385e734f53e86147263e1f963eba090d2fffc5a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/timecode_0000.png",
+        "exists": true,
+        "size_bytes": 1426,
+        "sha256": "c146344453c38e0f4d5a89c5f7c8cb24ad6c59e8bc05c83244a195530d859de1"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/hud/timecode_0001.png",
+        "exists": true,
+        "size_bytes": 1416,
+        "sha256": "a5cf95c63e7ffe329bbf233f9d4a81f36edf58100730f51aa732a6b4ac992348"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/preview.mp4",
+        "exists": true,
+        "size_bytes": 266424,
+        "sha256": "2df38ad7a0b95adfd38f83f7c45492b0026b93d4ceb226e12bc5f8d6abf69f1f"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/preview_frame.png",
+        "exists": true,
+        "size_bytes": 266068,
+        "sha256": "9a87e3cf0dfc5d05151caf92d851776feb9db6dbc278424a4b3451ad538f2a19"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/render_job_clip.json",
+        "exists": true,
+        "size_bytes": 4038,
+        "sha256": "e6ea757b9b780d20ee99aec2fd7b5de0d7265863a1e1071244f822b42c840d0c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/render_job_single.json",
+        "exists": true,
+        "size_bytes": 4174,
+        "sha256": "32080adec368389cdb8184304f2a23fd216f9ddaad4a43eccdf035c3903bc12c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/report.json",
+        "exists": true,
+        "size_bytes": 1769,
+        "sha256": "0a7b89a676b9cff9aaa9b9d9111a5809bf6f0121ca709d7c5b97b65d75f338f2"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/gpu/cli-preview/scene.blend",
+        "exists": true,
+        "size_bytes": 149348,
+        "sha256": "721423aa9c3b718ef60632b95ea85e8a33e7412a90e5f96c11a1a79c839432ed"
+      }
+    ],
+    "logs": [
+      {
+        "path": ".scratch/release-acceptance-51/logs/acceptance-server.log",
+        "exists": true,
+        "size_bytes": 21335,
+        "sha256": "edd6f5544c99e741012ff3e0c5974c543ee0e5bf3005a0cd5dd08ed976135dae"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/ai-disabled-audio-align.log",
+        "exists": true,
+        "size_bytes": 739,
+        "sha256": "7230ff315560a8059275097d9c6610bf3087c378b6a9ba53eb44942bb6063970"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/ai-disabled-media-check.log",
+        "exists": true,
+        "size_bytes": 643,
+        "sha256": "56a498beb1a559c109193125707b3bae499a80ea80b94b07131e40b75edcc421"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/ai-disabled-preview-image.log",
+        "exists": true,
+        "size_bytes": 575,
+        "sha256": "51d20a58938bd63a439a18d3f31d3a5f1bc8c5a04f0bf7bd83290f3f8e67694b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/anime-ambient-audio-align.log",
+        "exists": true,
+        "size_bytes": 754,
+        "sha256": "7dac6fba43a63d92d4671016de9a1d6ff0f973a65a379972014efaaa34213c5b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/anime-ambient-media-check.log",
+        "exists": true,
+        "size_bytes": 647,
+        "sha256": "1c79ce55a9c7838a4077467b956e7f6eb777256bd8b4b464a805df049527da91"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/anime-ambient-preview-image.log",
+        "exists": true,
+        "size_bytes": 579,
+        "sha256": "b9723e6365c15a1eb175e7be75d1afa35ff2d3dce457c5aa40f194fa18ca042a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/blender-inspect-actions.log",
+        "exists": true,
+        "size_bytes": 1420,
+        "sha256": "0dae23cb3ed9dd822cc4c8e96ded969ce9de8175fd4bdf71b157ebdf6cc3092d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/blender-slotted-edit.log",
+        "exists": true,
+        "size_bytes": 860,
+        "sha256": "3f18446d15738760cee4ab4c10c7947d5b0cfb28a90106f203b5302d65d4858e"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/clean-import.log",
+        "exists": true,
+        "size_bytes": 443,
+        "sha256": "b4866d4ba2dab694b1f2ed84ca56b2f40b9889deee3407ea1456ccabd2ecb2a3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-gpu-check.log",
+        "exists": true,
+        "size_bytes": 542,
+        "sha256": "3554aeb08292b4eb12aae3906add045364ccfdd3f10e5122d14419996fa4f0a7"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-help.log",
+        "exists": true,
+        "size_bytes": 600,
+        "sha256": "a6ee16020f23905655a3b72585c33961f4536c7491eed98654a3b248a9232eb6"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-preview-audio-align.log",
+        "exists": true,
+        "size_bytes": 750,
+        "sha256": "ceddd9c25402e32f5ab7e0655a0ccc7b4fccd2b49c70f6ceb427cb889cff1410"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-preview-frame-image.log",
+        "exists": true,
+        "size_bytes": 566,
+        "sha256": "3f7475ef231a10f027ee39553863c43ed593452455163c07bac14fe7bcb78ec9"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-preview-media-check.log",
+        "exists": true,
+        "size_bytes": 643,
+        "sha256": "d90619b32b7635500a65f63b82abf3145a5686aaf5df84aabfe73ee786b42e96"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cli-preview.log",
+        "exists": true,
+        "size_bytes": 2297,
+        "sha256": "d11ad95aba85634cf8737c5749b4b7a32c0ec31bcc59a3da45c2eb0f880b79c5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cyber-hud-audio-align.log",
+        "exists": true,
+        "size_bytes": 746,
+        "sha256": "5c8c97a90bdd76a7af182310a1a2f172ed99d5a41a2a31a20768923532e4afd3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cyber-hud-media-check.log",
+        "exists": true,
+        "size_bytes": 639,
+        "sha256": "a8e159672a88a731ce91352591ad7484d01e13e45bbf48bd0745ee4711be655a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/cyber-hud-preview-image.log",
+        "exists": true,
+        "size_bytes": 571,
+        "sha256": "ad280ef504f0b857e984e740f0cf9f8c0a3b1c98f56f16fd45f2409933a5d717"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/escape-hatch-early-image.log",
+        "exists": true,
+        "size_bytes": 575,
+        "sha256": "e7141844b538057353b4e2310ee702012e2000643c0921061180f85f5c7144c3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/escape-hatch-late-image.log",
+        "exists": true,
+        "size_bytes": 574,
+        "sha256": "e8f02c7ca565837837fcf3ca16d4e35c23a3454a5aae553a291a955243ee3df0"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/frontend-static-server.log",
+        "exists": true,
+        "size_bytes": 229,
+        "sha256": "5cd5c6fe954a00f132ae58fce1755317f33468ed4cb5be3f6fcac3e81ad3f3b8"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/legacy-model-legacy-analyzed.log",
+        "exists": true,
+        "size_bytes": 575,
+        "sha256": "f1fbfdd9b3cdbaab9d22500bcff58e9bdc9ac8a77726c40fea2d7263c1d35fd9"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/legacy-model-legacy-draft-minimal.log",
+        "exists": true,
+        "size_bytes": 585,
+        "sha256": "882ced641301b8f0fc8aa7cc71d70e7d847129ad75742acc08f0360d95c4c112"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/legacy-model-legacy-manual-scene.log",
+        "exists": true,
+        "size_bytes": 583,
+        "sha256": "dc912c8a08348da75cdd0d0d16c6c28e3fca4ef8ce03648335110289e45e54d5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/manual-scene-audio-align.log",
+        "exists": true,
+        "size_bytes": 756,
+        "sha256": "e3e2f75b7168f0e1dde58e49858585bb72eefe0cd018b1666f26bb594047140b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/manual-scene-extracted-mid-image.log",
+        "exists": true,
+        "size_bytes": 572,
+        "sha256": "1c344ad9a8ebbeebde5942fbb82efcce98a73fc85cdd9c115eaab9c746dfe2b8"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/manual-scene-media-check.log",
+        "exists": true,
+        "size_bytes": 645,
+        "sha256": "53d7caaa03095a99cc0339ea85f34befa94a7fad046a87d275c45dfc72900706"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/manual-scene-preview-image.log",
+        "exists": true,
+        "size_bytes": 577,
+        "sha256": "44ff63447ed84d01bfb34ee5cfa769c717a979f5d64d13cf1f5bdded592918e5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-npm-build.log",
+        "exists": true,
+        "size_bytes": 499,
+        "sha256": "0f33564b70447d20df2a99ecef9890c18da6bb1ab785db33214ed18435641ac4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-npm-ci.log",
+        "exists": true,
+        "size_bytes": 810,
+        "sha256": "4e2a9fc7514c2f2cc5134e56ff3ff1465d4c177d93b9fee1a3159bbadf489c25"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-npm-test.log",
+        "exists": true,
+        "size_bytes": 4529,
+        "sha256": "75c2ca785088e048b95c14aadf149aee15a80c3bc50ecb9b375747d07fd1e2c3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-uv-pip-install.log",
+        "exists": true,
+        "size_bytes": 1519,
+        "sha256": "b15bf062ea14f74c8aa81fa594c3491a03291a9e0e356a3848cb43aa7a60c2f7"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-uv-venv.log",
+        "exists": true,
+        "size_bytes": 378,
+        "sha256": "193cccefdc0b39426d02f58489a74657a1cb185bad6c48675c445f278edc19b3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/new-wheel.log",
+        "exists": true,
+        "size_bytes": 364,
+        "sha256": "875856acdff6a9f89d4aaf26e0acb740f6181262993f7e5c520e054bed76193e"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/preview-full-consistency-anime-ambient.log",
+        "exists": true,
+        "size_bytes": 880,
+        "sha256": "d2497ac1a6cf536c53bed45082b9ca9efb8f961218dd19905116768f06d68334"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/preview-full-consistency-cyber-hud.log",
+        "exists": true,
+        "size_bytes": 872,
+        "sha256": "bcd12762f090b7d1f0c987b17a1fb9c50dab468d4a72a3da34b52b7fe2962463"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/preview-full-consistency-manual-scene.log",
+        "exists": true,
+        "size_bytes": 886,
+        "sha256": "47c9b883d66e2ed3f32d476058e7d8d2ee3626cdb91f675086ab07d94ee22591"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-baseline-server.log",
+        "exists": true,
+        "size_bytes": 1117,
+        "sha256": "65bbbd0fc6ec0d86a9376520decfda3a97017d31a56b219c294bb6b3632adc7c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-npm-build.log",
+        "exists": true,
+        "size_bytes": 501,
+        "sha256": "1f3bd79d9552dd31a5cab6afa404db27b47b07b15fe2bf99070047e1a8ad6351"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-npm-ci.log",
+        "exists": true,
+        "size_bytes": 815,
+        "sha256": "7268076d634c53a6fbaacb225443d28b3ea09fdcaf8c4ae46f9ab5cfcd94c9fc"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-uv-pip-install.log",
+        "exists": true,
+        "size_bytes": 1539,
+        "sha256": "e91fa17bbe67732daf08532db94a003dd00eb388b0a87965dcc5f0c0c0ee2023"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-uv-venv.log",
+        "exists": true,
+        "size_bytes": 393,
+        "sha256": "2cde1200ec3b6202b0b1ec5c8330766ae0cbc0bc70aac58639f81216c3cc2e7d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/previous-wheel.log",
+        "exists": true,
+        "size_bytes": 379,
+        "sha256": "5d35295a3a02a77f4873a5e1064d32f12537fdd631c55c14b83e89dfeea88b88"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/reference-anime-short-media-check.log",
+        "exists": true,
+        "size_bytes": 664,
+        "sha256": "7b354304bb036cad01296ecda99980f27c07a9993f78df95775405be20cba166"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/reference-cyber-short-media-check.log",
+        "exists": true,
+        "size_bytes": 664,
+        "sha256": "d9dc3721ca0d4f65b923052fb36335a22f194a4a0414e03fc429bd01c665a00a"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/reference-hand-edited-image.log",
+        "exists": true,
+        "size_bytes": 582,
+        "sha256": "acaacb793879237d47e6cec127f4539afc42a6c7cee4298992cadd085714bb6b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/reference-hand-edited-media-check.log",
+        "exists": true,
+        "size_bytes": 664,
+        "sha256": "681404a4a9e2d49b423eb98232688d113173c2659139a4b3bea4db55410c9919"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/resume-audio-align.log",
+        "exists": true,
+        "size_bytes": 724,
+        "sha256": "f0e37fcbef0ac5736b4da55b9973bd91d6ccc5decf9f965c8141428cf737e2e0"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/resume-media-check.log",
+        "exists": true,
+        "size_bytes": 633,
+        "sha256": "5348a5a62173b3d2d02cad77a6a1dbb3efa7c1ff630c6e30069dcd7cdde65c99"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/rollback-new-server.log",
+        "exists": true,
+        "size_bytes": 3180,
+        "sha256": "945d57eab909277034ea61b8b834790424ed994c3b2329c2c5a9c69a8cd81d50"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/rollback-previous-server.log",
+        "exists": true,
+        "size_bytes": 1602,
+        "sha256": "b601dac7c48e50ba5387e5fdbdcdea642dd9c85100ebc4f5db0b1fe595e63d80"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/visual-parity-anime-ambient.log",
+        "exists": true,
+        "size_bytes": 819,
+        "sha256": "45f2a3e7d6e1157522e20ccfefecc62599e4491815a9f09dfde66d84df5deeec"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/visual-parity-cyber-hud.log",
+        "exists": true,
+        "size_bytes": 807,
+        "sha256": "acd67292c221d2ec6976fec0181235eb4abd5f1e98908d580c849078accf21ef"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/logs/visual-parity-manual-scene.log",
+        "exists": true,
+        "size_bytes": 820,
+        "sha256": "bcbec9cb6a8b935080ec86eb769de199c0a547ac670685b1fb0c8f3ba8629ec1"
+      }
+    ],
+    "probes": [
+      {
+        "path": ".scratch/release-acceptance-51/probes/ai-disabled-audio-align.json",
+        "exists": true,
+        "size_bytes": 118,
+        "sha256": "341ec86101500848411c8a23b9932c1401f48f38091807f564068baba0f8820c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/ai-disabled-media-check.json",
+        "exists": true,
+        "size_bytes": 674,
+        "sha256": "d8ae4d75744199ea9f6aa3a0825738d02b960ec63ef6cadb23552d1ee848724e"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/ai-disabled-preview-image.json",
+        "exists": true,
+        "size_bytes": 446,
+        "sha256": "aaecd96f98590356a07508795360287d5ff8774a778eeaf10f1f6e5e08306f42"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/anime-ambient-audio-align.json",
+        "exists": true,
+        "size_bytes": 114,
+        "sha256": "23c5f9b8181c0836f5682d0f13a4668ea3b1b0eacaf397b8afee172f15c21a1b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/anime-ambient-media-check.json",
+        "exists": true,
+        "size_bytes": 675,
+        "sha256": "0c05b76154fcd0faf548c00162e8a80925b4b23da3089041a168ff1631238e9b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/anime-ambient-preview-image.json",
+        "exists": true,
+        "size_bytes": 443,
+        "sha256": "64a0eaf70c54198993dead0632bb119c5a29d83ce8ec8cbe6c9003e6b0c3eb28"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/clean-import.json",
+        "exists": true,
+        "size_bytes": 650,
+        "sha256": "cd24acf8cc96d31e29bcdef8ca799d14e581e4d3f563b44d9f9824e418d80547"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cli-gpu-check.json",
+        "exists": true,
+        "size_bytes": 301,
+        "sha256": "14120356537d862653f8de34c27ccd4ffa17c9ff0c18e46f44f24855527e2b9f"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cli-preview-audio-align.json",
+        "exists": true,
+        "size_bytes": 114,
+        "sha256": "23c5f9b8181c0836f5682d0f13a4668ea3b1b0eacaf397b8afee172f15c21a1b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cli-preview-frame-image.json",
+        "exists": true,
+        "size_bytes": 440,
+        "sha256": "cb12d15ea64aaed5c5f5cfde12fd99d6bba977ee51ef6db7765543940c4a0f19"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cli-preview-media-check.json",
+        "exists": true,
+        "size_bytes": 674,
+        "sha256": "8b4c03f04987258e21b954eeb5e4e294f115fcb53dc28dc827a240b0d1444769"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cyber-hud-audio-align.json",
+        "exists": true,
+        "size_bytes": 114,
+        "sha256": "23c5f9b8181c0836f5682d0f13a4668ea3b1b0eacaf397b8afee172f15c21a1b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cyber-hud-media-check.json",
+        "exists": true,
+        "size_bytes": 672,
+        "sha256": "fddaa23116f69bcb8a34b778169947d3ca6429aa335c1f53ce9235e7aaff30c5"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/cyber-hud-preview-image.json",
+        "exists": true,
+        "size_bytes": 440,
+        "sha256": "a0e111adb63c926442c09edaedfbb5ce0c7641385fed212e62e1424c6b7b6151"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/escape-hatch-early-image.json",
+        "exists": true,
+        "size_bytes": 451,
+        "sha256": "91ea54ea3a01fe967040b77ef55409417b745612f7913d6685c2f7984cb0f535"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/escape-hatch-late-image.json",
+        "exists": true,
+        "size_bytes": 452,
+        "sha256": "6b3b832e83204718cbd12856369ea12f1e05920d63e59048260debfde1c22a56"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/legacy-model-legacy-analyzed.json",
+        "exists": true,
+        "size_bytes": 207,
+        "sha256": "7cbc78c17e056522038ce5654a0f8b071cbf28f8274f6c7821377b7d7a90d091"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/legacy-model-legacy-draft-minimal.json",
+        "exists": true,
+        "size_bytes": 206,
+        "sha256": "9836037ba27d7e82be1a4dba55c0bd6fc2ca04cc28cb9464c8dee0f1affb6118"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/legacy-model-legacy-manual-scene.json",
+        "exists": true,
+        "size_bytes": 220,
+        "sha256": "b509322dea1997c407643b543c2a94c3c678c55a40efad8a7193a31023b0b118"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/manual-scene-audio-align.json",
+        "exists": true,
+        "size_bytes": 114,
+        "sha256": "23c5f9b8181c0836f5682d0f13a4668ea3b1b0eacaf397b8afee172f15c21a1b"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/manual-scene-extracted-mid-image.json",
+        "exists": true,
+        "size_bytes": 457,
+        "sha256": "4f56549678863bc63a6f5aa922ae464f444f83c547b4feab01f0464b48aafcd1"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/manual-scene-media-check.json",
+        "exists": true,
+        "size_bytes": 676,
+        "sha256": "03d9f34227db58131e5b4c2e082508f74d828dfe3527b9c3ce0cab5945d415d4"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/manual-scene-preview-image.json",
+        "exists": true,
+        "size_bytes": 457,
+        "sha256": "19b5855f242ff7fde037d09d8ff8e064f5ab13c86ad75843d906561999b689aa"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/preview-full-consistency-anime-ambient.json",
+        "exists": true,
+        "size_bytes": 1298,
+        "sha256": "0082b3a93b5951f39826bf003fd7c1dc98c9952dc5a575e54a0203ae88138725"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/preview-full-consistency-cyber-hud.json",
+        "exists": true,
+        "size_bytes": 1294,
+        "sha256": "b1fc82a5e5404924143108260399da29653230ef7d1a39f235b72cb79cef42c6"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/preview-full-consistency-manual-scene.json",
+        "exists": true,
+        "size_bytes": 1301,
+        "sha256": "fda5a391c8dc77e273c08dd4725c507edf6b53ecdd00b2e4fc675a8dd80cc39c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/reference-anime-short-media-check.json",
+        "exists": true,
+        "size_bytes": 685,
+        "sha256": "639aff23a2cbf6a80c72cf1fe8a7a1179a0cb523cf6fc83264ac49f49d0527e3"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/reference-cyber-short-media-check.json",
+        "exists": true,
+        "size_bytes": 690,
+        "sha256": "9f211b56f5b3f508eb1e49545c5b2b0fb8dc3ea6b3e79a14f01a6c6ae587a683"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/reference-hand-edited-image.json",
+        "exists": true,
+        "size_bytes": 457,
+        "sha256": "52fbdbf15f3c63a1a7e481ec473c3f587e172bd0a8d043e3de8fffbb20e27b44"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/reference-hand-edited-media-check.json",
+        "exists": true,
+        "size_bytes": 686,
+        "sha256": "1dd36225c6727db15e2cea0543801feca2cfad6b3e372706aea497d1a34ea38d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/resume-audio-align.json",
+        "exists": true,
+        "size_bytes": 118,
+        "sha256": "341ec86101500848411c8a23b9932c1401f48f38091807f564068baba0f8820c"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/resume-media-check.json",
+        "exists": true,
+        "size_bytes": 668,
+        "sha256": "ebf7620db704ffab6ad5a3993ca05c240a7ff28e422c8051aa63acb507214e69"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/visual-parity-anime-ambient.json",
+        "exists": true,
+        "size_bytes": 1248,
+        "sha256": "9a4459480db5281f6c7261fd7fc955209cbf2a46ec98fb1818f4e8dd1d449b4d"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/visual-parity-cyber-hud.json",
+        "exists": true,
+        "size_bytes": 1240,
+        "sha256": "e811cb4a43d547288d6c985c416558f8295d86b42b7ffb1a9664f9af3fc13f57"
+      },
+      {
+        "path": ".scratch/release-acceptance-51/probes/visual-parity-manual-scene.json",
+        "exists": true,
+        "size_bytes": 1246,
+        "sha256": "6634b407244ca22ae0376c6724230e95b3146655de0e6078f7cb882dda92dcdc"
+      }
+    ]
+  }
+}
