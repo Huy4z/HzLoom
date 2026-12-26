@@ -12,14 +12,13 @@ from pathlib import Path
 from typing import Protocol
 
 from hzloom.ffmpeg_encoder import encode_frames_nvenc
-from hzloom.hud import CyberHudAssets
 from hzloom.models import AudioFeatures, PreviewRenderConfig
 from hzloom.output_verification import (
     BasicContainerOutputVerifier,
     FfprobeOutputVerifier,
     OutputVerifier,
 )
-from hzloom.overlay import build_overlay_assets
+from hzloom.overlay import OverlayAssets, build_overlay_assets
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.renderer import load_template_pack, render_frame_sequence
 from hzloom.visual_components import VisualComponents
@@ -72,8 +71,9 @@ class _RunnerExecHooks:
 class BlenderFullRenderRunner:
     """Real Ubuntu Blender 5.x RTX 4060 EEVEE + FFmpeg NVENC full-track runner."""
 
-    def __init__(self) -> None:
+    def __init__(self, templates_root: str | Path | None = None) -> None:
         self._tls = threading.local()
+        self._templates_root = templates_root
 
     @contextmanager
     def execution_context(
@@ -108,8 +108,8 @@ class BlenderFullRenderRunner:
         audio_features_path: Path,
         cfg: PreviewRenderConfig,
         components: VisualComponents,
-    ) -> tuple[AudioFeatures, CyberHudAssets]:
-        pack = load_template_pack(template_id)
+    ) -> tuple[AudioFeatures, OverlayAssets]:
+        pack = load_template_pack(template_id, templates_root=self._templates_root)
         features = AudioFeatures.model_validate_json(
             audio_features_path.read_text(encoding="utf-8")
         )
@@ -189,6 +189,7 @@ class BlenderFullRenderRunner:
             stall_timeout_sec=hooks.stall_timeout_sec,
             terminate_grace_sec=hooks.terminate_grace_sec,
             on_process_started=hooks.on_process_started,
+            templates_root=self._templates_root,
         )
         total = len(frames)
         if counts[0] < total:

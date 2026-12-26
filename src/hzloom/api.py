@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from datetime import datetime
@@ -82,7 +83,9 @@ from hzloom.render_service import (
     StepRerunRequest,
     StepRerunResponse,
 )
-from hzloom.template_registry import discover_templates
+from hzloom.template_registry import discover_templates_with_errors
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _default_projects_dir() -> Path:
@@ -170,6 +173,7 @@ def create_app(
         now_fn=now_fn,
         retention_days=preview_retention_days,
         sync_queue_timeout_sec=preview_sync_queue_timeout_sec,
+        templates_root=templates_root,
     )
     cache_service = CacheCleanupService(
         store=resolved_store,
@@ -194,6 +198,7 @@ def create_app(
         gpu_queue=resolved_gpu_queue,
         sync_queue_timeout_sec=escape_hatch_sync_queue_timeout_sec,
         now_fn=now_fn,
+        templates_root=templates_root,
     )
 
     app = FastAPI(
@@ -228,7 +233,9 @@ def create_app(
 
     @app.get("/api/templates", response_model=TemplateListResponse)
     def list_templates() -> TemplateListResponse:
-        packs = discover_templates(templates_root=templates_root)
+        discovery = discover_templates_with_errors(templates_root=templates_root)
+        for diag in discovery.errors:
+            _LOGGER.warning("Skipping invalid TemplatePack %s: %s", diag.template_id, diag.message)
         return TemplateListResponse(
             items=[
                 TemplateSummaryResponse(
@@ -242,7 +249,7 @@ def create_app(
                     default_fps=pack.manifest.default_fps,
                     default_components=pack.manifest.resolved_default_components(),
                 )
-                for pack in packs
+                for pack in discovery.packs
             ]
         )
 

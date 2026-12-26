@@ -8,13 +8,27 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from hzloom.template_scene_contract import TemplatePackError
 from hzloom.visual_components import TEMPLATE_ID_PATTERN, TemplatePackManifest
 
 _VALID_TEMPLATE_ID = re.compile(TEMPLATE_ID_PATTERN)
 
 
-class TemplatePackError(ValueError):
-    """Raised when a TemplatePack directory violates the HzLoom template contract."""
+@dataclass(frozen=True)
+class TemplatePackDiagnostic:
+    """Validation failure recorded for a single broken TemplatePack directory."""
+
+    template_id: str
+    pack_dir: Path
+    message: str
+
+
+@dataclass(frozen=True)
+class TemplateDiscoveryResult:
+    """Combined valid TemplatePacks and isolated validation diagnostics."""
+
+    packs: list[TemplatePack]
+    errors: list[TemplatePackDiagnostic]
 
 
 @dataclass(frozen=True)
@@ -149,17 +163,16 @@ def validate_template_pack(pack_dir: str | Path) -> TemplatePack:
     )
 
 
-def discover_templates(
+def discover_templates_with_errors(
     templates_root: str | Path | None = None,
-    *,
-    strict: bool = True,
-) -> list[TemplatePack]:
-    """Discover and validate all TemplatePacks under `templates_root` without code changes."""
+) -> TemplateDiscoveryResult:
+    """Discover all valid TemplatePacks while capturing per-pack errors without failing others."""
     root = Path(templates_root) if templates_root is not None else get_default_templates_root()
     if not root.is_dir():
         raise FileNotFoundError(f"Templates root directory does not exist: {root}")
 
     packs: list[TemplatePack] = []
+    errors: list[TemplatePackDiagnostic] = []
     for child in sorted(root.iterdir(), key=lambda p: p.name):
         if not child.is_dir() or child.name.startswith("."):
             continue
@@ -167,10 +180,27 @@ def discover_templates(
             continue
         try:
             packs.append(validate_template_pack(child))
-        except TemplatePackError:
-            if strict:
-                raise
-    return packs
+        except TemplatePackError as exc:
+            errors.append(
+                TemplatePackDiagnostic(
+                    template_id=child.name,
+                    pack_dir=child.resolve(),
+                    message=str(exc),
+                )
+            )
+    return TemplateDiscoveryResult(packs=packs, errors=errors)
+
+
+def discover_templates(
+    templates_root: str | Path | None = None,
+    *,
+    strict: bool = True,
+) -> list[TemplatePack]:
+    """Discover and validate all TemplatePacks under `templates_root` without code changes."""
+    result = discover_templates_with_errors(templates_root=templates_root)
+    if strict and result.errors:
+        raise TemplatePackError(result.errors[0].message)
+    return result.packs
 
 
 def load_template_pack(
