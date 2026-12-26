@@ -273,15 +273,14 @@ def _transition_dead_orphan(
     msg = _build_interrupted_message(rs, insp)
     entry = PipelineLogEntry(step="render", level="warning", message=msg)
     project_dir = _project_root_dir(store, project.project_id)
-    if project_dir is not None and rs.frames_dir_relpath:
-        frames_dir = project_dir / rs.frames_dir_relpath
-        if frames_dir.is_dir():
-            update_manifest_status(frames_dir, "interrupted", now_fn=lambda: now)
+    transitioned = False
 
     def _apply(latest: SongProject) -> SongProject:
+        nonlocal transitioned
         current = latest.render_state
         if current.job_id != rs.job_id or not _is_inflight(current):
             return latest
+        transitioned = True
         return latest.model_copy(
             update={
                 "render_state": next_rs,
@@ -290,5 +289,9 @@ def _transition_dead_orphan(
             }
         )
 
-    store.update(project.project_id, _apply, bump_edit_version=False)
-    return next_rs
+    updated = store.update(project.project_id, _apply, bump_edit_version=False)
+    if transitioned and project_dir is not None and rs.frames_dir_relpath:
+        frames_dir = project_dir / rs.frames_dir_relpath
+        if frames_dir.is_dir():
+            update_manifest_status(frames_dir, "interrupted", now_fn=lambda: now)
+    return updated.render_state

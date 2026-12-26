@@ -194,7 +194,10 @@ class RenderService:
         """Return project with live queue position or resumability metadata attached."""
         enriched_state = self._enrich_state(project)
         updated = project.model_copy(update={"render_state": enriched_state})
-        if _was_inflight(project.render_state) and enriched_state.phase == "interrupted":
+        if _was_inflight(project.render_state) and (
+            enriched_state.phase == "interrupted"
+            or enriched_state.status != project.render_state.status
+        ):
             latest = self._store.get(project.project_id)
             updated = updated.model_copy(
                 update={"steps": latest.steps, "pipeline_logs": latest.pipeline_logs}
@@ -202,11 +205,15 @@ class RenderService:
         return updated
 
     def _enrich_state(self, project: SongProject) -> RenderState:
+        with self._lock:
+            is_tracked_active = project.project_id in self._active_jobs
+            if not is_tracked_active and (
+                _was_inflight(project.render_state) or project.render_state.status == "queued"
+            ):
+                project = self._store.get(project.project_id)
         job_id = project.render_state.job_id
         snap = self._gpu_queue.get_snapshot(job_id) if job_id else None
         enriched = enrich_render_state_with_queue(project.render_state, snap, now_fn=self._now_fn)
-        with self._lock:
-            is_tracked_active = project.project_id in self._active_jobs
         if is_tracked_active:
             return enriched
         return enrich_idle_render_state(
@@ -268,7 +275,9 @@ class RenderService:
         state = self._enrich_state(project)
         steps = project.steps
         logs = project.pipeline_logs
-        if _was_inflight(project.render_state) and state.phase == "interrupted":
+        if _was_inflight(project.render_state) and (
+            state.phase == "interrupted" or state.status != project.render_state.status
+        ):
             latest = self._store.get(project.project_id)
             steps = latest.steps
             logs = latest.pipeline_logs

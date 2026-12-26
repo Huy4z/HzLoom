@@ -382,3 +382,39 @@ def test_gpu_queue_wait_for_result_completes_after_on_release() -> None:
         assert released is True
     finally:
         queue.shutdown(wait=True)
+
+
+def test_stale_inflight_read_does_not_report_cancelled_after_job_fails(tmp_path: Path) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    queue = SharedGpuQueue()
+    service = RenderService(store=store, runner=_ResumeRecordingRunner(), gpu_queue=queue)
+    pid = _create_project_with_audio(store, "Stale Inflight Read")
+
+    try:
+        service.start_render(pid, FullRenderRequest(**_REQUEST))
+        done = _wait_terminal_state(store, pid)
+        assert done.status == "completed"
+        failed_project = store.update(
+            pid,
+            lambda p: p.model_copy(
+                update={
+                    "render_state": p.render_state.model_copy(
+                        update={"status": "failed", "phase": "failed", "error": "boom"}
+                    )
+                }
+            ),
+            bump_edit_version=False,
+        )
+        stale_inflight = failed_project.model_copy(
+            update={
+                "render_state": failed_project.render_state.model_copy(
+                    update={"status": "rendering_frames", "phase": "cancelling", "error": None}
+                )
+            }
+        )
+        enriched = service.enrich_project(stale_inflight)
+        assert enriched.render_state.status == "failed"
+        assert enriched.render_state.phase == "failed"
+        assert enriched.render_state.error == "boom"
+    finally:
+        queue.shutdown(wait=True)
