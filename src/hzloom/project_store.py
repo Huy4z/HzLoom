@@ -162,15 +162,32 @@ class FilesystemProjectStore(ProjectStore):
     def save(self, project: SongProject) -> SongProject:
         return self.update(project.project_id, lambda _existing: project)
 
+    def _check_expected_notes_version(
+        self, project_id: str, existing: SongProject, expected_notes_version: int | None
+    ) -> None:
+        if expected_notes_version is None or existing.notes_version == expected_notes_version:
+            return
+        current_content = self.load_notes(project_id)
+        updated_at = existing.notes_updated_at or (existing.updated_at if current_content else None)
+        raise NotesEditConflictError(
+            expected_notes_version=expected_notes_version,
+            current_notes_version=existing.notes_version,
+            current_content=current_content,
+            notes_relpath=existing.notes_relpath,
+            updated_at=updated_at,
+        )
+
     def update(
         self,
         project_id: str,
         mutator: Callable[[SongProject], SongProject | None],
         *,
         expected_edit_version: int | None = None,
+        expected_notes_version: int | None = None,
         bump_edit_version: bool = False,
         bump_notes_version: bool = False,
         notes_content: str | None = None,
+        notes_mutator: Callable[[str], str | None] | None = None,
     ) -> SongProject:
         with self._lock:
             existing = self.get(project_id)
@@ -178,21 +195,30 @@ class FilesystemProjectStore(ProjectStore):
                 raise ProjectEditConflictError(
                     expected_edit_version, existing.model_copy(deep=True)
                 )
+            self._check_expected_notes_version(project_id, existing, expected_notes_version)
             candidate = mutator(existing.model_copy(deep=True))
-            if candidate is None:
+            resolved_notes = (
+                notes_mutator(self.load_notes(project_id))
+                if notes_mutator is not None
+                else notes_content
+            )
+            if candidate is None and resolved_notes is None:
                 return existing.model_copy(deep=True)
+            base_target = candidate if candidate is not None else existing
             ts = self._next_timestamp(floor=existing.updated_at)
+            did_write_notes = resolved_notes is not None
             extra_updates: dict[str, object] = {
                 "version": existing.version + 1,
                 "edit_version": existing.edit_version + (1 if bump_edit_version else 0),
-                "notes_version": existing.notes_version + (1 if bump_notes_version else 0),
+                "notes_version": existing.notes_version
+                + (1 if (bump_notes_version or did_write_notes) else 0),
                 "created_at": existing.created_at,
                 "updated_at": ts,
             }
-            if notes_content is not None:
-                extra_updates["notes_relpath"] = self.save_notes(project_id, notes_content)
+            if resolved_notes is not None:
+                extra_updates["notes_relpath"] = self.save_notes(project_id, resolved_notes)
                 extra_updates["notes_updated_at"] = ts
-            updated = candidate.model_copy(deep=True, update=extra_updates)
+            updated = base_target.model_copy(deep=True, update=extra_updates)
             atomic_write_text(
                 self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),

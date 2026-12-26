@@ -22,6 +22,8 @@ StepStatus = Literal["pending", "running", "completed", "failed"]
 CoverSource = Literal["none", "uploaded", "embedded"]
 BackgroundSource = Literal["none", "uploaded", "cover_reuse"]
 MetadataSource = Literal["tags", "filename_fallback", "manual"]
+TrackMetadataField = Literal["title", "artist", "genre"]
+TRACK_METADATA_FIELDS: tuple[TrackMetadataField, ...] = ("title", "artist", "genre")
 
 PROJECT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 
@@ -43,6 +45,15 @@ class ProjectTrackInfo(BaseModel):
     has_embedded_cover: bool = False
     source_filename: str | None = None
     metadata_source: MetadataSource = "filename_fallback"
+    manual_fields: list[TrackMetadataField] = Field(default_factory=list)
+
+    def protected_fields(self) -> set[TrackMetadataField]:
+        """Return track fields explicitly hand-edited by the user (legacy-compatible)."""
+        if self.manual_fields:
+            return set(self.manual_fields)
+        if self.metadata_source == "manual":
+            return set(TRACK_METADATA_FIELDS)
+        return set()
 
 
 class ProjectAssets(BaseModel):
@@ -292,6 +303,14 @@ class PublishedOutputRecord(BaseModel):
     published_at: datetime = Field(default_factory=utc_now)
 
 
+class AiAppliedFieldChange(BaseModel):
+    """Single applied AI field change with before/after values (used for safe undo in #48)."""
+
+    field: str
+    before: Any = None
+    after: Any = None
+
+
 class AiTuneSnapshot(BaseModel):
     """Pre-tune project parameter snapshot enabling one-click undo of the last AI tune."""
 
@@ -299,6 +318,10 @@ class AiTuneSnapshot(BaseModel):
     visual_components: VisualComponents
     track: ProjectTrackInfo
     instruction: str = Field(default="", max_length=2000)
+    applied_changes: list[AiAppliedFieldChange] = Field(default_factory=list)
+    base_edit_version: int | None = None
+    applied_edit_version: int | None = None
+    source: Literal["ai_tune", "ai_kickstart"] = "ai_tune"
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -309,6 +332,8 @@ class AiTuneRequest(BaseModel):
     """Natural language parameter tuning instruction for the sidebar AI Agent."""
 
     instruction: str = Field(min_length=1, max_length=2000)
+    expected_edit_version: int | None = Field(default=None, ge=1)
+    authorized_sensitive_fields: list[str] = Field(default_factory=list)
 
     @field_validator("instruction")
     @classmethod

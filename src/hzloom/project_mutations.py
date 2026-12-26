@@ -8,11 +8,13 @@ from typing import Literal
 
 from hzloom.models import AudioFeatures, TrackMetadata
 from hzloom.project_models import (
+    TRACK_METADATA_FIELDS,
     AudioOverview,
     ProjectAssets,
     ProjectStatus,
     ProjectTrackInfo,
     SongProject,
+    TrackMetadataField,
     UpdateProjectRequest,
 )
 from hzloom.visual_components import VisualComponents
@@ -53,17 +55,38 @@ def apply_project_patch(
             }
         )
     if patch.track is not None:
-        track_updates: dict[str, object] = {}
-        if patch.track.title is not None:
-            track_updates["title"] = patch.track.title.strip()
-        if patch.track.artist is not None:
-            track_updates["artist"] = patch.track.artist.strip()
-        if patch.track.genre is not None:
-            track_updates["genre"] = patch.track.genre.strip() or "Electronic"
+        track_updates = _build_manual_track_updates(project.track, patch)
         if track_updates:
-            track_updates["metadata_source"] = "manual"
             updates["track"] = project.track.model_copy(update=track_updates)
     return project.model_copy(update=updates) if updates else None
+
+
+def _ordered_manual_fields(fields: set[TrackMetadataField]) -> list[TrackMetadataField]:
+    return [field for field in TRACK_METADATA_FIELDS if field in fields]
+
+
+def _build_manual_track_updates(
+    current: ProjectTrackInfo,
+    patch: UpdateProjectRequest,
+) -> dict[str, object]:
+    if patch.track is None:
+        return {}
+    track_updates: dict[str, object] = {}
+    touched: set[TrackMetadataField] = set(current.protected_fields())
+    if patch.track.title is not None:
+        track_updates["title"] = patch.track.title.strip()
+        touched.add("title")
+    if patch.track.artist is not None:
+        track_updates["artist"] = patch.track.artist.strip()
+        touched.add("artist")
+    if patch.track.genre is not None:
+        track_updates["genre"] = patch.track.genre.strip() or "Electronic"
+        touched.add("genre")
+    if not track_updates:
+        return {}
+    track_updates["metadata_source"] = "manual"
+    track_updates["manual_fields"] = _ordered_manual_fields(touched)
+    return track_updates
 
 
 def _track_info_from_metadata(meta: TrackMetadata, *, has_embedded_cover: bool) -> ProjectTrackInfo:
@@ -103,6 +126,29 @@ def _analyzed_project_updates(
     }
 
 
+def _merge_track_with_protection(
+    current: ProjectTrackInfo,
+    meta: TrackMetadata,
+    *,
+    has_embedded_cover: bool,
+) -> ProjectTrackInfo:
+    protected = current.protected_fields()
+    if not protected:
+        return _track_info_from_metadata(meta, has_embedded_cover=has_embedded_cover)
+    return ProjectTrackInfo(
+        title=current.title if "title" in protected else meta.title,
+        artist=current.artist if "artist" in protected else meta.artist,
+        genre=current.genre if "genre" in protected else meta.genre,
+        duration_sec=meta.duration_sec,
+        sample_rate=meta.sample_rate,
+        channels=meta.channels,
+        has_embedded_cover=has_embedded_cover,
+        source_filename=meta.source_filename,
+        metadata_source="manual",
+        manual_fields=_ordered_manual_fields(protected),
+    )
+
+
 def merge_analysis_result(
     current: SongProject,
     meta: TrackMetadata,
@@ -111,18 +157,9 @@ def merge_analysis_result(
 ) -> SongProject:
     """Merge audio analysis results into the latest SongProject without overwriting manual tags."""
     has_embedded = current.assets.cover_source == "embedded"
-    if current.track.metadata_source == "manual":
-        merged_track = current.track.model_copy(
-            update={
-                "duration_sec": meta.duration_sec,
-                "sample_rate": meta.sample_rate,
-                "channels": meta.channels,
-                "has_embedded_cover": has_embedded,
-                "source_filename": meta.source_filename,
-            }
-        )
-    else:
-        merged_track = _track_info_from_metadata(meta, has_embedded_cover=has_embedded)
+    merged_track = _merge_track_with_protection(
+        current.track, meta, has_embedded_cover=has_embedded
+    )
     updates = _analyzed_project_updates(
         current, merged_track=merged_track, overview=overview, features_relpath=features_relpath
     )
@@ -220,8 +257,10 @@ def build_analyzed_upload_commit(
     if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
         if staged.cover_relpath:
             superseded.append(staged.cover_relpath)
-    merged_track = _track_info_from_metadata(
-        features.metadata, has_embedded_cover=next_assets.cover_source == "embedded"
+    merged_track = _merge_track_with_protection(
+        cur.track,
+        features.metadata,
+        has_embedded_cover=next_assets.cover_source == "embedded",
     )
     updates = _analyzed_project_updates(
         cur, merged_track=merged_track, overview=overview, features_relpath=features_relpath
@@ -281,10 +320,22 @@ def build_assets_only_commit(
         updates["status"] = "assets_uploaded"
         updates["audio_overview"] = None
         updates["audio_features_relpath"] = None
-        updates["track"] = ProjectTrackInfo(
-            source_filename=staged.audio_filename,
-            has_embedded_cover=next_assets.cover_source == "embedded",
-        )
+        protected = cur.track.protected_fields() if cur.assets.audio_relpath is None else set()
+        if protected:
+            updates["track"] = ProjectTrackInfo(
+                title=cur.track.title if "title" in protected else "",
+                artist=cur.track.artist if "artist" in protected else "",
+                genre=cur.track.genre if "genre" in protected else "Electronic",
+                source_filename=staged.audio_filename,
+                has_embedded_cover=next_assets.cover_source == "embedded",
+                metadata_source="manual",
+                manual_fields=_ordered_manual_fields(protected),
+            )
+        else:
+            updates["track"] = ProjectTrackInfo(
+                source_filename=staged.audio_filename,
+                has_embedded_cover=next_assets.cover_source == "embedded",
+            )
         updates["steps"] = cur.steps.model_copy(
             update={
                 "upload": "completed",

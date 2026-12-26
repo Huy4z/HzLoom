@@ -25,7 +25,9 @@ export function LlmSettingsPanel({
   const [baseUrl, setBaseUrl] = useState(config?.base_url ?? "");
   const [model, setModel] = useState(config?.model ?? "");
   const [apiKey, setApiKey] = useState("");
-  const [autoKickstart, setAutoKickstart] = useState(config?.auto_kickstart ?? false);
+  const [autoKickstart, setAutoKickstart] = useState(
+    config?.auto_kickstart ?? false,
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -82,8 +84,9 @@ export function LlmSettingsPanel({
         <div>
           <h3 className="card__title">自定义 OpenAI-Compatible 模型配置</h3>
           <p className="card__subtitle">
-            支持 DeepSeek、OpenAI 及任意兼容接口。API Key 独立隔离存储，不泄露到工程或公开配置；
-            不配置也可 100% 纯手动使用工作台。
+            支持 DeepSeek、OpenAI 及任意兼容接口。API Key
+            独立隔离存储，不泄露到工程或公开配置； 不配置也可 100%
+            纯手动使用工作台。
           </p>
         </div>
         <div className="actions-row">
@@ -123,13 +126,18 @@ export function LlmSettingsPanel({
 
         <label className="field">
           <span className="field__label">
-            API Key {config?.has_api_key ? `（已保存：${config.api_key_masked}）` : "（未配置）"}
+            API Key{" "}
+            {config?.has_api_key
+              ? `（已保存：${config.api_key_masked}）`
+              : "（未配置）"}
           </span>
           <input
             type="password"
             className="input"
             aria-label="LLM API Key"
-            placeholder={config?.has_api_key ? "留空保持现有密钥不变" : "sk-..."}
+            placeholder={
+              config?.has_api_key ? "留空保持现有密钥不变" : "sk-..."
+            }
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             disabled={busy || testing}
@@ -137,14 +145,20 @@ export function LlmSettingsPanel({
         </label>
       </div>
 
-      <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}>
+      <label
+        className="field"
+        style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}
+      >
         <input
           type="checkbox"
           checked={autoKickstart}
           onChange={(e) => setAutoKickstart(e.target.checked)}
           disabled={busy || testing}
         />
-        <span>音频分析完成后自动触发 AI 智能起手</span>
+        <span>
+          音频分析完成后自动触发 AI
+          智能起手（默认关闭；仅对默认新工程生效，保护手改曲目信息与已有笔记，失败时不自动写入）
+        </span>
       </label>
 
       {testResult && (
@@ -153,14 +167,18 @@ export function LlmSettingsPanel({
           role="status"
         >
           <span>
-            {testResult.ok ? "连通性正常" : "连通性失败"}：{testResult.message}（
-            {testResult.latency_ms}ms）
+            {testResult.ok ? "连通性正常" : "连通性失败"}：{testResult.message}
+            （{testResult.latency_ms}ms）
           </span>
         </div>
       )}
 
       <div className="actions-row">
-        <button type="submit" className="btn btn--primary" disabled={busy || testing}>
+        <button
+          type="submit"
+          className="btn btn--primary"
+          disabled={busy || testing}
+        >
           保存模型配置
         </button>
         <button
