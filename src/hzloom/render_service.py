@@ -38,28 +38,15 @@ from hzloom.render_artifacts import (
 from hzloom.render_manifest import (
     EnvSignatureFn,
     RenderEnvironmentSignature,
-    build_render_input_signature,
     resolve_render_env_signature,
     update_manifest_status,
 )
-from hzloom.render_models import (
-    FullRenderRequest as FullRenderRequest,
-)
-from hzloom.render_models import (
-    RenderConflictError as RenderConflictError,
-)
-from hzloom.render_models import (
-    RenderJobResponse as RenderJobResponse,
-)
-from hzloom.render_models import (
-    RerunStepName as RerunStepName,
-)
-from hzloom.render_models import (
-    StepRerunRequest as StepRerunRequest,
-)
-from hzloom.render_models import (
-    StepRerunResponse as StepRerunResponse,
-)
+from hzloom.render_models import FullRenderRequest as FullRenderRequest
+from hzloom.render_models import RenderConflictError as RenderConflictError
+from hzloom.render_models import RenderJobResponse as RenderJobResponse
+from hzloom.render_models import RerunStepName as RerunStepName
+from hzloom.render_models import StepRerunRequest as StepRerunRequest
+from hzloom.render_models import StepRerunResponse as StepRerunResponse
 from hzloom.render_queue_runner import (
     RenderExecutionConfig,
     RenderJobPlan,
@@ -71,8 +58,11 @@ from hzloom.render_recovery import (
 )
 from hzloom.render_resume import (
     ResolvedFramePlan,
-    resolve_encode_only_plan,
-    resolve_render_frames_plan,
+    resolve_request_frame_plan,
+)
+from hzloom.render_speedup_policy import (
+    DEFAULT_RENDER_SPEEDUP_POLICY,
+    RenderSpeedupPolicy,
 )
 from hzloom.render_state_store import (
     enrich_render_state_with_queue,
@@ -83,7 +73,6 @@ from hzloom.scene_source import (
     SceneSource,
     collect_pinned_input_hashes,
     resolve_project_scene_binding,
-    resolve_requested_scene_source,
 )
 
 
@@ -102,6 +91,7 @@ class RenderService:
         now_fn: Callable[[], datetime] | None = None,
         templates_root: str | Path | None = None,
         env_signature_fn: EnvSignatureFn | None = None,
+        speedup_policy: RenderSpeedupPolicy | None = None,
     ) -> None:
         self._store = store
         self._runner: FullRenderRunner = runner or BlenderFullRenderRunner(
@@ -111,6 +101,7 @@ class RenderService:
         self._gpu_queue: SharedGpuQueue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
         self._templates_root = templates_root
         self._env_signature_fn = env_signature_fn
+        self._speedup_policy: RenderSpeedupPolicy = speedup_policy or DEFAULT_RENDER_SPEEDUP_POLICY
         self._config = RenderExecutionConfig(
             stall_timeout_sec=stall_timeout_sec,
             terminate_grace_sec=terminate_grace_sec,
@@ -187,6 +178,10 @@ class RenderService:
     @property
     def gpu_queue(self) -> SharedGpuQueue:
         return self._gpu_queue
+
+    @property
+    def speedup_policy(self) -> RenderSpeedupPolicy:
+        return self._speedup_policy
 
     def _acquire_render_inputs(
         self,
@@ -290,6 +285,7 @@ class RenderService:
         resolved: ResolvedFramePlan,
         project: SongProject,
         scene_source: SceneSource,
+        png_compression: int,
     ) -> RenderState:
         now = self._now_fn()
         return RenderState(
@@ -301,7 +297,7 @@ class RenderService:
             width=resolved.width,
             height=resolved.height,
             fps=resolved.fps,
-            png_compression=request.png_compression,
+            png_compression=png_compression,
             total_frames=resolved.total_frames,
             completed_frames=resolved.total_frames if request.encode_only else 0,
             skipped_frames=resolved.total_frames if request.encode_only else 0,
@@ -327,58 +323,29 @@ class RenderService:
         inputs: ResolvedProjectInputs,
         duration_sec: float,
         binding: ResolvedSceneBinding,
-    ) -> ResolvedFramePlan:
+    ) -> tuple[ResolvedFramePlan, int]:
         preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
-        width = request.width or preset_w
-        height = request.height or preset_h
-        fps = request.fps or preset_fps
-        total_frames = max(1, int(round(duration_sec * fps)))
-        sig = build_render_input_signature(
-            preset=request.preset,
-            width=width,
-            height=height,
-            fps=fps,
-            duration_sec=duration_sec,
-            total_frames=total_frames,
-            project=inputs.project,
-            audio_path=inputs.audio_path,
-            features_path=inputs.features_path,
-            cover_path=inputs.cover_path,
-            background_path=inputs.background_path,
-            custom_scene_blend=binding.custom_scene_blend,
-            render_env=self._current_env_signature(),
-            templates_root=self._templates_root,
-            bound_assets_dir=binding.bound_assets_dir,
+        speedup = self._speedup_policy.resolve_for_request(
+            request,
+            width=request.width or preset_w,
+            height=request.height or preset_h,
+            fps=request.fps or preset_fps,
+            scene_source=binding.scene_source,
         )
-        if request.encode_only:
-            explicit_src = resolve_requested_scene_source(
-                scene_source=request.scene_source,
-                use_custom_scene=request.use_custom_scene,
-            )
-            requested_custom = None if explicit_src is None else (explicit_src == "custom_scene")
-            return resolve_encode_only_plan(
-                store=self._store,
-                project_id=project_id,
-                inputs=sig,
-                audio_path=inputs.audio_path,
-                source_job_id=request.source_job_id,
-                explicit_fields=set(request.model_fields_set),
-                requested_preset=request.preset,
-                requested_width=request.width,
-                requested_height=request.height,
-                requested_fps=request.fps,
-                requested_use_custom_scene=requested_custom,
-            )
-        return resolve_render_frames_plan(
+        plan = resolve_request_frame_plan(
             store=self._store,
             project_id=project_id,
             job_id=job_id,
-            inputs=sig,
-            audio_path=inputs.audio_path,
-            resume=request.resume,
-            png_compression=request.png_compression,
+            request=request,
+            inputs=inputs,
+            duration_sec=duration_sec,
+            binding=binding,
+            render_env=self._current_env_signature(),
+            png_compression=speedup.png_compression,
+            templates_root=self._templates_root,
             now_fn=self._now_fn,
         )
+        return plan, speedup.png_compression
 
     def _pin_render_inputs(
         self,
@@ -407,7 +374,7 @@ class RenderService:
         occupancy: OccupancyHandle,
         stop_event: threading.Event,
     ) -> RenderJobPlan:
-        resolved = self._resolve_frame_plan(
+        resolved, effective_compression = self._resolve_frame_plan(
             project_id, job_id, request, inputs, duration_sec, binding
         )
         effective_source: SceneSource = (
@@ -423,6 +390,7 @@ class RenderService:
             resolved=resolved,
             project=inputs.project,
             scene_source=effective_source,
+            png_compression=effective_compression,
         )
         return RenderJobPlan(
             project_id=project_id,
@@ -445,7 +413,7 @@ class RenderService:
             custom_scene_blend=binding.custom_scene_blend,
             lease=inputs.lease,
             occupancy=occupancy,
-            png_compression=request.png_compression,
+            png_compression=effective_compression,
             scene_source=binding.scene_source,
             bound_assets_dir=binding.bound_assets_dir,
             pinned_input_hashes=self._pin_render_inputs(binding, inputs, resolved.audio_path),
