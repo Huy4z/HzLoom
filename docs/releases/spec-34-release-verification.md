@@ -1,9 +1,9 @@
 # Spec #34 发布包验收与回退演练报告（Issue #51）
 
-- **结论**：`Status: PASSED`
-- **已验证提交**：`fc9b8228d352b488ea0e75f914e5ad2dc50543a3`（`feat/spec-34-issue-51`，`HEAD`）
-- **上一可运行发布包基线**：`0aef9fee10a42b50ffd81e5aea9a60b3302db834`（`0aef9fe`）
-- **验收时间**：2026-12-26（UTC `2026-12-26T07:33:10Z`）
+- **结论**：`Status: PASSED`（21 项验收检查 + 3 项回退演练检查全部通过）
+- **已验证发布代码提交**：`a529d2c389d6dc5b773a76f8f505fdc03c1bfac1`（`a529d2c`，验收时 `feat/spec-34-integration` HEAD；随后仅追加本报告与发布说明的文档更新提交，不再改动代码）
+- **上一可运行发布包基线**：`b11b9bb6244c40f5155772893401da6673fa2c1d`（`b11b9bb`，`origin/main`，含 #35–#38 工具链/旧样例/双页签 `edit_version` 与 `notes_version` 保护）
+- **验收时间**：2026-12-26（UTC `2026-12-26T08:19:28Z`）
 - **结构化指标/校验值**：[spec-34-release-acceptance.json](./spec-34-release-acceptance.json)
 - **发布说明与回退手册**：[spec-34-release-notes.md](./spec-34-release-notes.md)
 - **产物根目录（gitignored）**：`.scratch/release-acceptance-51`
@@ -11,22 +11,26 @@
 ## 1. 执行命令
 
 ```bash
-# 仓库质量门禁（已通过）
+# 仓库质量门禁（在发布代码提交 a529d2c 上通过）
 make format && make lint && make check
 
-# 干净环境发布包构建 + 软件/真机 GPU 验收 + 回退演练（已通过）
+# 干净环境发布包构建 + 软件/真机 GPU 验收 + b11b9bb 回退演练（通过）
+# 注意：生成的报告写入 .scratch/，不覆盖本叙事报告
 uv run --locked python -m tools.release_acceptance.cli run \
-  --repo-root . --new-revision HEAD --previous-revision 0aef9fe \
+  --repo-root . --new-revision HEAD --previous-revision b11b9bb \
   --artifacts-dir .scratch/release-acceptance-51 \
-  --report-json docs/releases/spec-34-release-acceptance.json \
-  --report-markdown docs/releases/spec-34-release-verification.md
+  --report-json .scratch/release-acceptance-51/generated-report.json \
+  --report-markdown .scratch/release-acceptance-51/generated-report.md
 
-# 针对性真机 GPU 回归测试（已通过）
+# 针对性真机 GPU 回归测试（通过）
 uv run --locked python -m pytest -q -s -m gpu \
   tests/test_visual_baseline_gpu.py tests/test_templates_gpu.py \
   tests/test_third_template_gpu.py tests/test_escape_hatch_gpu.py \
   tests/test_full_render_gpu.py tests/test_pipeline_smoke.py
 ```
+
+验收工具改动：`--skip-frontend-tests` 已移除（发布构建/验收始终运行 `npm test`）；`--skip-gpu` 为仅软件检查模式并返回退出码 `2`，绝不作为发布门禁通过；
+`--revision WORKTREE` 被拒绝；`run` 重跑时保留 `packages/previous` 与 `archives/`；报告禁止覆盖 `docs/` 下文件（除非显式隐藏开关）。
 
 ## 2. 环境与发布包
 
@@ -37,43 +41,52 @@ uv run --locked python -m pytest -q -s -m gpu \
 | Node / npm | Node `26.15.0` / npm `11.21.3` |
 | Blender | `5.1.2`（OpenGL，无头 EEVEE） |
 | FFmpeg / ffprobe | `8.0.1-3ubuntu2`（`h264_nvenc`） |
-| GPU / 驱动 | NVIDIA GeForce RTX 4060 Laptop GPU（8188 MiB）/ `620.73.04` |
+| GPU / 驱动 | NVIDIA GeForce RTX 4060 Laptop GPU（8188 MiB）/ `620.73.04`（运行期动态探测并记录，不再硬编码型号） |
 | 干净环境导入来源 | `.scratch/release-acceptance-51/clean-env/new/lib/python3.14/site-packages/hzloom/__init__.py`（版本 `0.1.0`，零源码树导入） |
 
 | 发布包产物 | 路径 | SHA-256 | 大小 |
 | :--- | :--- | :--- | ---: |
-| 新发布 manifest | `.scratch/release-acceptance-51/packages/new/release-manifest.json` | `84230a5ab7bf5b0ab2c91eb78d9b27186ef50114e798867795c155742c6e908b` | 6171 B |
-| 新发布 wheel | `.scratch/release-acceptance-51/packages/new/dist/hzloom-0.1.0-py3-none-any.whl` | `8b2a66118b009a640abc79bf04be537c96644805de6a58580e7da374ee114468` | 216272 B |
-| 新发布归档 | `.scratch/release-acceptance-51/archives/hzloom-new-fc9b822.tar.gz` | `fd09513ea2b14f85583054895f0938fb7044aec34ece4b50c7293be02f2ce737` | 723475 B |
-| 上一发布 manifest | `.scratch/release-acceptance-51/packages/previous/release-manifest.json` | `3ade8f5ddb10199daeb075d5dfbd5e6d60b85482f067460114608a246d27dce0` | 3807 B |
-| 上一发布 wheel | `.scratch/release-acceptance-51/packages/previous/dist/hzloom-0.1.0-py3-none-any.whl` | `b39190ddb5ff8afeb599cdcf6bf4b96e4628c6092aec9a049c49da9da7825359` | 115908 B |
-| 上一发布归档（隔离保留） | `.scratch/release-acceptance-51/archives/hzloom-previous-0aef9fe.tar.gz` | `cb89713a7c78d333855c95bfdc17b733c4fa29de207472c0fcdd58586b584313` | 507972 B |
+| 新发布 manifest | `.scratch/release-acceptance-51/packages/new/release-manifest.json` | `67ce8efff25ee2c7bf9a1e3a25d65380e7469bd1ee998c016f1c3170fa40a6ad` | 6409 B |
+| 新发布 wheel | `.scratch/release-acceptance-51/packages/new/dist/hzloom-0.1.0-py3-none-any.whl` | `fb3654c47d5e8d1a3b2da284022d4254f053092b58a22e0d6523bb52b3a1388d` | 231471 B |
+| 新发布归档 | `.scratch/release-acceptance-51/archives/hzloom-new-a529d2c.tar.gz` | `d9baf2f24c7bf93a47ad14c6852e1c34e4b24eaa75dd5ac3933ca247afdf40d9` | 738733 B |
+| 上一发布 manifest | `.scratch/release-acceptance-51/packages/previous/release-manifest.json` | `4b8541ab46448b0f4fcb74a6d4030053d06c8c7198e6f66d4b9abc5cbe72d91f` | 4027 B |
+| 上一发布 wheel | `.scratch/release-acceptance-51/packages/previous/dist/hzloom-0.1.0-py3-none-any.whl` | `cdcc28917b96d889481dbbc21ddade0963b75aecd9174634efdbb3875cd0c5fc` | 118904 B |
+| 上一发布归档（隔离保留） | `.scratch/release-acceptance-51/archives/hzloom-previous-b11b9bb.tar.gz` | `21406ca6dd38453c9fc3879a921568661efe6951c99caed2d8e92ff23c7e9cbd` | 512377 B |
 
-## 3. 软件与真机 GPU 验收结果（20/20 通过）
+## 3. 软件与真机 GPU 验收结果（21/21 通过）
 
 | 检查项 | 状态 | 耗时 (s) | 关键结果 |
 | :--- | :---: | ---: | :--- |
-| `make lint` / `mypy` / CPU pytest / web test / web build | PASS | — | `ruff` 与质量预算通过；`mypy` 122 文件无问题；`253 passed, 1 skipped, 13 deselected`；前端 17 文件 60 用例通过并完成 Vite 构建 |
-| `prepare_isolated_inputs` | passed | 0.013 | 旧工程与参考媒体复制到隔离目录，原件未改动 |
-| `launch_clean_release_server` | passed | 1.238 | 干净 venv 从发布包启动 API，健康检查就绪 |
-| `clean_import_and_launch` | passed | 0.459 | `hzloom` 从 venv `site-packages` 导入；模板列表含新包全部模板；CLI help 正常 |
-| `frozen_legacy_http_contract` | passed | 0.003 | 冻结 329f6f3 OpenAPI 契约兼容 |
+| `prepare_isolated_inputs` | passed | 0.012 | 5 个旧工程与参考媒体复制到隔离目录，原件未改动 |
+| `launch_clean_release_server` | passed | 1.339 | 干净 venv 从发布包启动 API，健康检查就绪 |
+| `repo_quality_gate` | passed | 64.365 | `ruff`、`quality.py` 预算、`mypy`（147 源文件）与后端非 GPU pytest（`379 passed, 1 skipped, 13 deselected`）全部通过并留存日志 |
+| `clean_import_and_launch` | passed | 0.456 | `hzloom` 从 venv `site-packages` 导入；3 套模板可用；36 个 OpenAPI 路径；CLI help 正常 |
+| `frozen_legacy_http_contract` | passed | 0.003 | 冻结 329f6f3 OpenAPI（31 操作、51 schema，含 `properties` 中名为 `title`/`description` 的字段）结构兼容 |
 | `frontend_dist_launch` | passed | 0.107 | 干净 venv 静态服务返回 `web-dist/index.html` 及全部资源 200 |
-| `legacy_project_read_write` | passed | 0.406 | 5 旧工程读取/素材/特征/笔记/归档筛选/写入持久化/手改保护/中断帧只编码拒绝 400 全部通过 |
-| `draft_recovery` | passed | 0.021 | 过期编辑版本与笔记版本均返回 409 并保留已保存值；干净快照前端草稿测试通过 |
-| `reference_media_compat` | passed | 1.838 | 3 份保留 MP4 哈希/规格/解码通过；手改视频绿色标记中心占比 51.25% |
-| `gpu_cli_probe` | passed | 1.146 | Blender 5.1.2 + NVIDIA RTX 4060，无软渲染回退 |
-| `template_cyber_hud_gpu` | passed | 8.089 | 24 帧完成；640×360@24fps，1.0s，H.264/AAC，BT.709/tv，音画差 `0.0s`，对齐偏移 `0.0ms`/相似度 `1.0` |
-| `template_anime_ambient_gpu` | passed | 7.426 | 同上；24 帧完成，媒体与音画同步指标一致 |
-| `previous_release_baseline_previews` | passed | 5.214 | 0aef9fe 干净环境启动并渲染 3 份基线帧 |
-| `legacy_manual_scene_custom_gpu` | passed | 10.060 | 旧手改场景出片 24 帧完成；中帧绿色手改像素占比 `0.520352`，中心绿色占优 |
-| `escape_hatch_slotted_action_gpu` | passed | 7.513 | 真实 Blender 5.1.2 手改生成 1 个分槽 Action（1 slot、layered、3 F-Curve）；导出保护 409；t=0.2→0.8 标记质心位移 `0.2436` |
-| `visual_parity_previous_release` | passed | 1.189 | `cyber-hud` / `anime-ambient` / `manual-scene` 与 0aef9fe 基线全帧及 `title`/`cover`/`spectrum` 区域平均差 `0.0/255`、显著差异 `0.000%`；单帧与全片第 1 帧一致性同为 `0.0/255` |
-| `queue_cancel_resume_gpu` | passed | 15.807 | 运行中删除 409；取消终态 `cancelled` 保留 3 有效帧；续渲 `resumed=true, skipped_frames=3/24` 补齐并发布完整 MP4；对齐 `0.0ms`/相似度 `0.99999` |
-| `ai_disabled_full_flow_gpu` | passed | 9.367 | 未配置 LLM，`ai-tune/propose` 与 `ai-tune` 均 `unconfigured` 不写入；手动编辑/笔记保留并完成预览与 24 帧 MP4 |
-| `legacy_cli_preview_gpu` | passed | 10.826 | 干净 venv `hzloom preview` 产出 PNG + MP4，媒体与音画对齐通过 |
+| `legacy_project_read_write` | passed | 0.398 | 5 旧工程读取/素材/特征 30 帧/笔记/写入持久化/手改保护/中断帧只编码拒绝 400 全部通过 |
+| `draft_recovery` | passed | 0.021 | 过期 `edit_version` 与 `notes_version` 均返回 409 并保留已保存值；干净快照前端 `npm test`（18 文件 72 用例）通过 |
+| `reference_media_compat` | passed | 2.200 | 3 份保留 MP4 哈希/规格/解码通过；手改视频绿色标记中心占比 51.25% |
+| `gpu_cli_probe` | passed | 1.274 | Blender 5.1.2 + 动态探测 NVIDIA GPU，无软渲染回退 |
+| `template_cyber_hud_gpu` | passed | 8.814 | 24 帧完成；640×360@24fps、1.0s、H.264/AAC、BT.709/tv；音画差 `0.0s`，对齐偏移 `0.0ms`/相似度 `1.0` |
+| `template_anime_ambient_gpu` | passed | 7.873 | 同上；24 帧完成，媒体与音画同步指标一致 |
+| `previous_release_baseline_previews` | passed | 5.299 | `b11b9bb` 干净环境启动并渲染 3 份基线帧（cyber-hud/anime-ambient/manual-scene） |
+| `legacy_manual_scene_custom_gpu` | passed | 10.460 | 旧手改场景出片 24 帧完成；中帧绿色手改像素占比 `0.520352`，中心绿色占优；旧工程 `legacy-art/` 绑定资源兼容 |
+| `escape_hatch_slotted_action_gpu` | passed | 7.542 | 真实 Blender 5.1.2 手改生成 1 个分槽 Action（1 slot、layered、3 F-Curve）；导出保护 409；t=0.2→0.8 标记质心位移 `0.2436` |
+| `visual_parity_previous_release` | passed | 1.257 | `cyber-hud` / `anime-ambient` / `manual-scene` 与 `b11b9bb` 基线全帧及 `title`/`cover`/`spectrum` 区域每通道平均差 `0.0/255`、显著差异 `0.000%`；单帧与全片第 1 帧一致性同为 `0.0/255` |
+| `queue_cancel_resume_gpu` | passed | 18.866 | 运行中删除 409；取消终态 `cancelled` 保留 3 有效帧；续渲 `resumed=true, skipped_frames=3/24` 补齐并发布完整 MP4；随后再次取消未破坏已发布 MP4（前后 SHA-256 均为 `65379fe1...`）；对齐 `0.0ms`/相似度 `0.99999` |
+| `ai_disabled_full_flow_gpu` | passed | 9.790 | 未配置 LLM，`ai-tune/propose` 与 `ai-tune` 均 `unconfigured` 不写入；手动编辑/笔记保留并完成预览与 24 帧 MP4 |
+| `legacy_cli_preview_gpu` | passed | 10.771 | 干净 venv `hzloom preview` 产出 PNG + MP4，媒体与音画对齐通过 |
 | `source_fixtures_unchanged` | passed | 0.004 | 旧工程 fixture MANIFEST 哈希保持不变 |
 | `acceptance_server_shutdown` | passed | 0.000 | 验收服务进程正常退出 |
+
+仓库质量门禁本身（`make format && make lint && make check`，代码提交 `a529d2c`）：
+`ruff` 与 `quality.py` 通过；`mypy` 147 源文件无问题；后端 `379 passed, 1 skipped, 13 deselected`；
+前端 18 个测试文件 / 72 用例全部通过；`tsc --noEmit && vite build` 成功；冻结旧工程样例校验通过。
+
+**媒体规格实测共同结果**：所有产物 MP4 均为 640×360、24.0 fps、H.264 `yuv420p`、BT.709 `bt709/tv`、AAC 48 kHz 2 声道；
+视频/音频/容器时长均为 `1.0s`、视频帧数 24、`ffprobe` 音视频时长差 `0.0s`，音频相关性对齐偏移 `0.0ms`
+（CYBER/ANIME/手改场景/CLI 预览相似度 `1.0`，续渲/AI 关闭流程相似度 `0.99999`）。关键帧与最终 MP4 的路径、大小、
+SHA-256 均记录在结构化报告 JSON 的 `artifacts` 分区（28 个关键帧、24 个媒体文件、37 个 GPU/CLI 产物、56 个日志、35 个探测结果）。
 
 ### 3.1 模板关键帧与成片校验值
 
@@ -94,25 +107,34 @@ uv run --locked python -m pytest -q -s -m gpu \
 | AI 关闭流程 | final.mp4（298811 B） | `.scratch/release-acceptance-51/media/ai-disabled/final.mp4` | `14e17aba7abd2cda7d2b3af112d3265a0bee4a05484597a79b2346cd25db4797` |
 | AI 关闭流程 | mid (0.5s) | `.scratch/release-acceptance-51/keyframes/ai-disabled/mid.png` | `f4fc0fa45bef491776f21d4a4aff6324096def26d53a95bff3d65a0975adaf5b` |
 | CLI 预览 | preview.mp4（266424 B） | `.scratch/release-acceptance-51/gpu/cli-preview/preview.mp4` | `2df38ad7a0b95adfd38f83f7c45492b0026b93d4ceb226e12bc5f8d6abf69f1f` |
-| 逃生舱分槽动作 | 手改后 scene.blend | `.scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/scene.blend` | `baa75abdae0af7b938e2c072850d0b183666aa0fe9be1e48db8c8c8fa4491913` |
+| 逃生舱分槽动作 | 手改后 scene.blend | `.scratch/release-acceptance-51/data/acceptance/projects/legacy-analyzed/scene.blend` | `a933aa3c61e34f510a957b6594ed28ee7970296611227a531abd3e0207b79bff` |
 
 其余关键帧（三套模板/手改/续渲/AI 关闭/CLI 预览的 start/mid/end、逃生舱 t=0.2/0.8 预览、旧版基线帧与参考媒体帧）
-以及全部 55 个日志、35 个探测 JSON、37 个 CLI/GPU 中间产物的路径、大小与 SHA-256 均在
+以及全部 56 个日志、35 个探测 JSON、37 个 CLI/GPU 中间产物的路径、大小与 SHA-256 均在
 [spec-34-release-acceptance.json](./spec-34-release-acceptance.json) 的 `artifacts` 分区记录。
 
 ## 4. 回退演练结果（3/3 通过，release-blocking）
 
+回退演练在独立副本目录 `.scratch/release-acceptance-51/data/acceptance/rollback/` 上执行，步骤与实测结果：
+
 | 步骤 | 结果 |
 | :--- | :--- |
-| 1. 隔离保存上一发布包 | 0aef9fe 包目录 `.scratch/release-acceptance-51/packages/previous` 与归档 `archives/hzloom-previous-0aef9fe.tar.gz`（SHA-256 `cb89713a...`）保留 |
-| 2. 新版本应用用户改动 | 工程副本根 `.scratch/release-acceptance-51/data/acceptance/rollback/projects`；`legacy-analyzed` 修改名称、曲名/歌手/流派、频谱样式/主色、文字标题与手写笔记；`legacy-draft-minimal` 改名；`legacy-archived` 改名且保持归档 |
-| 3. 启动任务并干净停止新队列 | 新版本全片任务运行中删除返回 409；取消终态 `status=cancelled, phase=cancelled`，保留 1 个有效帧；`stopped_cleanly=true`；Blender/FFmpeg 进程全部退出；新服务正常停止 |
-| 4. 旧版恢复、读取与改动保留 | 0aef9fe 服务健康启动，读取全部旧工程/素材/特征/手改保护；9 项编辑值与 `notes.md` 内容逐项比对全部保留；旧版再保存工程名后重读仍保留全部用户改动 |
-| 5. 总判定 | **PASSED**；任一编辑丢失、读取失败或进程未退出都会导致非零退出与报告 `status=failed`，阻止发布 |
+| 1. 隔离保存上一发布包 | 从 `b11b9bb` 构建并校验上一发布包；归档 `.scratch/release-acceptance-51/archives/hzloom-previous-b11b9bb.tar.gz`（SHA-256 `21406ca6...`）在多次重跑间保留 |
+| 2. 新版本应用用户改动 | 在 3 个旧工程副本上应用名称、曲名/歌手/流派、频谱样式/主色、文字标题与手写笔记；`legacy-analyzed` 记录 `edit_version=2, notes_version=2`，`legacy-draft-minimal` 为 `2/1`，`legacy-archived` 为 `2/1` |
+| 3. 启动任务并干净停止新队列 | 新版本全片任务运行中删除返回 409；取消终态 `status=cancelled, phase=cancelled`，保留 1 个有效帧；Blender/FFmpeg 进程全部退出；新服务正常停止 |
+| 4. 旧版恢复、读取与改动保留 | `b11b9bb` 服务健康启动，读取全部旧工程/素材/特征/手改保护；全部编辑值与 `notes.md` 内容保留；`edit_version`/`notes_version` 保持为 `2/2`、`2/1`、`2/1` |
+| 5. 旧版再保存并重读 | 用 `b11b9bb` PATCH 改名并保存笔记后，`legacy-analyzed` 的 `edit_version`/`notes_version` 递增为 `3/3`，此前全部用户字段与笔记仍保留，未发生新字段丢失或版本回退 |
+| 6. 总判定 | **PASSED**；任一编辑/版本丢失、读取失败或进程未退出都会导致非零退出与报告 `status=failed`，阻止发布 |
+
+> `b11b9bb` 已包含 #35–#38 的 `edit_version` 与 `notes_version` 双版本保护，但早于本分支新增的
+> `published_previews` / `published_outputs` 元数据字段；演练验证的是 `b11b9bb` 支持的全部用户可见字段、
+> `edit_version`/`notes_version` 与笔记内容在回退及旧版再保存后完整保留。
 
 ## 5. 备注
 
-- 本轮按任务指定使用 `origin/main` 之前的基线提交 `0aef9fe` 构建上一可运行发布包；当前 `origin/main` 已推进到 `b11b9bb`（包含独立工具链/双页签修复且为本分支祖先），后续发布可将 `--previous-revision` 指向新的上一验收提交。
-- 旧版 `0aef9fe` 不认识新增元数据字段（读取时忽略、重新保存时丢弃），但用户可见旧字段与笔记在演练中完整保留；若未来改变旧字段格式须先扩展回退演练。
-- 导出提速保持按路径独立开关，当前全部路径默认 `png_compression=15` 与逐帧 `write_still=True`；`#49` 为 NO-GO，功能发布不等待提速实验成功，详见
-  [render-speedup-policy.md](../development/render-speedup-policy.md) 与本轮 [release notes](./spec-34-release-notes.md)。
+- 本轮按 Ticket #51 使用实际上一可运行发布基线 `b11b9bb`（`origin/main`，含 #35–#38），并在修复后的发布代码提交 `a529d2c` 上完成干净环境安装、启动、软件与真机检查。
+- 代码审查修复后，导出提速维持按路径独立开关：当前全部路径默认 `png_compression=15` 与逐帧 `write_still=True`；`#49` 为 NO-GO，
+  `adoption_gate.py` 已强制执行全部时间/波动/磁盘/画质/音画同步/生命周期门槛，仓库提交的基准数据评估为 `retain_baseline`（未通过采用门槛），详见
+  [render-speedup-policy.md](../development/render-speedup-policy.md) 与 [png-compression-benchmark.md](../research/png-compression-benchmark.md)。
+- 本轮发布修复了代码审查发现的 AI 写入保护、路径/符号链接隔离、占用互斥、手改场景保护、预览取消、续渲与出处记录、模板契约、前端隔离、发布工具 fail-closed 与采用门槛等问题；
+  对应回归测试已纳入 `make check` 与验收的 `repo_quality_gate`。
