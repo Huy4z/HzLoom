@@ -170,6 +170,7 @@ def _artifacts_section(ws: ReleaseWorkspace) -> dict[str, Any]:
         "root": _relative(ws.artifacts_dir, ws.repo_root),
         "keyframes": artifact_tree(ws.keyframes_dir, repo_root=ws.repo_root),
         "media": artifact_tree(ws.media_dir, repo_root=ws.repo_root),
+        "gpu": artifact_tree(ws.artifacts_dir / "gpu", repo_root=ws.repo_root),
         "logs": artifact_tree(ws.logs_dir, repo_root=ws.repo_root),
         "probes": artifact_tree(ws.probes_dir, repo_root=ws.repo_root),
     }

@@ -51,6 +51,11 @@ def check_clean_import_and_server(ws: ReleaseWorkspace) -> dict[str, Any]:
     )
     if "gpu-check" not in cli["stdout"] or "preview" not in cli["stdout"]:
         raise ReleaseAcceptanceError("hzloom CLI help is missing gpu-check/preview commands")
+    ws.extra["import_provenance"] = {
+        "hzloom_file": str(resolved),
+        "hzloom_version": imported.get("hzloom_version"),
+        "distribution_version": imported.get("distribution_version"),
+    }
     health = expect_json(ws.http("GET", "/api/health"), 200, "GET /api/health")
     if health.get("status") != "ok":
         raise ReleaseAcceptanceError(f"Health endpoint returned {health}")
