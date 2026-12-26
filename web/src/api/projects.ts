@@ -10,6 +10,7 @@ export type StepStatus = "pending" | "running" | "completed" | "failed";
 export type CoverSource = "none" | "uploaded" | "embedded";
 export type BackgroundSource = "none" | "uploaded" | "cover_reuse";
 export type MetadataSource = "tags" | "filename_fallback" | "manual";
+export type TrackMetadataField = "title" | "artist" | "genre";
 
 export type BackgroundMode = "artwork" | "blurred_cover";
 export type CoverShape = "square" | "circle" | "hidden";
@@ -121,12 +122,16 @@ export interface TemplateListResponse {
   items: TemplateSummary[];
 }
 
+export type SceneSource = "workbench" | "custom_scene";
+
 export interface FramePreviewInput {
   frame_time_sec?: number;
   width?: number;
   height?: number;
   force?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
+  expected_edit_version?: number;
 }
 
 export interface ClipPreviewInput {
@@ -136,7 +141,9 @@ export interface ClipPreviewInput {
   height?: number;
   fps?: number;
   force?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
+  expected_edit_version?: number;
 }
 
 export interface PreviewArtifactResponse {
@@ -151,8 +158,48 @@ export interface PreviewArtifactResponse {
   frame_time_sec?: number | null;
   start_sec?: number | null;
   duration_sec?: number | null;
+  scene_source?: SceneSource;
   elapsed_sec: number;
   created_at: string;
+}
+
+export type PreviewJobStatus =
+  | "queued"
+  | "running"
+  | "cancelling"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface PreviewJobResponse {
+  job_id: string;
+  project_id: string;
+  kind: "frame" | "clip";
+  status: PreviewJobStatus;
+  queue_position: number | null;
+  ahead_count: number;
+  cache_key: string;
+  cache_hit: boolean;
+  coalesced: boolean;
+  force: boolean;
+  source_edit_version: number;
+  scene_source?: SceneSource;
+  use_custom_scene: boolean;
+  frame_time_sec?: number | null;
+  start_sec?: number | null;
+  duration_sec?: number | null;
+  width: number;
+  height: number;
+  fps?: number | null;
+  artifact?: PreviewArtifactResponse | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface PreviewJobListResponse {
+  items: PreviewJobResponse[];
 }
 
 export const AUDIO_ACCEPT = ".wav,.mp3,.flac,.m4a,.ogg,audio/*";
@@ -168,6 +215,7 @@ export interface ProjectTrackInfo {
   has_embedded_cover: boolean;
   source_filename: string | null;
   metadata_source: MetadataSource;
+  manual_fields?: TrackMetadataField[];
 }
 
 export interface ProjectAssets {
@@ -315,10 +363,56 @@ export type RenderJobStatus =
   | "cancelled"
   | "failed";
 
+export type RenderJobPhase =
+  | "idle"
+  | "queued"
+  | "preparing"
+  | "rendering_frames"
+  | "encoding"
+  | "verifying"
+  | "cancelling"
+  | "needs_resubmit"
+  | "interrupted"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export type RenderRecoveryStatus =
+  | "none"
+  | "needs_resubmit"
+  | "resumable"
+  | "encode_ready"
+  | "not_resumable"
+  | "running_external";
+
+export interface RecoverableRenderJob {
+  job_id: string;
+  preset: RenderPresetId;
+  width: number;
+  height: number;
+  fps: number;
+  total_frames: number;
+  valid_frames: number;
+  missing_frames: number;
+  invalid_frames: number;
+  frames_dir_relpath: string;
+  template_id?: string | null;
+  scene_source: "workbench" | "custom_scene";
+  audio_filename?: string | null;
+  audio_sha256?: string | null;
+  matches_current_inputs: boolean;
+  can_resume: boolean;
+  can_encode_only: boolean;
+  reason?: string | null;
+  updated_at?: string | null;
+}
+
 export interface RenderState {
   job_id: string | null;
   status: RenderJobStatus;
+  phase?: RenderJobPhase;
   preset: RenderPresetId;
+  scene_source?: SceneSource;
   width: number;
   height: number;
   fps: number;
@@ -332,6 +426,23 @@ export interface RenderState {
   output_url: string | null;
   frames_dir_relpath: string | null;
   resumed: boolean;
+  queue_position?: number | null;
+  ahead_count?: number;
+  queued_at?: string | null;
+  execution_started_at?: string | null;
+  queue_wait_sec?: number;
+  execution_elapsed_sec?: number;
+  last_progress_at?: string | null;
+  cancel_requested_at?: string | null;
+  verification_summary?: string | null;
+  recovery_status?: RenderRecoveryStatus;
+  can_resume?: boolean;
+  can_encode_only?: boolean;
+  valid_frames?: number;
+  missing_frames?: number;
+  invalid_frames?: number;
+  resume_reason?: string | null;
+  recoverable_jobs?: RecoverableRenderJob[];
   started_at: string | null;
   finished_at: string | null;
 }
@@ -343,7 +454,9 @@ export interface FullRenderInput {
   fps?: number;
   resume?: boolean;
   encode_only?: boolean;
+  scene_source?: SceneSource;
   use_custom_scene?: boolean;
+  source_job_id?: string;
 }
 
 export interface RenderJobResponse {
@@ -366,6 +479,9 @@ export interface StepRerunInput {
   height?: number;
   fps?: number;
   resume?: boolean;
+  scene_source?: SceneSource;
+  use_custom_scene?: boolean;
+  source_job_id?: string;
 }
 
 export interface StepRerunResponse {
@@ -417,6 +533,98 @@ export interface SongProject {
 
 export type AiTuneStatus = "applied" | "rejected" | "unconfigured" | "error";
 
+export type AiDiffCategory =
+  | "visual_component"
+  | "preview_window"
+  | "template"
+  | "track_metadata";
+export type AiProposalStatus =
+  | "ready"
+  | "fallback"
+  | "rejected"
+  | "unconfigured"
+  | "error";
+export type AiProposalSource = "llm" | "deterministic_fallback" | "none";
+export type NotesApplyAction = "none" | "append" | "replace";
+
+export interface AiFieldDiff {
+  field: string;
+  category: AiDiffCategory;
+  label: string;
+  before: unknown;
+  after: unknown;
+  sensitive: boolean;
+  protected_hand_edit: boolean;
+  default_selected: boolean;
+}
+
+export interface AiTuneProposalResponse {
+  status: AiProposalStatus;
+  can_apply: boolean;
+  message: string;
+  project_id: string;
+  base_edit_version: number;
+  instruction: string;
+  patch: Record<string, unknown>;
+  diffs: AiFieldDiff[];
+  sensitive_fields: string[];
+  protected_fields: string[];
+}
+
+export interface AiTuneApplyInput {
+  expected_edit_version: number;
+  instruction?: string;
+  patch: Record<string, unknown>;
+  selected_fields?: string[];
+  authorized_sensitive_fields?: string[];
+  expected_before?: Record<string, unknown>;
+}
+
+export interface AiKickstartProposalResponse {
+  status: AiProposalStatus;
+  source: AiProposalSource;
+  can_apply: boolean;
+  model: string | null;
+  rationale: string;
+  warning: string | null;
+  project_id: string;
+  base_edit_version: number;
+  base_notes_version: number;
+  patch: Record<string, unknown>;
+  diffs: AiFieldDiff[];
+  sensitive_fields: string[];
+  protected_fields: string[];
+  notes_draft: string;
+  existing_notes_non_empty: boolean;
+}
+
+export interface AiKickstartApplyInput {
+  expected_edit_version: number;
+  expected_notes_version?: number;
+  patch: Record<string, unknown>;
+  selected_fields?: string[];
+  authorized_sensitive_fields?: string[];
+  expected_before?: Record<string, unknown>;
+  notes_action: NotesApplyAction;
+  notes_draft?: string | null;
+  source?: AiProposalSource;
+  model?: string | null;
+  rationale?: string;
+  warning?: string | null;
+}
+
+export interface AiKickstartApplyResponse {
+  applied: boolean;
+  notes_written: boolean;
+  notes_action: NotesApplyAction;
+  message: string;
+  changed_fields: string[];
+  can_undo: boolean;
+  suggest_preview: boolean;
+  project: SongProject;
+  notes?: PublishingNotesResponse | null;
+}
+
 export interface AiTuneResponse {
   status: AiTuneStatus;
   applied: boolean;
@@ -428,9 +636,23 @@ export interface AiTuneResponse {
   project: SongProject;
 }
 
+export type AiUndoStatus = "reverted" | "conflict" | "nothing_to_undo";
+
+export interface AiUndoConflictField {
+  field: string;
+  label: string;
+  ai_before: unknown;
+  ai_after: unknown;
+  current: unknown;
+}
+
 export interface AiTuneUndoResponse {
   reverted: boolean;
+  status?: AiUndoStatus;
   message: string;
+  restored_fields?: string[];
+  conflict_fields?: string[];
+  conflicts?: AiUndoConflictField[];
   can_undo: boolean;
   project: SongProject;
 }
@@ -470,6 +692,37 @@ export interface UploadAssetsInput {
   autoAnalyze?: boolean;
 }
 
+export interface ProjectCacheSummaryResponse {
+  project_id: string;
+  current_previews: string[];
+  total_preview_count: number;
+  expired_preview_count: number;
+  preview_bytes: number;
+  resumable_frame_count: number;
+  resumable_frames_bytes: number;
+  has_resumable_frames: boolean;
+  clear_frames_warning: string | null;
+  preserved_artifacts_note: string;
+}
+
+export interface ProjectCacheCleanupInput {
+  clear_expired_previews?: boolean;
+  clear_unused_previews?: boolean;
+  clear_resumable_frames?: boolean;
+  confirm_lose_resume?: boolean;
+}
+
+export interface ProjectCacheCleanupResponse {
+  project_id: string;
+  removed_previews: string[];
+  kept_current_previews: string[];
+  removed_frame_count: number;
+  freed_bytes: number;
+  requires_rerender: boolean;
+  warning: string | null;
+  message: string;
+}
+
 export interface ProjectApiClient {
   listTemplates?: () => Promise<TemplateListResponse>;
   listProjects: (params?: ListProjectsParams) => Promise<ProjectListResponse>;
@@ -493,15 +746,50 @@ export interface ProjectApiClient {
     projectId: string,
     input?: ClipPreviewInput,
   ) => Promise<PreviewArtifactResponse>;
+  submitFramePreviewJob?: (
+    projectId: string,
+    input?: FramePreviewInput,
+  ) => Promise<PreviewJobResponse>;
+  submitClipPreviewJob?: (
+    projectId: string,
+    input?: ClipPreviewInput,
+  ) => Promise<PreviewJobResponse>;
+  getPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse>;
+  listPreviewJobs?: (
+    projectId: string,
+    activeOnly?: boolean,
+  ) => Promise<PreviewJobListResponse>;
+  cancelPreviewJob?: (
+    projectId: string,
+    jobId: string,
+  ) => Promise<PreviewJobResponse>;
   getLlmConfig?: () => Promise<LlmConfigPublicView>;
   updateLlmConfig?: (
     patch: UpdateLlmConfigInput,
   ) => Promise<LlmConfigPublicView>;
   testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
   kickstartProject?: (projectId: string) => Promise<SongProject>;
+  proposeAiKickstart?: (
+    projectId: string,
+  ) => Promise<AiKickstartProposalResponse>;
+  applyAiKickstart?: (
+    projectId: string,
+    input: AiKickstartApplyInput,
+  ) => Promise<AiKickstartApplyResponse>;
   tuneProject?: (
     projectId: string,
     instruction: string,
+  ) => Promise<AiTuneResponse>;
+  proposeAiTune?: (
+    projectId: string,
+    instruction: string,
+  ) => Promise<AiTuneProposalResponse>;
+  applyAiTune?: (
+    projectId: string,
+    input: AiTuneApplyInput,
   ) => Promise<AiTuneResponse>;
   undoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse>;
   getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
@@ -515,7 +803,10 @@ export interface ProjectApiClient {
     input?: FullRenderInput,
   ) => Promise<RenderJobResponse>;
   getRenderStatus?: (projectId: string) => Promise<RenderJobResponse>;
-  cancelFullRender?: (projectId: string) => Promise<RenderJobResponse>;
+  cancelFullRender?: (
+    projectId: string,
+    jobId?: string | null,
+  ) => Promise<RenderJobResponse>;
   rerunStep?: (
     projectId: string,
     step: RerunStepName,
@@ -534,6 +825,13 @@ export interface ProjectApiClient {
     projectId: string,
     confirm: boolean,
   ) => Promise<EscapeHatchStatusResponse>;
+  getProjectCacheSummary?: (
+    projectId: string,
+  ) => Promise<ProjectCacheSummaryResponse>;
+  cleanupProjectCache?: (
+    projectId: string,
+    input?: ProjectCacheCleanupInput,
+  ) => Promise<ProjectCacheCleanupResponse>;
 }
 
 export function formatApiErrorDetail(detail: unknown): string | null {
@@ -556,6 +854,19 @@ export function formatApiErrorDetail(detail: unknown): string | null {
     }
   }
   return null;
+}
+
+export class ProjectInUseError extends Error {
+  readonly status = 409;
+  readonly projectId: string;
+  readonly occupancies: string[];
+
+  constructor(message: string, projectId: string, occupancies: string[]) {
+    super(message);
+    this.name = "ProjectInUseError";
+    this.projectId = projectId;
+    this.occupancies = occupancies;
+  }
 }
 
 export class ProjectEditConflictError extends Error {
@@ -598,6 +909,26 @@ export class NotesEditConflictError extends Error {
   }
 }
 
+export class ApiHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
+
+export function isHttpNotFoundError(err: unknown): boolean {
+  if (err instanceof ApiHttpError) {
+    return err.status === 404;
+  }
+  if (err && typeof err === "object" && "status" in err) {
+    return (err as { status?: unknown }).status === 404;
+  }
+  return false;
+}
+
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `请求失败 (${response.status})`;
@@ -605,6 +936,8 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       const body = (await response.json()) as {
         detail?: unknown;
         code?: unknown;
+        project_id?: unknown;
+        occupancies?: unknown;
         expected_edit_version?: unknown;
         current_edit_version?: unknown;
         latest_project?: SongProject;
@@ -615,6 +948,15 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       const parsed = formatApiErrorDetail(body.detail);
       if (parsed) {
         message = parsed;
+      }
+      if (response.status === 409 && body.code === "project_in_use") {
+        const occupancies = Array.isArray(body.occupancies)
+          ? body.occupancies.filter(
+              (item): item is string => typeof item === "string",
+            )
+          : [];
+        const pid = typeof body.project_id === "string" ? body.project_id : "";
+        throw new ProjectInUseError(message, pid, occupancies);
       }
       if (
         response.status === 409 &&
@@ -646,6 +988,7 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       }
     } catch (err) {
       if (
+        err instanceof ProjectInUseError ||
         err instanceof ProjectEditConflictError ||
         err instanceof NotesEditConflictError
       ) {
@@ -653,7 +996,7 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       }
       // ignore non-JSON error body
     }
-    throw new Error(message);
+    throw new ApiHttpError(response.status, message);
   }
   return (await response.json()) as T;
 }
@@ -779,6 +1122,59 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       return parseJsonOrThrow<PreviewArtifactResponse>(res);
     },
 
+    async submitFramePreviewJob(projectId, input) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/frame`,
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async submitClipPreviewJob(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/jobs/clip`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async getPreviewJob(projectId, jobId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/${encodeURIComponent(jobId)}`,
+        ),
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
+    async listPreviewJobs(projectId, activeOnly = false) {
+      const qs = activeOnly ? "?active_only=true" : "";
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/preview/jobs${qs}`),
+      );
+      return parseJsonOrThrow<PreviewJobListResponse>(res);
+    },
+
+    async cancelPreviewJob(projectId, jobId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/preview/jobs/${encodeURIComponent(jobId)}/cancel`,
+        ),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<PreviewJobResponse>(res);
+    },
+
     async getLlmConfig() {
       const res = await fetch(url("/api/llm/config"));
       return parseJsonOrThrow<LlmConfigPublicView>(res);
@@ -810,6 +1206,30 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       return parseJsonOrThrow<SongProject>(res);
     },
 
+    async proposeAiKickstart(projectId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/ai-kickstart/propose`,
+        ),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<AiKickstartProposalResponse>(res);
+    },
+
+    async applyAiKickstart(projectId, input) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/ai-kickstart/apply`,
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        },
+      );
+      return parseJsonOrThrow<AiKickstartApplyResponse>(res);
+    },
+
     async tuneProject(projectId, instruction) {
       const res = await fetch(
         url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune`),
@@ -817,6 +1237,30 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ instruction }),
+        },
+      );
+      return parseJsonOrThrow<AiTuneResponse>(res);
+    },
+
+    async proposeAiTune(projectId, instruction) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune/propose`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ instruction }),
+        },
+      );
+      return parseJsonOrThrow<AiTuneProposalResponse>(res);
+    },
+
+    async applyAiTune(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune/apply`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
         },
       );
       return parseJsonOrThrow<AiTuneResponse>(res);
@@ -874,9 +1318,12 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       return parseJsonOrThrow<RenderJobResponse>(res);
     },
 
-    async cancelFullRender(projectId) {
+    async cancelFullRender(projectId, jobId) {
+      const query = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
       const res = await fetch(
-        url(`/api/projects/${encodeURIComponent(projectId)}/render/cancel`),
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/render/cancel${query}`,
+        ),
         { method: "POST" },
       );
       return parseJsonOrThrow<RenderJobResponse>(res);
@@ -937,6 +1384,25 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
         },
       );
       return parseJsonOrThrow<EscapeHatchStatusResponse>(res);
+    },
+
+    async getProjectCacheSummary(projectId) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/cache`),
+      );
+      return parseJsonOrThrow<ProjectCacheSummaryResponse>(res);
+    },
+
+    async cleanupProjectCache(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/cache/cleanup`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      return parseJsonOrThrow<ProjectCacheCleanupResponse>(res);
     },
   };
 }

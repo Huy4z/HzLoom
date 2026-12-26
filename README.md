@@ -149,6 +149,7 @@ HzLoom/
 - `make check` 运行类型检查、普通后端测试、前端测试和构建。它不探测显卡。
 - GPU 空闲且允许由这次验收占用时，运行 `HZLOOM_GPU_IDLE=1 make check-gpu`。它先验证 Blender 5.x 与 NVIDIA，再跑真实渲染和 NVENC 用例。关键用例被跳过视为失败。当前已有出片工作时，使用独立验收机器或等任务结束。
 - 原有 `uv run hzloom gpu-check`、`uv run hzloom preview` 及手动启动命令仍可使用。手动启动后端为 `uv run python -m hzloom.api`，前端为 `npm --prefix web run dev`。
+- 发布验收与回退演练：`uv run --locked python -m tools.release_acceptance.cli run --repo-root . --new-revision HEAD --previous-revision 0aef9fe --artifacts-dir .scratch/release-acceptance-51`。它会从提交构建干净发布包、在隔离 venv 安装启动并运行软件与真机 GPU 验收及回退演练；详见 [Spec #34 发布说明](./docs/releases/spec-34-release-notes.md) 与 [验收报告](./docs/releases/spec-34-release-verification.md)。
 
 ---
 
@@ -158,5 +159,7 @@ HzLoom/
 - **Blender 母版模板规范**：[docs/template-pack-spec.md](./docs/template-pack-spec.md)
 - **精简领域术语表**：[GLOSSARY.md](./GLOSSARY.md)
 - **落地计划与里程碑**：[docs/plans/hzloom-v2-plan.md](./docs/plans/hzloom-v2-plan.md)
+- **Spec #34 发布说明与回退手册**：[docs/releases/spec-34-release-notes.md](./docs/releases/spec-34-release-notes.md)
+- **Spec #34 发布包验收与回退演练报告**：[docs/releases/spec-34-release-verification.md](./docs/releases/spec-34-release-verification.md)
 - **议题追踪规范**：[docs/agents/issue-tracker.md](./docs/agents/issue-tracker.md)
 - **历史归档（v0.1 废弃方案）**：[docs/archive/2026-12-22-initial-discovery/](./docs/archive/2026-12-22-initial-discovery/)

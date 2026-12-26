@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
+import threading
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -12,6 +13,11 @@ import numpy as np
 from PIL import Image
 
 from hzloom.models import MediaProbeResult
+from hzloom.process_control import (
+    DEFAULT_STALL_TIMEOUT_SEC,
+    DEFAULT_TERMINATE_GRACE_SEC,
+    run_monitored_subprocess,
+)
 
 
 class MediaValidationError(ValueError):
@@ -27,7 +33,14 @@ def _parse_fps(rate_str: str | None) -> float:
         return 0.0
 
 
-def probe_media(media_path: str | Path) -> MediaProbeResult:
+def probe_media(
+    media_path: str | Path,
+    *,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
+) -> MediaProbeResult:
     """Inspect a rendered MP4 via ffprobe and return structured video/audio/color metadata."""
     path = Path(media_path)
     if not path.is_file():
@@ -44,11 +57,21 @@ def probe_media(media_path: str | Path) -> MediaProbeResult:
         "-count_frames",
         str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = run_monitored_subprocess(
+        cmd,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        merge_stderr=False,
+        on_process_started=on_process_started,
+    )
     if proc.returncode != 0:
-        raise RuntimeError(f"ffprobe failed for {path}: {proc.stderr}")
+        raise RuntimeError(f"ffprobe failed for {path}: {proc.stderr or proc.stdout}")
+    return _parse_probe_payload(path, proc.stdout)
 
-    data = json.loads(proc.stdout)
+
+def _parse_probe_payload(path: Path, raw_json: str) -> MediaProbeResult:
+    data = json.loads(raw_json)
     streams = data.get("streams", [])
     fmt = data.get("format", {})
 
@@ -158,6 +181,10 @@ def verify_mp4_decoded_frames(
     *,
     expected_size: tuple[int, int],
     duration_sec: float,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> dict[str, float]:
     """Decode start/mid/end frames from an MP4 and verify non-blank content and live motion."""
     path = Path(mp4_path)
@@ -172,41 +199,16 @@ def verify_mp4_decoded_frames(
     with tempfile.TemporaryDirectory(prefix="hzloom_mp4_check_") as tmpdir:
         for idx, ts in enumerate(sample_ts):
             check_png = Path(tmpdir) / f"decoded_{idx}.png"
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-v",
-                "error",
-                "-ss",
-                f"{ts:.4f}",
-                "-i",
-                str(path),
-                "-frames:v",
-                "1",
-                str(check_png),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0 or not check_png.is_file():
-                raise MediaValidationError(
-                    f"Failed to decode check frame at t={ts:.2f}s from {path}: "
-                    f"{proc.stderr or proc.stdout}"
-                )
-            with Image.open(check_png) as img:
-                if img.size != expected_size:
-                    raise MediaValidationError(
-                        f"Decoded MP4 frame size {img.size} != expected {expected_size}"
-                    )
-                rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
-            luma = float(
-                np.mean(0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2])
+            rgb, luma = _decode_and_check_frame(
+                path,
+                ts=ts,
+                check_png=check_png,
+                expected_size=expected_size,
+                cancel_event=cancel_event,
+                stall_timeout_sec=stall_timeout_sec,
+                terminate_grace_sec=terminate_grace_sec,
+                on_process_started=on_process_started,
             )
-            std_rgb = float(np.std(rgb))
-            max_rgb = float(np.max(rgb))
-            if luma < 8.0 or std_rgb < 14.0 or max_rgb < 120.0:
-                raise MediaValidationError(
-                    f"Decoded MP4 frame at t={ts:.2f}s looks blank/black: "
-                    f"luma={luma:.2f}, std={std_rgb:.2f}, max={max_rgb:.1f}"
-                )
             decoded_arrays.append(rgb)
             lumas.append(luma)
 
@@ -227,43 +229,163 @@ def verify_mp4_decoded_frames(
     }
 
 
-def encode_frames_nvenc(
+def _decode_and_check_frame(
+    path: Path,
     *,
-    frames_dir: str | Path,
-    audio_path: str | Path,
-    output_mp4: str | Path,
-    fps: int = 60,
-    start_sec: float = 0.0,
-    duration_sec: float = 5.0,
-    frame_pattern: str = "frame_%05d.png",
-    cq: int = 18,
-) -> MediaProbeResult:
-    """Encode PNG frame sequence + source audio clip slice into a BT.709 H.264 NVENC MP4."""
-    frames_root = Path(frames_dir)
-    audio_file = Path(audio_path)
-    out_file = Path(output_mp4)
-    if not frames_root.is_dir():
-        raise FileNotFoundError(f"Frames directory not found: {frames_root}")
-    if not audio_file.is_file():
-        raise FileNotFoundError(f"Audio file not found: {audio_file}")
-
-    out_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = out_file.with_suffix(".tmp.mp4")
-
-    # Full BT.709 conversion + VUI setparams (avoids unknown primaries/transfer in NVENC).
-    vf_chain = (
-        "scale=out_color_matrix=bt709:out_range=tv,"
-        "format=yuv420p,"
-        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
-    )
-    gop = fps * 2
-    timescale = fps * 1000
-
+    ts: float,
+    check_png: Path,
+    expected_size: tuple[int, int],
+    cancel_event: threading.Event | None,
+    stall_timeout_sec: float | None,
+    terminate_grace_sec: float,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None,
+) -> tuple[np.ndarray, float]:
     cmd = [
         "ffmpeg",
         "-y",
         "-v",
         "error",
+        "-ss",
+        f"{ts:.4f}",
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        str(check_png),
+    ]
+    proc = run_monitored_subprocess(
+        cmd,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        merge_stderr=True,
+        on_process_started=on_process_started,
+    )
+    if proc.returncode != 0 or not check_png.is_file():
+        raise MediaValidationError(
+            f"Failed to decode check frame at t={ts:.2f}s from {path}: {proc.stderr or proc.stdout}"
+        )
+    with Image.open(check_png) as img:
+        if img.size != expected_size:
+            raise MediaValidationError(
+                f"Decoded MP4 frame size {img.size} != expected {expected_size}"
+            )
+        rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
+    luma = float(np.mean(0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]))
+    std_rgb = float(np.std(rgb))
+    max_rgb = float(np.max(rgb))
+    if luma < 8.0 or std_rgb < 14.0 or max_rgb < 120.0:
+        raise MediaValidationError(
+            f"Decoded MP4 frame at t={ts:.2f}s looks blank/black: "
+            f"luma={luma:.2f}, std={std_rgb:.2f}, max={max_rgb:.1f}"
+        )
+    return rgb, luma
+
+
+def make_ffmpeg_progress_parser(
+    on_progress: Callable[[int, float], None] | None = None,
+) -> Callable[[str], bool]:
+    """Build a line parser for FFmpeg `-progress pipe:1` that reports substantive advances."""
+    state = {"frame": -1, "out_time_us": -1, "total_size": -1}
+
+    def _on_line(line: str) -> bool:
+        stripped = line.strip()
+        if "=" not in stripped:
+            return False
+        key, raw_val = stripped.split("=", 1)
+        if key == "progress":
+            return raw_val == "end"
+        if key not in state:
+            return False
+        try:
+            val = int(raw_val)
+        except ValueError:
+            return False
+        if val <= state[key]:
+            return False
+        state[key] = val
+        if on_progress is not None:
+            frame = max(0, state["frame"])
+            sec = max(0.0, state["out_time_us"] / 1_000_000.0) if state["out_time_us"] >= 0 else 0.0
+            on_progress(frame, sec)
+        return True
+
+    return _on_line
+
+
+_NVENC_VF_CHAIN = (
+    "scale=out_color_matrix=bt709:out_range=tv,"
+    "format=yuv420p,"
+    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
+)
+_NVENC_VIDEO_FLAGS: tuple[str, ...] = (
+    "-c:v",
+    "h264_nvenc",
+    "-preset",
+    "p5",
+    "-tune",
+    "hq",
+    "-profile:v",
+    "high",
+    "-level:v",
+    "auto",
+    "-rc",
+    "vbr",
+)
+_NVENC_QUALITY_FLAGS: tuple[str, ...] = (
+    "-b:v",
+    "0",
+    "-maxrate",
+    "24M",
+    "-bufsize",
+    "48M",
+    "-spatial-aq",
+    "1",
+    "-temporal-aq",
+    "1",
+)
+_NVENC_COLOR_AUDIO_FLAGS: tuple[str, ...] = (
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+    "-colorspace",
+    "bt709",
+    "-color_range",
+    "tv",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "320k",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    "-shortest",
+    "-movflags",
+    "+faststart",
+)
+
+
+def _build_nvenc_cmd(
+    *,
+    frames_root: Path,
+    audio_file: Path,
+    tmp_out: Path,
+    fps: int,
+    start_sec: float,
+    duration_sec: float,
+    frame_pattern: str,
+    cq: int,
+) -> list[str]:
+    return [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
         "-framerate",
         str(fps),
         "-i",
@@ -279,33 +401,13 @@ def encode_frames_nvenc(
         "-map",
         "1:a:0",
         "-vf",
-        vf_chain,
-        "-c:v",
-        "h264_nvenc",
-        "-preset",
-        "p5",
-        "-tune",
-        "hq",
-        "-profile:v",
-        "high",
-        "-level:v",
-        "auto",
-        "-rc",
-        "vbr",
+        _NVENC_VF_CHAIN,
+        *_NVENC_VIDEO_FLAGS,
         "-cq",
         str(cq),
-        "-b:v",
-        "0",
-        "-maxrate",
-        "24M",
-        "-bufsize",
-        "48M",
-        "-spatial-aq",
-        "1",
-        "-temporal-aq",
-        "1",
+        *_NVENC_QUALITY_FLAGS,
         "-g",
-        str(gop),
+        str(fps * 2),
         "-bf",
         "2",
         "-fps_mode",
@@ -313,30 +415,63 @@ def encode_frames_nvenc(
         "-r",
         str(fps),
         "-video_track_timescale",
-        str(timescale),
-        "-color_primaries",
-        "bt709",
-        "-color_trc",
-        "bt709",
-        "-colorspace",
-        "bt709",
-        "-color_range",
-        "tv",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "320k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-shortest",
-        "-movflags",
-        "+faststart",
+        str(fps * 1000),
+        *_NVENC_COLOR_AUDIO_FLAGS,
         str(tmp_out),
     ]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+def encode_frames_nvenc(
+    *,
+    frames_dir: str | Path,
+    audio_path: str | Path,
+    output_mp4: str | Path,
+    fps: int = 60,
+    start_sec: float = 0.0,
+    duration_sec: float = 5.0,
+    frame_pattern: str = "frame_%05d.png",
+    cq: int = 18,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_progress: Callable[[int, float], None] | None = None,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
+) -> MediaProbeResult:
+    """Encode PNG frame sequence + source audio clip slice into a BT.709 H.264 NVENC MP4."""
+    frames_root = Path(frames_dir)
+    audio_file = Path(audio_path)
+    out_file = Path(output_mp4)
+    if not frames_root.is_dir():
+        raise FileNotFoundError(f"Frames directory not found: {frames_root}")
+    if not audio_file.is_file():
+        raise FileNotFoundError(f"Audio file not found: {audio_file}")
+
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_file.with_suffix(".tmp.mp4")
+    cmd = _build_nvenc_cmd(
+        frames_root=frames_root,
+        audio_file=audio_file,
+        tmp_out=tmp_out,
+        fps=fps,
+        start_sec=start_sec,
+        duration_sec=duration_sec,
+        frame_pattern=frame_pattern,
+        cq=cq,
+    )
+    try:
+        proc = run_monitored_subprocess(
+            cmd,
+            cancel_event=cancel_event,
+            stall_timeout_sec=stall_timeout_sec,
+            terminate_grace_sec=terminate_grace_sec,
+            merge_stderr=False,
+            on_output_line=make_ffmpeg_progress_parser(on_progress),
+            on_process_started=on_process_started,
+        )
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        raise
+
     if proc.returncode != 0 or not tmp_out.is_file():
         tmp_out.unlink(missing_ok=True)
         raise RuntimeError(
@@ -344,4 +479,10 @@ def encode_frames_nvenc(
         )
 
     tmp_out.replace(out_file)
-    return probe_media(out_file)
+    return probe_media(
+        out_file,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
+    )

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from hzloom.models import ClimaxWindow, HexColor
 from hzloom.visual_components import VisualComponents
@@ -22,6 +22,8 @@ StepStatus = Literal["pending", "running", "completed", "failed"]
 CoverSource = Literal["none", "uploaded", "embedded"]
 BackgroundSource = Literal["none", "uploaded", "cover_reuse"]
 MetadataSource = Literal["tags", "filename_fallback", "manual"]
+TrackMetadataField = Literal["title", "artist", "genre"]
+TRACK_METADATA_FIELDS: tuple[TrackMetadataField, ...] = ("title", "artist", "genre")
 
 PROJECT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 
@@ -43,6 +45,15 @@ class ProjectTrackInfo(BaseModel):
     has_embedded_cover: bool = False
     source_filename: str | None = None
     metadata_source: MetadataSource = "filename_fallback"
+    manual_fields: list[TrackMetadataField] = Field(default_factory=list)
+
+    def protected_fields(self) -> set[TrackMetadataField]:
+        """Return track fields explicitly hand-edited by the user (legacy-compatible)."""
+        if self.manual_fields:
+            return set(self.manual_fields)
+        if self.metadata_source == "manual":
+            return set(TRACK_METADATA_FIELDS)
+        return set()
 
 
 class ProjectAssets(BaseModel):
@@ -159,6 +170,8 @@ class EscapeHatchState(BaseModel):
     last_detected_mtime_ns: int | None = None
     last_detected_at: datetime | None = None
     use_custom_scene_for_render: bool = False
+    bound_template_id: str | None = None
+    bound_visual_components: VisualComponents | None = None
 
 
 RenderPresetId = Literal["1080p60", "1080p30", "2k60", "2k30", "4k60", "4k30"]
@@ -171,6 +184,52 @@ RenderJobStatus = Literal[
     "cancelled",
     "failed",
 ]
+RenderJobPhase = Literal[
+    "idle",
+    "queued",
+    "preparing",
+    "rendering_frames",
+    "encoding",
+    "verifying",
+    "cancelling",
+    "needs_resubmit",
+    "interrupted",
+    "completed",
+    "cancelled",
+    "failed",
+]
+RenderRecoveryStatus = Literal[
+    "none",
+    "needs_resubmit",
+    "resumable",
+    "encode_ready",
+    "not_resumable",
+    "running_external",
+]
+
+
+class RecoverableRenderJob(BaseModel):
+    """Verifiable persisted render job summary eligible for resume or explicit encode-only."""
+
+    job_id: str
+    preset: RenderPresetId
+    width: int = Field(ge=320, le=3840)
+    height: int = Field(ge=180, le=2160)
+    fps: int = Field(ge=15, le=120)
+    total_frames: int = Field(default=0, ge=0)
+    valid_frames: int = Field(default=0, ge=0)
+    missing_frames: int = Field(default=0, ge=0)
+    invalid_frames: int = Field(default=0, ge=0)
+    frames_dir_relpath: str
+    template_id: str | None = None
+    scene_source: Literal["workbench", "custom_scene"] = "workbench"
+    audio_filename: str | None = None
+    audio_sha256: str | None = None
+    matches_current_inputs: bool = False
+    can_resume: bool = False
+    can_encode_only: bool = False
+    reason: str | None = None
+    updated_at: datetime | None = None
 
 
 class RenderState(BaseModel):
@@ -178,10 +237,13 @@ class RenderState(BaseModel):
 
     job_id: str | None = None
     status: RenderJobStatus = "idle"
+    phase: RenderJobPhase = "idle"
     preset: RenderPresetId = "1080p60"
+    scene_source: Literal["workbench", "custom_scene"] = "workbench"
     width: int = Field(default=1920, ge=320, le=3840)
     height: int = Field(default=1080, ge=180, le=2160)
     fps: int = Field(default=60, ge=15, le=120)
+    png_compression: int = Field(default=15, ge=0, le=100)
     total_frames: int = Field(default=0, ge=0)
     completed_frames: int = Field(default=0, ge=0)
     skipped_frames: int = Field(default=0, ge=0)
@@ -192,8 +254,62 @@ class RenderState(BaseModel):
     output_url: str | None = None
     frames_dir_relpath: str | None = None
     resumed: bool = False
+    queue_position: int | None = None
+    ahead_count: int = Field(default=0, ge=0)
+    queued_at: datetime | None = None
+    execution_started_at: datetime | None = None
+    queue_wait_sec: float = Field(default=0.0, ge=0.0)
+    execution_elapsed_sec: float = Field(default=0.0, ge=0.0)
+    last_progress_at: datetime | None = None
+    cancel_requested_at: datetime | None = None
+    verification_summary: str | None = None
+    recovery_status: RenderRecoveryStatus = "none"
+    can_resume: bool = False
+    can_encode_only: bool = False
+    valid_frames: int = Field(default=0, ge=0)
+    missing_frames: int = Field(default=0, ge=0)
+    invalid_frames: int = Field(default=0, ge=0)
+    resume_reason: str | None = None
+    recoverable_jobs: list[RecoverableRenderJob] = Field(default_factory=list)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _sync_default_phase(self) -> RenderState:
+        if self.phase == "idle" and self.status != "idle":
+            self.phase = self.status
+        return self
+
+
+class PublishedPreviewRecord(BaseModel):
+    """Explicitly published TruePreview artifact eligible for public HTTP serving."""
+
+    kind: Literal["frame", "clip"]
+    cache_key: str
+    filename: str
+    relpath: str
+    media_type: Literal["image/png", "video/mp4"]
+    created_at: datetime = Field(default_factory=utc_now)
+    last_accessed_at: datetime | None = None
+
+
+class PublishedOutputRecord(BaseModel):
+    """Explicitly published final MP4 output eligible for public HTTP serving."""
+
+    job_id: str | None = None
+    preset: RenderPresetId | None = None
+    filename: str
+    relpath: str
+    media_type: Literal["video/mp4"] = "video/mp4"
+    published_at: datetime = Field(default_factory=utc_now)
+
+
+class AiAppliedFieldChange(BaseModel):
+    """Single applied AI field change with before/after values (used for safe undo in #48)."""
+
+    field: str
+    before: Any = None
+    after: Any = None
 
 
 class AiTuneSnapshot(BaseModel):
@@ -203,6 +319,10 @@ class AiTuneSnapshot(BaseModel):
     visual_components: VisualComponents
     track: ProjectTrackInfo
     instruction: str = Field(default="", max_length=2000)
+    applied_changes: list[AiAppliedFieldChange] = Field(default_factory=list)
+    base_edit_version: int | None = None
+    applied_edit_version: int | None = None
+    source: Literal["ai_tune", "ai_kickstart"] = "ai_tune"
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -213,6 +333,8 @@ class AiTuneRequest(BaseModel):
     """Natural language parameter tuning instruction for the sidebar AI Agent."""
 
     instruction: str = Field(min_length=1, max_length=2000)
+    expected_edit_version: int | None = Field(default=None, ge=1)
+    authorized_sensitive_fields: list[str] = Field(default_factory=list)
 
     @field_validator("instruction")
     @classmethod
@@ -249,6 +371,10 @@ class SongProject(BaseModel):
     pipeline_logs: list[PipelineLogEntry] = Field(default_factory=list)
     escape_hatch: EscapeHatchState = Field(default_factory=EscapeHatchState)
     render_state: RenderState = Field(default_factory=RenderState)
+    published_previews: list[PublishedPreviewRecord] = Field(default_factory=list)
+    current_frame_preview: str | None = None
+    current_clip_preview: str | None = None
+    published_outputs: list[PublishedOutputRecord] = Field(default_factory=list)
     last_ai_tune_snapshot: AiTuneSnapshot | None = None
     notes_relpath: str = "notes.md"
 
@@ -393,10 +519,27 @@ class AiTuneResponse(BaseModel):
     project: ProjectDetailResponse
 
 
+AiUndoStatus = Literal["reverted", "conflict", "nothing_to_undo"]
+
+
+class AiUndoConflictField(BaseModel):
+    """Field modified after the last AI apply, blocking safe undo without writing."""
+
+    field: str
+    label: str
+    ai_before: Any = None
+    ai_after: Any = None
+    current: Any = None
+
+
 class AiTuneUndoResponse(BaseModel):
     """Result of reverting the most recent AI parameter tuning operation."""
 
     reverted: bool
+    status: AiUndoStatus = "reverted"
     message: str
+    restored_fields: list[str] = Field(default_factory=list)
+    conflict_fields: list[str] = Field(default_factory=list)
+    conflicts: list[AiUndoConflictField] = Field(default_factory=list)
     can_undo: bool = False
     project: ProjectDetailResponse

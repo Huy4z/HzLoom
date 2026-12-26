@@ -185,6 +185,7 @@ class PreviewRenderConfig(BaseModel):
     start_sec: float | None = Field(default=None, ge=0.0)
     duration_sec: float = Field(default=5.0, gt=0.0, le=60.0)
     eevee_samples: int = Field(default=16, ge=1, le=128)
+    png_compression: int = Field(default=15, ge=0, le=100)
     cover_path: str | None = None
     background_path: str | None = None
     accent_color: HexColor = "#FF0A28"

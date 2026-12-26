@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import math
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from hzloom.api import create_app
 from hzloom.project_store import FilesystemProjectStore
+from hzloom.visual_components import VisualComponents
 
 
 def _synth_wav_bytes(duration_sec: float = 12.0, sr: int = 44100) -> bytes:
@@ -100,7 +103,7 @@ class _FakePreviewRunner:
         *,
         project_id: str,
         template_id: str,
-        components: object,
+        components: VisualComponents,
         audio_path: Path,
         audio_features_path: Path,
         cover_path: Path | None,
@@ -110,8 +113,11 @@ class _FakePreviewRunner:
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
-        del custom_scene_blend
+        del custom_scene_blend, cancel_event, stall_timeout_sec, on_process_started
         self.frame_calls.append(
             {
                 "project_id": project_id,
@@ -130,7 +136,7 @@ class _FakePreviewRunner:
         *,
         project_id: str,
         template_id: str,
-        components: object,
+        components: VisualComponents,
         audio_path: Path,
         audio_features_path: Path,
         cover_path: Path | None,
@@ -142,8 +148,11 @@ class _FakePreviewRunner:
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
-        del custom_scene_blend
+        del custom_scene_blend, cancel_event, stall_timeout_sec, on_process_started
         self.clip_calls.append(
             {
                 "project_id": project_id,

@@ -17,14 +17,19 @@ from hzloom.blender_env import (
     find_blender_executable,
     parse_gpu_probe_stdout,
 )
-from hzloom.hud import CyberHudAssets
 from hzloom.models import (
     AudioFeatures,
     GpuProbeResult,
     PreviewRenderConfig,
     TemplateManifest,
 )
-from hzloom.overlay import compute_cover_bounds, compute_progress_bar_rect
+from hzloom.overlay import OverlayAssets, compute_cover_bounds, compute_progress_bar_rect
+from hzloom.process_control import (
+    DEFAULT_STALL_TIMEOUT_SEC,
+    DEFAULT_TERMINATE_GRACE_SEC,
+    run_monitored_subprocess,
+)
+from hzloom.render_artifacts import is_valid_png_frame
 from hzloom.template_registry import (
     TemplatePack,
     discover_templates,
@@ -140,7 +145,7 @@ def _build_base_job_payload(
     mode: str,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     config: PreviewRenderConfig,
     pack: TemplatePack,
     components: VisualComponents,
@@ -164,10 +169,40 @@ def _build_base_job_payload(
         "progress_bar": progress_bar,
         "layout": pack.manifest.layout.model_dump(),
         "scene_contract": pack.manifest.scene_contract.model_dump(),
+        "has_foreground_overlay": bool(pack.resolved_vectors.get("foreground_overlay")),
         "start_sec": start_sec,
         "duration_sec": config.duration_sec,
         "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
     }
+
+
+def _make_blender_progress_parser(
+    on_progress: Callable[[int, int, int], None] | None,
+) -> Callable[[str], bool]:
+    last_completed = [-1]
+    saw_gpu_diag = [False]
+
+    def _on_line(line: str) -> bool:
+        if line.startswith(GPU_DIAG_MARKER) and not saw_gpu_diag[0]:
+            saw_gpu_diag[0] = True
+            return True
+        if not line.startswith(FRAME_PROGRESS_MARKER):
+            return False
+        try:
+            payload = json.loads(line[len(FRAME_PROGRESS_MARKER) :].strip())
+            completed = int(payload["completed"])
+            total = int(payload["total"])
+            skipped = int(payload.get("skipped", 0))
+        except (ValueError, KeyError):
+            return False
+        if on_progress is not None:
+            on_progress(completed, total, skipped)
+        if completed > last_completed[0]:
+            last_completed[0] = completed
+            return True
+        return False
+
+    return _on_line
 
 
 def _run_blender_job(
@@ -182,6 +217,9 @@ def _run_blender_job(
     timeout_sec: int = 600,
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> GpuProbeResult:
     if custom_scene_blend is not None:
         if not custom_scene_blend.is_file():
@@ -218,7 +256,7 @@ def _run_blender_job(
         "--job",
         str(job_json_path),
     ]
-    if cancel_event is None and on_progress is None:
+    if cancel_event is None and on_progress is None and on_process_started is None:
         proc = subprocess.run(
             cmd, env=env, capture_output=True, text=True, timeout=timeout_sec, check=False
         )
@@ -229,53 +267,29 @@ def _run_blender_job(
             )
         return parse_gpu_probe_stdout(proc.stdout, resolved_blender, marker=GPU_DIAG_MARKER)
 
-    popen = subprocess.Popen(
+    monitored = run_monitored_subprocess(
         cmd,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        timeout_sec=timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        merge_stderr=True,
+        on_output_line=_make_blender_progress_parser(on_progress),
+        on_process_started=on_process_started,
     )
-    stdout_lines: list[str] = []
-    try:
-        assert popen.stdout is not None
-        for line in popen.stdout:
-            stdout_lines.append(line)
-            if cancel_event is not None and cancel_event.is_set():
-                popen.terminate()
-                try:
-                    popen.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    popen.kill()
-                raise InterruptedError("Blender render cancelled by user")
-            if on_progress is not None and line.startswith(FRAME_PROGRESS_MARKER):
-                try:
-                    payload = json.loads(line[len(FRAME_PROGRESS_MARKER) :].strip())
-                    on_progress(
-                        int(payload["completed"]),
-                        int(payload["total"]),
-                        int(payload.get("skipped", 0)),
-                    )
-                except (ValueError, KeyError):
-                    pass
-        rc = popen.wait(timeout=timeout_sec)
-    finally:
-        if popen.poll() is None:
-            popen.kill()
-            popen.wait(timeout=5)
-
-    full_stdout = "".join(stdout_lines)
-    if rc != 0:
-        raise RuntimeError(f"Blender render failed (rc={rc}):\n{full_stdout[-2500:]}")
-    return parse_gpu_probe_stdout(full_stdout, resolved_blender, marker=GPU_DIAG_MARKER)
+    if monitored.returncode != 0:
+        raise RuntimeError(
+            f"Blender render failed (rc={monitored.returncode}):\n{monitored.stdout[-2500:]}"
+        )
+    return parse_gpu_probe_stdout(monitored.stdout, resolved_blender, marker=GPU_DIAG_MARKER)
 
 
 def export_scene_blend(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     output_blend: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
@@ -283,6 +297,10 @@ def export_scene_blend(
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Assemble and save a standalone scene.blend for manual BlenderEscapeHatch editing."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -312,6 +330,10 @@ def export_scene_blend(
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=120,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
     )
     if not output_blend.is_file():
         raise RuntimeError(f"Failed to export standalone scene.blend: {output_blend}")
@@ -322,7 +344,7 @@ def render_single_frame(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     output_png: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
@@ -332,6 +354,10 @@ def render_single_frame(
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Render a single preview PNG via Blender 5.x RTX 4060 EEVEE."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -363,16 +389,34 @@ def render_single_frame(
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=120,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
     )
     verify_frame_not_blank(output_png, (config.width, config.height))
     return output_png, gpu_result
+
+
+def _verify_rendered_sequence(frames_dir: Path, config: PreviewRenderConfig) -> list[Path]:
+    total_frames = max(1, int(round(config.duration_sec * config.fps)))
+    expected_size = (config.width, config.height)
+    frames = [frames_dir / f"frame_{i + 1:05d}.png" for i in range(total_frames)]
+    missing = [str(f) for f in frames if not is_valid_png_frame(f, expected_size=expected_size)]
+    if missing:
+        raise RuntimeError(
+            f"Missing or invalid {len(missing)} rendered frames, first: {missing[0]}"
+        )
+    for sample_frame in (frames[0], frames[len(frames) // 2], frames[-1]):
+        verify_frame_not_blank(sample_frame, expected_size)
+    return frames
 
 
 def render_frame_sequence(
     *,
     features: AudioFeatures,
     audio_features_json: Path,
-    hud_assets: CyberHudAssets,
+    hud_assets: OverlayAssets,
     frames_dir: Path,
     config: PreviewRenderConfig,
     components: VisualComponents | Mapping[str, Any] | None = None,
@@ -384,6 +428,9 @@ def render_frame_sequence(
     resume: bool = False,
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> tuple[list[Path], GpuProbeResult]:
     """Render a multi-frame PNG sequence via Blender 5.x RTX 4060 EEVEE."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -402,26 +449,18 @@ def render_frame_sequence(
     )
     job_payload["output_dir"] = str(frames_dir.resolve())
     job_payload["resume"] = resume
-
-    job_path = frames_dir.parent / "render_job_clip.json"
     gpu_result = _run_blender_job(
         pack=pack,
         job_payload=job_payload,
-        job_json_path=job_path,
+        job_json_path=frames_dir.parent / "render_job_clip.json",
         custom_scene_blend=custom_scene_blend,
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=3600,
         cancel_event=cancel_event,
         on_progress=on_progress,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
     )
-
-    total_frames = max(1, int(round(config.duration_sec * config.fps)))
-    frames = [frames_dir / f"frame_{i + 1:05d}.png" for i in range(total_frames)]
-    missing = [str(f) for f in frames if not f.is_file()]
-    if missing:
-        raise RuntimeError(f"Missing {len(missing)} rendered frames, first missing: {missing[0]}")
-
-    for sample_frame in (frames[0], frames[len(frames) // 2], frames[-1]):
-        verify_frame_not_blank(sample_frame, (config.width, config.height))
-    return frames, gpu_result
+    return _verify_rendered_sequence(frames_dir, config), gpu_result

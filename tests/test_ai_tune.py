@@ -142,8 +142,7 @@ def test_ai_tune_valid_multi_field_patch_and_undo(tmp_path: Path) -> None:
                 },
             },
             "explanation": (
-                "已将频谱切换为粒子形态并调整为冷蓝色调，"
-                "封面改为圆形置于左上角，同时增强高潮辉光。"
+                "已将频谱切换为粒子形态并调整为冷蓝色调，封面改为圆形置于左上角，同时增强高潮辉光。"
             ),
         },
         ensure_ascii=False,

@@ -148,19 +148,8 @@ def _build_deterministic_kickstart(
     overview = project.audio_overview
     assert overview is not None
 
-    # Deterministic template selection based on BPM & climax energy
-    if overview.bpm >= 118.0 or overview.climax.energy_score >= 0.65:
-        preferred = "cyber-hud"
-    else:
-        preferred = "anime-ambient"
-
-    if preferred in packs:
-        chosen_id = preferred
-    elif project.template_id in packs:
-        chosen_id = project.template_id
-    else:
-        chosen_id = next(iter(packs.keys()))
-
+    # Always respect the project's selected template when it is available.
+    chosen_id = project.template_id if project.template_id in packs else sorted(packs)[0]
     pack = packs[chosen_id]
     overrides: dict[str, Any] = {}
     if overview.cover_palette:
@@ -205,9 +194,7 @@ def _build_deterministic_kickstart(
         status="skipped" if status == "skipped" else "fallback",
         source="deterministic_fallback",
         rationale=(
-            f"根据曲目 BPM ({overview.bpm:.1f}) 与高潮能量 "
-            f"({round(overview.climax.energy_score * 100)}%) 自动匹配 "
-            f"{pack.manifest.name} 确定性默认方案。"
+            f"未启用模型或模型不可用，已选用可用模板 {pack.manifest.name} 并生成确定性默认方案。"
         ),
         model=model,
         warning=warning,
@@ -301,7 +288,7 @@ def run_ai_kickstart(
     if project.audio_overview is None:
         raise ValueError("Audio analysis must complete before running AI kickstart")
 
-    discovered = discover_templates(templates_root)
+    discovered = discover_templates(templates_root, strict=False)
     if not discovered:
         raise RuntimeError("No valid TemplatePacks found")
     packs: dict[str, TemplatePack] = {p.manifest.template_id: p for p in discovered}
@@ -317,8 +304,7 @@ def run_ai_kickstart(
             model=config.model or None,
             log_level="info",
             log_message=(
-                "未配置 LLM API Key，AI 起手已降级为确定性默认配置"
-                "（工作台纯手动功能 100% 可用）。"
+                "未配置 LLM API Key，AI 起手已降级为确定性默认配置（工作台纯手动功能 100% 可用）。"
             ),
         )
 
@@ -555,7 +541,7 @@ def run_ai_tune(
             changed_fields=[],
         )
 
-    discovered = discover_templates(templates_root)
+    discovered = discover_templates(templates_root, strict=False)
     packs: dict[str, TemplatePack] = {p.manifest.template_id: p for p in discovered}
 
     system_prompt, user_prompt = _build_tune_prompts(project, instruction, packs)

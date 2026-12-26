@@ -8,13 +8,27 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from hzloom.template_scene_contract import TemplatePackError
 from hzloom.visual_components import TEMPLATE_ID_PATTERN, TemplatePackManifest
 
 _VALID_TEMPLATE_ID = re.compile(TEMPLATE_ID_PATTERN)
 
 
-class TemplatePackError(ValueError):
-    """Raised when a TemplatePack directory violates the HzLoom template contract."""
+@dataclass(frozen=True)
+class TemplatePackDiagnostic:
+    """Validation failure recorded for a single broken TemplatePack directory."""
+
+    template_id: str
+    pack_dir: Path
+    message: str
+
+
+@dataclass(frozen=True)
+class TemplateDiscoveryResult:
+    """Combined valid TemplatePacks and isolated validation diagnostics."""
+
+    packs: list[TemplatePack]
+    errors: list[TemplatePackDiagnostic]
 
 
 @dataclass(frozen=True)
@@ -61,6 +75,31 @@ def _resolve_pack_subpath(pack_root: Path, rel_path: str, label: str) -> Path:
     return candidate
 
 
+def _resolve_entry_paths(root: Path, manifest: TemplatePackManifest) -> tuple[Path, Path | None]:
+    entry_blend_path = _resolve_pack_subpath(root, manifest.entry_blend, "entry_blend")
+    build_script_path: Path | None = None
+    if manifest.build_script:
+        build_script_path = _resolve_pack_subpath(root, manifest.build_script, "build_script")
+        if build_script_path.exists() and not build_script_path.is_file():
+            raise TemplatePackError(
+                f"TemplatePack {manifest.template_id!r} build_script must be a file: "
+                f"{manifest.build_script!r}"
+            )
+    entry_is_file = entry_blend_path.is_file()
+    if entry_blend_path.exists() and not entry_is_file:
+        raise TemplatePackError(
+            f"TemplatePack {manifest.template_id!r} entry_blend must be a file, "
+            f"got non-file path: {manifest.entry_blend!r}"
+        )
+    has_build = build_script_path is not None and build_script_path.is_file()
+    if not entry_is_file and not has_build:
+        raise TemplatePackError(
+            f"TemplatePack {manifest.template_id!r} must provide an existing entry_blend "
+            f"({manifest.entry_blend!r}) or build_script ({manifest.build_script!r})"
+        )
+    return entry_blend_path, build_script_path
+
+
 def validate_template_pack(pack_dir: str | Path) -> TemplatePack:
     """Validate a TemplatePack directory against the HzLoom 2.0 template specification."""
     root = Path(pack_dir).resolve()
@@ -75,7 +114,7 @@ def validate_template_pack(pack_dir: str | Path) -> TemplatePack:
         manifest = TemplatePackManifest.model_validate_json(
             manifest_path.read_text(encoding="utf-8")
         )
-    except (ValidationError, ValueError) as exc:
+    except (OSError, ValidationError, ValueError) as exc:
         raise TemplatePackError(f"Invalid manifest.json in {root}: {exc}") from exc
 
     if manifest.template_id != root.name:
@@ -83,20 +122,7 @@ def validate_template_pack(pack_dir: str | Path) -> TemplatePack:
             f"TemplatePack folder name {root.name!r} does not match manifest "
             f"template_id {manifest.template_id!r}"
         )
-
-    entry_blend_path = _resolve_pack_subpath(root, manifest.entry_blend, "entry_blend")
-
-    build_script_path: Path | None = None
-    if manifest.build_script:
-        build_script_path = _resolve_pack_subpath(root, manifest.build_script, "build_script")
-
-    if not entry_blend_path.is_file() and not (
-        build_script_path is not None and build_script_path.is_file()
-    ):
-        raise TemplatePackError(
-            f"TemplatePack {manifest.template_id!r} must provide an existing entry_blend "
-            f"({manifest.entry_blend!r}) or build_script ({manifest.build_script!r})"
-        )
+    entry_blend_path, build_script_path = _resolve_entry_paths(root, manifest)
 
     if manifest.render_script:
         render_script_path = _resolve_pack_subpath(root, manifest.render_script, "render_script")
@@ -149,28 +175,51 @@ def validate_template_pack(pack_dir: str | Path) -> TemplatePack:
     )
 
 
+def discover_templates_with_errors(
+    templates_root: str | Path | None = None,
+) -> TemplateDiscoveryResult:
+    """Discover all valid TemplatePacks while capturing per-pack errors without failing others."""
+    root = Path(templates_root) if templates_root is not None else get_default_templates_root()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Templates root directory does not exist: {root}")
+
+    packs: list[TemplatePack] = []
+    errors: list[TemplatePackDiagnostic] = []
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        if not child.is_dir() or child.name.startswith(".") or child.name == "__pycache__":
+            continue
+        if not (child / "manifest.json").is_file():
+            errors.append(
+                TemplatePackDiagnostic(
+                    template_id=child.name,
+                    pack_dir=child.resolve(),
+                    message=f"TemplatePack folder missing manifest.json: {child / 'manifest.json'}",
+                )
+            )
+            continue
+        try:
+            packs.append(validate_template_pack(child))
+        except (TemplatePackError, OSError) as exc:
+            errors.append(
+                TemplatePackDiagnostic(
+                    template_id=child.name,
+                    pack_dir=child.resolve(),
+                    message=str(exc),
+                )
+            )
+    return TemplateDiscoveryResult(packs=packs, errors=errors)
+
+
 def discover_templates(
     templates_root: str | Path | None = None,
     *,
     strict: bool = True,
 ) -> list[TemplatePack]:
     """Discover and validate all TemplatePacks under `templates_root` without code changes."""
-    root = Path(templates_root) if templates_root is not None else get_default_templates_root()
-    if not root.is_dir():
-        raise FileNotFoundError(f"Templates root directory does not exist: {root}")
-
-    packs: list[TemplatePack] = []
-    for child in sorted(root.iterdir(), key=lambda p: p.name):
-        if not child.is_dir() or child.name.startswith("."):
-            continue
-        if not (child / "manifest.json").is_file():
-            continue
-        try:
-            packs.append(validate_template_pack(child))
-        except TemplatePackError:
-            if strict:
-                raise
-    return packs
+    result = discover_templates_with_errors(templates_root=templates_root)
+    if strict and result.errors:
+        raise TemplatePackError(result.errors[0].message)
+    return result.packs
 
 
 def load_template_pack(
