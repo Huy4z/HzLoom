@@ -10,6 +10,7 @@ export type StepStatus = "pending" | "running" | "completed" | "failed";
 export type CoverSource = "none" | "uploaded" | "embedded";
 export type BackgroundSource = "none" | "uploaded" | "cover_reuse";
 export type MetadataSource = "tags" | "filename_fallback" | "manual";
+export type TrackMetadataField = "title" | "artist" | "genre";
 
 export type BackgroundMode = "artwork" | "blurred_cover";
 export type CoverShape = "square" | "circle" | "hidden";
@@ -214,6 +215,7 @@ export interface ProjectTrackInfo {
   has_embedded_cover: boolean;
   source_filename: string | null;
   metadata_source: MetadataSource;
+  manual_fields?: TrackMetadataField[];
 }
 
 export interface ProjectAssets {
@@ -531,6 +533,98 @@ export interface SongProject {
 
 export type AiTuneStatus = "applied" | "rejected" | "unconfigured" | "error";
 
+export type AiDiffCategory =
+  | "visual_component"
+  | "preview_window"
+  | "template"
+  | "track_metadata";
+export type AiProposalStatus =
+  | "ready"
+  | "fallback"
+  | "rejected"
+  | "unconfigured"
+  | "error";
+export type AiProposalSource = "llm" | "deterministic_fallback" | "none";
+export type NotesApplyAction = "none" | "append" | "replace";
+
+export interface AiFieldDiff {
+  field: string;
+  category: AiDiffCategory;
+  label: string;
+  before: unknown;
+  after: unknown;
+  sensitive: boolean;
+  protected_hand_edit: boolean;
+  default_selected: boolean;
+}
+
+export interface AiTuneProposalResponse {
+  status: AiProposalStatus;
+  can_apply: boolean;
+  message: string;
+  project_id: string;
+  base_edit_version: number;
+  instruction: string;
+  patch: Record<string, unknown>;
+  diffs: AiFieldDiff[];
+  sensitive_fields: string[];
+  protected_fields: string[];
+}
+
+export interface AiTuneApplyInput {
+  expected_edit_version: number;
+  instruction?: string;
+  patch: Record<string, unknown>;
+  selected_fields?: string[];
+  authorized_sensitive_fields?: string[];
+  expected_before?: Record<string, unknown>;
+}
+
+export interface AiKickstartProposalResponse {
+  status: AiProposalStatus;
+  source: AiProposalSource;
+  can_apply: boolean;
+  model: string | null;
+  rationale: string;
+  warning: string | null;
+  project_id: string;
+  base_edit_version: number;
+  base_notes_version: number;
+  patch: Record<string, unknown>;
+  diffs: AiFieldDiff[];
+  sensitive_fields: string[];
+  protected_fields: string[];
+  notes_draft: string;
+  existing_notes_non_empty: boolean;
+}
+
+export interface AiKickstartApplyInput {
+  expected_edit_version: number;
+  expected_notes_version?: number;
+  patch: Record<string, unknown>;
+  selected_fields?: string[];
+  authorized_sensitive_fields?: string[];
+  expected_before?: Record<string, unknown>;
+  notes_action: NotesApplyAction;
+  notes_draft?: string | null;
+  source?: AiProposalSource;
+  model?: string | null;
+  rationale?: string;
+  warning?: string | null;
+}
+
+export interface AiKickstartApplyResponse {
+  applied: boolean;
+  notes_written: boolean;
+  notes_action: NotesApplyAction;
+  message: string;
+  changed_fields: string[];
+  can_undo: boolean;
+  suggest_preview: boolean;
+  project: SongProject;
+  notes?: PublishingNotesResponse | null;
+}
+
 export interface AiTuneResponse {
   status: AiTuneStatus;
   applied: boolean;
@@ -664,9 +758,24 @@ export interface ProjectApiClient {
   ) => Promise<LlmConfigPublicView>;
   testLlmConnection?: (input?: LlmTestInput) => Promise<LlmTestResult>;
   kickstartProject?: (projectId: string) => Promise<SongProject>;
+  proposeAiKickstart?: (
+    projectId: string,
+  ) => Promise<AiKickstartProposalResponse>;
+  applyAiKickstart?: (
+    projectId: string,
+    input: AiKickstartApplyInput,
+  ) => Promise<AiKickstartApplyResponse>;
   tuneProject?: (
     projectId: string,
     instruction: string,
+  ) => Promise<AiTuneResponse>;
+  proposeAiTune?: (
+    projectId: string,
+    instruction: string,
+  ) => Promise<AiTuneProposalResponse>;
+  applyAiTune?: (
+    projectId: string,
+    input: AiTuneApplyInput,
   ) => Promise<AiTuneResponse>;
   undoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse>;
   getNotes?: (projectId: string) => Promise<PublishingNotesResponse>;
@@ -1063,6 +1172,30 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
       return parseJsonOrThrow<SongProject>(res);
     },
 
+    async proposeAiKickstart(projectId) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/ai-kickstart/propose`,
+        ),
+        { method: "POST" },
+      );
+      return parseJsonOrThrow<AiKickstartProposalResponse>(res);
+    },
+
+    async applyAiKickstart(projectId, input) {
+      const res = await fetch(
+        url(
+          `/api/projects/${encodeURIComponent(projectId)}/ai-kickstart/apply`,
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        },
+      );
+      return parseJsonOrThrow<AiKickstartApplyResponse>(res);
+    },
+
     async tuneProject(projectId, instruction) {
       const res = await fetch(
         url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune`),
@@ -1070,6 +1203,30 @@ export function createHttpProjectApiClient(baseUrl = ""): ProjectApiClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ instruction }),
+        },
+      );
+      return parseJsonOrThrow<AiTuneResponse>(res);
+    },
+
+    async proposeAiTune(projectId, instruction) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune/propose`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ instruction }),
+        },
+      );
+      return parseJsonOrThrow<AiTuneProposalResponse>(res);
+    },
+
+    async applyAiTune(projectId, input) {
+      const res = await fetch(
+        url(`/api/projects/${encodeURIComponent(projectId)}/ai-tune/apply`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
         },
       );
       return parseJsonOrThrow<AiTuneResponse>(res);

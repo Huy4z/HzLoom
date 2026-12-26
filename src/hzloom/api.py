@@ -12,6 +12,7 @@ from fastapi import FastAPI, File, Form, Query, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
+from hzloom.api_ai import register_ai_routes
 from hzloom.api_errors import register_exception_handlers
 from hzloom.api_preview_jobs import register_preview_job_routes
 from hzloom.cache_cleanup import (
@@ -214,6 +215,7 @@ def create_app(
     )
 
     register_exception_handlers(app)
+    register_ai_routes(app, service)
     register_media_routes(app, resolved_store)
     register_cache_routes(app, cache_service)
     register_preview_job_routes(app, preview_service.jobs)
@@ -497,7 +499,7 @@ def create_app(
 
     @app.post("/api/projects/{project_id}/ai-tune", response_model=AiTuneResponse)
     def tune_project(project_id: str, payload: AiTuneRequest) -> AiTuneResponse:
-        return service.tune_project(project_id, payload.instruction)
+        return service.tune_project(project_id, payload)
 
     @app.post("/api/projects/{project_id}/ai-tune/undo", response_model=AiTuneUndoResponse)
     def undo_ai_tune(project_id: str) -> AiTuneUndoResponse:

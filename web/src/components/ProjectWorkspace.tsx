@@ -12,6 +12,11 @@ import {
   AUDIO_ACCEPT,
   DEFAULT_VISUAL_COMPONENTS,
   IMAGE_ACCEPT,
+  type AiKickstartApplyInput,
+  type AiKickstartApplyResponse,
+  type AiKickstartProposalResponse,
+  type AiTuneApplyInput,
+  type AiTuneProposalResponse,
   type AiTuneResponse,
   type AiTuneUndoResponse,
   type ClipPreviewInput,
@@ -51,6 +56,7 @@ import {
   isRenderStateActive,
 } from "../workbench/taskReconciler";
 import type { ProjectPreviewView } from "../workbench/usePreviewJobs";
+import { AiKickstartPanel } from "./AiKickstartPanel";
 import { AiTuneSidebar } from "./AiTuneSidebar";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 import { EnergyTimeline, type PreviewWindowSelection } from "./EnergyTimeline";
@@ -96,9 +102,24 @@ interface ProjectWorkspaceProps {
   onAdoptLatestProject?: () => void;
   onReanalyze: (projectId: string) => Promise<boolean>;
   onKickstart?: (projectId: string) => Promise<boolean>;
+  onProposeKickstart?: (
+    projectId: string,
+  ) => Promise<AiKickstartProposalResponse | null>;
+  onApplyKickstart?: (
+    projectId: string,
+    input: AiKickstartApplyInput,
+  ) => Promise<AiKickstartApplyResponse | null>;
   onTuneProject?: (
     projectId: string,
     instruction: string,
+  ) => Promise<AiTuneResponse | null>;
+  onProposeTune?: (
+    projectId: string,
+    instruction: string,
+  ) => Promise<AiTuneProposalResponse | null>;
+  onApplyTune?: (
+    projectId: string,
+    input: AiTuneApplyInput,
   ) => Promise<AiTuneResponse | null>;
   onUndoAiTune?: (projectId: string) => Promise<AiTuneUndoResponse | null>;
   onOpenLlmSettings?: () => void;
@@ -180,7 +201,11 @@ export function ProjectWorkspace({
   onAdoptLatestProject,
   onReanalyze,
   onKickstart,
+  onProposeKickstart,
+  onApplyKickstart,
   onTuneProject,
+  onProposeTune,
+  onApplyTune,
   onUndoAiTune,
   onOpenLlmSettings,
   onSaveNotes,
@@ -1407,9 +1432,10 @@ export function ProjectWorkspace({
         />
       </section>
 
-      {onTuneProject && (
+      {(onTuneProject || (onProposeTune && onApplyTune)) && (
         <AiTuneSidebar
           projectId={project.project_id}
+          currentEditVersion={project.edit_version}
           llmConfigured={llmConfigured}
           canUndo={Boolean(project.can_undo_ai_tune)}
           canPreview={Boolean(
@@ -1417,6 +1443,8 @@ export function ProjectWorkspace({
           )}
           busy={projectBusy.ai}
           onTune={onTuneProject}
+          onProposeTune={onProposeTune}
+          onApplyTune={onApplyTune}
           onUndo={onUndoAiTune}
           onRenderFrame={() => handleRenderFrame(false)}
           onRenderClip={() => handleRenderClip(false)}
@@ -1624,55 +1652,17 @@ export function ProjectWorkspace({
         </div>
       </form>
 
-      {onKickstart && (
-        <section className="card" aria-label="AI 智能起手">
-          <div className="card__header">
-            <div>
-              <h3 className="card__title">AI 智能起手（可选）</h3>
-              <p className="card__subtitle">
-                基于音频特征集与封面主色推荐模板、组件初始参数与试看段，并顺手生成宣发灵感笔记。
-              </p>
-            </div>
-            <div className="actions-row">
-              <span className="pill">当前模板：{project.template_id}</span>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void onKickstart(project.project_id)}
-                disabled={projectBusy.ai || !overview}
-              >
-                {projectBusy.ai
-                  ? "执行中..."
-                  : llmConfigured
-                    ? "运行 AI 智能起手"
-                    : "生成确定性默认方案"}
-              </button>
-            </div>
-          </div>
-
-          {project.ai_kickstart?.rationale && (
-            <p className="card__subtitle">{project.ai_kickstart.rationale}</p>
-          )}
-
-          {project.ai_kickstart?.warning && (
-            <div className="alert alert--reminder" role="status">
-              <span>{project.ai_kickstart.warning}</span>
-            </div>
-          )}
-
-          {project.pipeline_logs && project.pipeline_logs.length > 0 && (
-            <ul
-              aria-label="流水线日志"
-              style={{ margin: "8px 0 0", paddingLeft: "18px" }}
-            >
-              {project.pipeline_logs.slice(-5).map((entry, idx) => (
-                <li key={`${entry.timestamp}-${idx}`}>
-                  [{entry.level}] {entry.message}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+      {(onKickstart || (onProposeKickstart && onApplyKickstart)) && (
+        <AiKickstartPanel
+          project={project}
+          currentNotesVersion={notesVersion}
+          llmConfigured={llmConfigured}
+          busy={projectBusy.ai}
+          canKickstart={Boolean(overview)}
+          onLegacyKickstart={onKickstart}
+          onProposeKickstart={onProposeKickstart}
+          onApplyKickstart={onApplyKickstart}
+        />
       )}
 
       {onSaveNotes && (

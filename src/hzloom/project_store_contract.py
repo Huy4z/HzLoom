@@ -57,9 +57,11 @@ class ProjectStore(ABC):
         mutator: Callable[[SongProject], SongProject | None],
         *,
         expected_edit_version: int | None = None,
+        expected_notes_version: int | None = None,
         bump_edit_version: bool = False,
         bump_notes_version: bool = False,
         notes_content: str | None = None,
+        notes_mutator: Callable[[str], str | None] | None = None,
     ) -> SongProject:
         """Atomically read, check edit_version, mutate, and replace a SongProject."""
 
