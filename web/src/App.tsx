@@ -1238,6 +1238,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
       if (activeProjectIdRef.current === projectId) setError(null);
       try {
         const res = await client.proposeAiKickstart(projectId);
+        if (res.project_id !== projectId) {
+          return null;
+        }
         return activeProjectIdRef.current === projectId ? res : null;
       } catch (err) {
         if (activeProjectIdRef.current === projectId) {
@@ -1262,6 +1265,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
         if (activeProjectIdRef.current === projectId) setError(null);
         try {
           const res = await client.applyAiKickstart(projectId, input);
+          if (res.project.project_id !== projectId) {
+            return null;
+          }
           if (activeProjectIdRef.current === projectId) {
             setActiveProject(res.project);
             if (res.notes) {
@@ -1323,6 +1329,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
       if (activeProjectIdRef.current === projectId) setError(null);
       try {
         const res = await client.proposeAiTune(projectId, instruction);
+        if (res.project_id !== projectId) {
+          return null;
+        }
         return activeProjectIdRef.current === projectId ? res : null;
       } catch (err) {
         if (activeProjectIdRef.current === projectId) {
@@ -1347,6 +1356,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
         if (activeProjectIdRef.current === projectId) setError(null);
         try {
           const res = await client.applyAiTune(projectId, input);
+          if (res.project.project_id !== projectId) {
+            return null;
+          }
           if (res.applied) {
             if (activeProjectIdRef.current === projectId) {
               setActiveProject(res.project);
@@ -1384,67 +1396,76 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
   );
 
   const handleTuneProject = useCallback(
-    async (
-      projectId: string,
-      instruction: string,
-    ): Promise<AiTuneResponse | null> => {
-      if (!client.tuneProject) return null;
-      beginOp(projectId, "ai");
-      if (activeProjectIdRef.current === projectId) setError(null);
-      try {
-        const res = await client.tuneProject(projectId, instruction);
-        if (res.applied) {
-          if (activeProjectIdRef.current === projectId) {
-            setActiveProject(res.project);
+    (projectId: string, instruction: string): Promise<AiTuneResponse | null> =>
+      writeQueueRef.current.enqueue(projectId, async () => {
+        if (!client.tuneProject) return null;
+        beginOp(projectId, "ai");
+        if (activeProjectIdRef.current === projectId) setError(null);
+        try {
+          const res = await client.tuneProject(projectId, instruction);
+          if (res.project.project_id !== projectId) {
+            return null;
           }
-          setProjects((prev) =>
-            prev.map((item) =>
-              item.project_id === res.project.project_id ? res.project : item,
-            ),
-          );
-          await refreshProjects().catch(() => undefined);
+          if (res.applied) {
+            if (activeProjectIdRef.current === projectId) {
+              setActiveProject(res.project);
+            }
+            setProjects((prev) =>
+              prev.map((item) =>
+                item.project_id === res.project.project_id ? res.project : item,
+              ),
+            );
+            await refreshProjects().catch(() => undefined);
+          }
+          return activeProjectIdRef.current === projectId ? res : null;
+        } catch (err) {
+          if (activeProjectIdRef.current === projectId) {
+            setError(errorMessage(err));
+          }
+          return null;
+        } finally {
+          endOp(projectId, "ai");
         }
-        return activeProjectIdRef.current === projectId ? res : null;
-      } catch (err) {
-        if (activeProjectIdRef.current === projectId) {
-          setError(errorMessage(err));
-        }
-        return null;
-      } finally {
-        endOp(projectId, "ai");
-      }
-    },
+      }),
     [beginOp, client, endOp, refreshProjects],
   );
 
   const handleUndoAiTune = useCallback(
-    async (projectId: string): Promise<AiTuneUndoResponse | null> => {
-      if (!client.undoAiTune) return null;
-      beginOp(projectId, "ai");
-      if (activeProjectIdRef.current === projectId) setError(null);
-      try {
-        const res = await client.undoAiTune(projectId);
-        if (res.reverted) {
-          if (activeProjectIdRef.current === projectId) {
-            setActiveProject(res.project);
+    (projectId: string): Promise<AiTuneUndoResponse | null> =>
+      writeQueueRef.current.enqueue(projectId, async () => {
+        if (!client.undoAiTune) return null;
+        beginOp(projectId, "ai");
+        if (activeProjectIdRef.current === projectId) setError(null);
+        try {
+          const res = await client.undoAiTune(projectId);
+          if (res.project.project_id !== projectId) {
+            return null;
           }
-          setProjects((prev) =>
-            prev.map((item) =>
-              item.project_id === res.project.project_id ? res.project : item,
-            ),
-          );
-          await refreshProjects().catch(() => undefined);
+          const shouldSyncProject =
+            res.reverted || res.status === "nothing_to_undo";
+          if (shouldSyncProject) {
+            if (activeProjectIdRef.current === projectId) {
+              setActiveProject(res.project);
+            }
+            setProjects((prev) =>
+              prev.map((item) =>
+                item.project_id === res.project.project_id ? res.project : item,
+              ),
+            );
+            if (res.reverted) {
+              await refreshProjects().catch(() => undefined);
+            }
+          }
+          return activeProjectIdRef.current === projectId ? res : null;
+        } catch (err) {
+          if (activeProjectIdRef.current === projectId) {
+            setError(errorMessage(err));
+          }
+          return null;
+        } finally {
+          endOp(projectId, "ai");
         }
-        return activeProjectIdRef.current === projectId ? res : null;
-      } catch (err) {
-        if (activeProjectIdRef.current === projectId) {
-          setError(errorMessage(err));
-        }
-        return null;
-      } finally {
-        endOp(projectId, "ai");
-      }
-    },
+      }),
     [beginOp, client, endOp, refreshProjects],
   );
 

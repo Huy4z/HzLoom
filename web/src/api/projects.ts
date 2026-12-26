@@ -636,9 +636,23 @@ export interface AiTuneResponse {
   project: SongProject;
 }
 
+export type AiUndoStatus = "reverted" | "conflict" | "nothing_to_undo";
+
+export interface AiUndoConflictField {
+  field: string;
+  label: string;
+  ai_before: unknown;
+  ai_after: unknown;
+  current: unknown;
+}
+
 export interface AiTuneUndoResponse {
   reverted: boolean;
+  status?: AiUndoStatus;
   message: string;
+  restored_fields?: string[];
+  conflict_fields?: string[];
+  conflicts?: AiUndoConflictField[];
   can_undo: boolean;
   project: SongProject;
 }

@@ -14,6 +14,7 @@ from hzloom.ai_proposals import (
     AiTuneApplyRequest,
     AiTuneProposalResponse,
 )
+from hzloom.ai_undo import undo_last_ai_change
 from hzloom.ai_workflows import (
     apply_ai_kickstart_proposal,
     apply_ai_tune_proposal,
@@ -47,8 +48,6 @@ from hzloom.project_models import (
     AiTuneResponse,
     AiTuneUndoResponse,
     CreateProjectRequest,
-    PipelineLogEntry,
-    ProjectDetailResponse,
     ProjectStatus,
     PublishingNotesResponse,
     SongProject,
@@ -281,41 +280,8 @@ class ProjectService:
         )
 
     def undo_ai_tune(self, project_id: str) -> AiTuneUndoResponse:
-        """Revert the most recent AI parameter tuning operation on a SongProject."""
-        project = self._store.get(project_id)
-        snapshot = project.last_ai_tune_snapshot
-        if snapshot is None:
-            return AiTuneUndoResponse(
-                reverted=False,
-                message="当前没有可撤回的 AI 调参记录。",
-                can_undo=False,
-                project=ProjectDetailResponse.from_project(project),
-            )
-
-        log_entry = PipelineLogEntry(
-            step="ai_tune",
-            level="info",
-            message="已一键撤回最近一次 AI 自然语言调参，恢复至先前参数配置。",
-        )
-        saved = self._store.update(
-            project_id,
-            lambda latest: latest.model_copy(
-                update={
-                    "template_id": snapshot.template_id,
-                    "visual_components": snapshot.visual_components,
-                    "track": snapshot.track,
-                    "last_ai_tune_snapshot": None,
-                    "pipeline_logs": [*latest.pipeline_logs, log_entry][-50:],
-                }
-            ),
-            bump_edit_version=True,
-        )
-        return AiTuneUndoResponse(
-            reverted=True,
-            message="已撤回最近一次 AI 调参，组件面板与 2D 布局已恢复。",
-            can_undo=False,
-            project=ProjectDetailResponse.from_project(saved),
-        )
+        """Safely revert only the fields changed by the most recent AI modification."""
+        return undo_last_ai_change(self._store, project_id, templates_root=self._templates_root)
 
     def get_audio_features(self, project_id: str) -> AudioFeatures:
         project = self._store.get(project_id)
