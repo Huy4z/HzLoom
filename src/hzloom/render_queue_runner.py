@@ -6,8 +6,8 @@ import inspect
 import os
 import threading
 import time
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -101,6 +101,7 @@ class _ExecutionTracker:
     state: RenderState
     exec_start_mono: float
     last_progress_mono: float
+    on_terminal_locked: Callable[[], None] | None = None
     committing: bool = False
     _progress_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -127,6 +128,7 @@ class _ExecutionTracker:
         log_message: str | None = None,
         published_output: tuple[str, RenderPresetId, str] | None = None,
         preserve_cancelling: bool = True,
+        terminal: bool = False,
     ) -> None:
         self.state = self.state.model_copy(update=updates)
         update_render_project(
@@ -141,6 +143,7 @@ class _ExecutionTracker:
             log_message=log_message,
             published_output=published_output,
             preserve_cancelling=preserve_cancelling,
+            after_locked=self.on_terminal_locked if terminal else None,
         )
 
     def register_subprocess(self, pid: int) -> Callable[[], None] | None:
@@ -153,11 +156,12 @@ class _ExecutionTracker:
         return handle.release
 
 
-def _start_watchdog(
-    tracker: _ExecutionTracker,
-    queue_cancel_event: threading.Event,
-    done_event: threading.Event,
-) -> threading.Thread:
+@contextmanager
+def _watchdog_scope(
+    tracker: _ExecutionTracker, queue_cancel_event: threading.Event
+) -> Iterator[None]:
+    done_event = threading.Event()
+
     def _watch() -> None:
         stall_limit = tracker.config.stall_timeout_sec
         while not done_event.wait(timeout=tracker.config.watchdog_poll_sec):
@@ -184,7 +188,11 @@ def _start_watchdog(
         target=_watch, name=f"hzloom-render-watch-{tracker.plan.job_id}", daemon=True
     )
     thread.start()
-    return thread
+    try:
+        yield
+    finally:
+        done_event.set()
+        thread.join(timeout=2.0)
 
 
 def _check_aborted(tracker: _ExecutionTracker, queue_cancel_event: threading.Event) -> None:
@@ -221,6 +229,7 @@ def _make_frame_progress_handler(tracker: _ExecutionTracker) -> Callable[[int, i
         if completed == total or completed - last_saved[0] >= max(1, total // 30):
             last_saved[0] = completed
             tracker.persist_state(updates=updates)
+            tracker.touch_progress()
 
     return _on_progress
 
@@ -402,6 +411,7 @@ def _persist_completed(
         log_message=f"全片 MP4 导出成功：{plan.output_relpath}（{verification.summary}）",
         published_output=(plan.job_id, tracker.state.preset, plan.output_filename),
         preserve_cancelling=False,
+        terminal=True,
     )
     return tracker.state
 
@@ -423,6 +433,7 @@ def _persist_cancelled(tracker: _ExecutionTracker) -> RenderState:
         log_level="warning",
         log_message="渲染任务已取消，已完成的 PNG 帧已保留用于下次断点续渲",
         preserve_cancelling=False,
+        terminal=True,
     )
     return tracker.state
 
@@ -455,6 +466,7 @@ def _persist_failed(
         log_level="error",
         log_message=f"全片{prefix}：{exc}",
         preserve_cancelling=False,
+        terminal=True,
     )
 
 
@@ -498,10 +510,11 @@ def _run_preparing_and_phases(
     queue_cancel_event: threading.Event,
     exec_start: datetime,
     queue_wait_sec: float,
-) -> RenderState:
+) -> OutputVerificationResult:
     plan = tracker.plan
     _check_aborted(tracker, queue_cancel_event)
     _verify_queued_render_inputs(plan)
+    tracker.touch_progress()
     tracker.persist_state(
         updates={
             "status": "encoding" if plan.encode_only else "rendering_frames",
@@ -527,8 +540,7 @@ def _run_preparing_and_phases(
     with _runner_context(runner, tracker):
         if not plan.encode_only:
             _run_frame_phase(tracker, runner, queue_cancel_event)
-        verification = _run_encode_verify_publish(tracker, runner, verifier, queue_cancel_event)
-    return _persist_completed(tracker, verification)
+        return _run_encode_verify_publish(tracker, runner, verifier, queue_cancel_event)
 
 
 def execute_render_plan(
@@ -542,6 +554,7 @@ def execute_render_plan(
     config: RenderExecutionConfig,
     now_fn: Callable[[], datetime],
     queue_cancel_event: threading.Event,
+    on_terminal_locked: Callable[[], None] | None = None,
 ) -> RenderState:
     """Execute one full-render or encode-only plan inside the SharedGpuQueue worker."""
     plan.started_execution.set()
@@ -559,13 +572,14 @@ def execute_render_plan(
         state=plan.initial_state,
         exec_start_mono=start_mono,
         last_progress_mono=start_mono,
+        on_terminal_locked=on_terminal_locked,
     )
-    done_event = threading.Event()
-    watchdog = _start_watchdog(tracker, queue_cancel_event, done_event)
     try:
-        return _run_preparing_and_phases(
-            tracker, runner, verifier, queue_cancel_event, exec_start, queue_wait_sec
-        )
+        with _watchdog_scope(tracker, queue_cancel_event):
+            verification = _run_preparing_and_phases(
+                tracker, runner, verifier, queue_cancel_event, exec_start, queue_wait_sec
+            )
+        return _persist_completed(tracker, verification)
     except PinnedInputChangedError as exc:
         _persist_failed(tracker, exc, prefix="输入已变更，请重新提交", phase="needs_resubmit")
         raise
@@ -583,6 +597,3 @@ def execute_render_plan(
     except Exception as exc:
         _persist_failed(tracker, exc, prefix="渲染失败")
         raise
-    finally:
-        done_event.set()
-        watchdog.join(timeout=2.0)

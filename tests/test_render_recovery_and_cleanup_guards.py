@@ -327,3 +327,58 @@ def test_enqueue_submit_failure_releases_lease_and_occupancy(
         service.start_render(pid, FullRenderRequest(**_REQUEST))
     assert store.active_project_occupancies(pid) == []
     assert pid not in service._active_jobs
+
+
+def test_terminal_render_state_releases_active_slot_and_occupancy_before_visible(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    store = FilesystemProjectStore(tmp_path / "projects")
+    queue = SharedGpuQueue()
+    runner = _ResumeRecordingRunner(cancel_after_frame=3)
+    service = RenderService(store=store, runner=runner, gpu_queue=queue)
+    pid = _create_project_with_audio(store, "Terminal Release Race")
+
+    orig_release = RenderService._release_plan
+
+    def _delayed_release(self: RenderService, plan: Any) -> None:
+        time.sleep(0.06)
+        orig_release(self, plan)
+
+    monkeypatch.setattr(RenderService, "_release_plan", _delayed_release)
+
+    service.start_render(pid, FullRenderRequest(**_REQUEST))
+    deadline = time.monotonic() + 5.0
+    state = service.get_render_status(pid).render_state
+    while state.status not in {"completed", "cancelled", "failed"} and time.monotonic() < deadline:
+        time.sleep(0.005)
+        state = service.get_render_status(pid).render_state
+    assert state.status == "cancelled"
+    assert store.active_project_occupancies(pid) == []
+
+    # Immediate restart after observing terminal status must never hit RenderConflictError.
+    runner.cancel_after_frame = None
+    restarted = service.start_render(pid, FullRenderRequest(**_REQUEST, resume=True))
+    assert restarted.render_state.status in {"queued", "rendering_frames", "encoding", "completed"}
+    done = _wait_terminal_state(store, pid)
+    assert done.status == "completed"
+    assert service.get_render_status(pid).render_state.status == "completed"
+    assert store.active_project_occupancies(pid) == []
+    assert pid not in service._active_jobs
+
+
+def test_gpu_queue_wait_for_result_completes_after_on_release() -> None:
+    queue = SharedGpuQueue()
+    released = False
+
+    def _on_release() -> None:
+        nonlocal released
+        time.sleep(0.04)
+        released = True
+
+    try:
+        sub = queue.submit("proj-release", "full_render", lambda _ev: "ok", on_release=_on_release)
+        snap = queue.wait_for_result(sub.task_id, timeout_sec=5.0)
+        assert snap.status == "completed"
+        assert released is True
+    finally:
+        queue.shutdown(wait=True)

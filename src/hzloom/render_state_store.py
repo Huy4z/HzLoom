@@ -50,6 +50,7 @@ def update_render_project(
     log_message: str | None = None,
     published_output: tuple[str, RenderPresetId, str] | None = None,
     preserve_cancelling: bool = False,
+    after_locked: Callable[[], None] | None = None,
 ) -> SongProject:
     """Atomically apply background render status/logs without bumping edit_version."""
 
@@ -83,7 +84,11 @@ def update_render_project(
         return base.model_copy(update=updates)
 
     with lock:
-        return store.update(project_id, _apply, bump_edit_version=False)
+        try:
+            return store.update(project_id, _apply, bump_edit_version=False)
+        finally:
+            if after_locked is not None:
+                after_locked()
 
 
 def enrich_render_state_with_queue(

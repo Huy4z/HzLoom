@@ -523,13 +523,13 @@ def test_stall_timeout_fails_hung_job_and_releases_queue_slot(tmp_path: Path) ->
 
 def test_queue_wait_and_steady_progress_do_not_trigger_stall_timeout(tmp_path: Path) -> None:
     store = FilesystemProjectStore(tmp_path / "projects")
-    # 30 frames * 0.01s = ~0.30s total execution > 0.14s stall timeout, with steady progress
-    runner = _ControllableRenderRunner(per_frame_delay_sec=0.01)
+    # 30 frames * 0.025s = ~0.75s total execution > 0.5s stall timeout, with steady progress
+    runner = _ControllableRenderRunner(per_frame_delay_sec=0.025)
     client = TestClient(
         create_app(
             store=store,
             render_runner=runner,
-            render_stall_timeout_sec=0.14,
+            render_stall_timeout_sec=0.5,
             render_terminate_grace_sec=0.1,
         )
     )
@@ -544,8 +544,8 @@ def test_queue_wait_and_steady_progress_do_not_trigger_stall_timeout(tmp_path: P
     done_p2 = _wait_terminal(client, p2)
     assert done_p1["render_state"]["status"] == "completed"
     assert done_p2["render_state"]["status"] == "completed"
-    assert done_p2["render_state"]["queue_wait_sec"] >= 0.14
-    assert done_p1["render_state"]["execution_elapsed_sec"] >= 0.14
+    assert done_p2["render_state"]["queue_wait_sec"] >= 0.5
+    assert done_p1["render_state"]["execution_elapsed_sec"] >= 0.5
 
 
 def test_cancel_vs_publish_deterministic_both_outcomes(tmp_path: Path) -> None:

@@ -291,21 +291,24 @@ class RenderService:
         )
         return binding
 
+    def _release_plan_resources_locked(self, plan: RenderJobPlan) -> None:
+        try:
+            active = self._active_jobs.get(plan.project_id)
+            if active is not None and active.job_id == plan.job_id:
+                self._active_jobs.pop(plan.project_id, None)
+        finally:
+            try:
+                plan.lease.release()
+            finally:
+                plan.occupancy.release()
+
     def _release_plan(self, plan: RenderJobPlan) -> None:
         try:
             if not plan.started_execution.is_set():
                 self._cancel_queued_plan(plan)
         finally:
-            try:
-                with self._lock:
-                    active = self._active_jobs.get(plan.project_id)
-                    if active is not None and active.job_id == plan.job_id:
-                        self._active_jobs.pop(plan.project_id, None)
-            finally:
-                try:
-                    plan.lease.release()
-                finally:
-                    plan.occupancy.release()
+            with self._lock:
+                self._release_plan_resources_locked(plan)
 
     def _cancel_queued_plan(self, plan: RenderJobPlan) -> None:
         if not plan.encode_only:
@@ -334,6 +337,7 @@ class RenderService:
             render_step="pending",
             log_level="warning",
             log_message="排队中的渲染任务已取消，未占用显卡执行",
+            after_locked=lambda: self._release_plan_resources_locked(plan),
         )
 
     def _build_initial_state(
@@ -554,6 +558,7 @@ class RenderService:
                     config=self._config,
                     now_fn=self._now_fn,
                     queue_cancel_event=q_cancel,
+                    on_terminal_locked=lambda: self._release_plan_resources_locked(plan),
                 ),
                 on_release=lambda: self._release_plan(plan),
                 task_id=plan.job_id,

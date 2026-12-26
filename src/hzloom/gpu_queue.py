@@ -350,23 +350,30 @@ class SharedGpuQueue:
 
     def _complete_entry(self, entry: _GpuTaskEntry, result: Any, error: Exception | None) -> None:
         with self._cond:
-            self._running_task_id = None
-            entry.finished_at = self._now_fn()
+            entry.committing = True
             if entry.cancel_event.is_set():
-                entry.status = "cancelled"
-                entry.result = None
-                entry.error = None
+                final_status: GpuTaskStatus = "cancelled"
+                final_result: Any = None
+                final_error: Exception | None = None
             elif error is not None:
-                entry.status = "failed"
-                entry.error = error
+                final_status = "failed"
+                final_result = None
+                final_error = error
             else:
-                entry.status = "completed"
-                entry.result = result
+                final_status = "completed"
+                final_result = result
+                final_error = None
             self._detach_dedupe_locked(entry)
             release_cb = self._claim_release_locked(entry)
-            self._cond.notify_all()
         if release_cb is not None:
             self._invoke_release_safely(release_cb)
+        with self._cond:
+            self._running_task_id = None
+            entry.finished_at = self._now_fn()
+            entry.status = final_status
+            entry.result = final_result
+            entry.error = final_error
+            self._cond.notify_all()
 
     @staticmethod
     def _invoke_release_safely(callback: Callable[[], None]) -> None:
