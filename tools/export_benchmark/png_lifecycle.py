@@ -67,37 +67,65 @@ def _verify_positions(duration_sec: float) -> list[float]:
     return [round(duration_sec * 0.5, 2)]
 
 
-def _run_cancel_and_resume_step(
-    service: RenderService,
-    project_id: str,
-    output_mp4: Path,
-    wav: Path,
-    v1_sha: str,
+def _run_v1_protection_step(
+    out_dir: Path,
     *,
     png_compression: int,
+    duration_sec: float,
     cancel_at_frames: int,
-    actual_dur: float,
-    positions: list[float],
-) -> tuple[RenderState, RenderState, bool, dict[str, Any]]:
+    source: Path,
+) -> dict[str, Any]:
+    fixture_dir = out_dir / "v1_protect_fixture"
+    project_id = build_fixture(fixture_dir, duration_sec, source)
+    service = RenderService(store=FilesystemProjectStore(fixture_dir / "projects"))
+    output_mp4 = fixture_dir / "projects" / project_id / "output" / "final_1080p60.mp4"
+    v1_sha = _render_baseline_v1(service, project_id, output_mp4)
     service.start_render(
         project_id,
         FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression),
     )
     cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
     if cancelled.status != "cancelled":
-        raise RuntimeError(f"Expected cancelled status, got {cancelled.status}")
-    v1_preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
-    if not v1_preserved:
+        raise RuntimeError(f"v1 protection cancel failed: {cancelled.status}")
+    preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
+    if not preserved:
         raise RuntimeError("Previous published MP4 changed after cancelled export")
+    return {
+        "previous_mp4_preserved_on_cancel": preserved,
+        "cancelled_frames_completed": cancelled.completed_frames,
+    }
+
+
+def _run_partial_cancel_and_resume(
+    service: RenderService,
+    project_id: str,
+    output_mp4: Path,
+    wav: Path,
+    *,
+    start_compression: int,
+    resume_compression: int,
+    cancel_at_frames: int,
+    actual_dur: float,
+    positions: list[float],
+) -> tuple[RenderState, RenderState, dict[str, Any]]:
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", resume=True, png_compression=png_compression),
+        FullRenderRequest(preset="1080p60", resume=False, png_compression=start_compression),
+    )
+    cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
+    if cancelled.status != "cancelled":
+        raise RuntimeError(f"Expected cancelled status, got {cancelled.status}")
+    service.start_render(
+        project_id,
+        FullRenderRequest(preset="1080p60", resume=True, png_compression=resume_compression),
     )
     resumed = _wait_terminal(service, project_id)
-    if resumed.status != "completed" or resumed.skipped_frames < cancel_at_frames:
+    if resumed.status != "completed" or not (
+        cancel_at_frames <= resumed.skipped_frames < resumed.total_frames
+    ):
         raise RuntimeError(
-            f"Resume failed or skipped too few frames: status={resumed.status}, "
-            f"skipped={resumed.skipped_frames}"
+            f"Partial resume did not skip expected subset: status={resumed.status}, "
+            f"skipped={resumed.skipped_frames}/{resumed.total_frames}"
         )
     media = verify_mp4_and_audio(
         output_mp4,
@@ -108,34 +136,7 @@ def _run_cancel_and_resume_step(
         duration_sec=actual_dur,
         audio_positions=positions,
     )
-    return cancelled, resumed, v1_preserved, media
-
-
-def _run_rollback_step(
-    service: RenderService,
-    project_id: str,
-    *,
-    png_compression: int,
-    cancel_at_frames: int,
-) -> RenderState:
-    service.start_render(
-        project_id,
-        FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression),
-    )
-    rb_cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
-    if rb_cancelled.status != "cancelled":
-        raise RuntimeError(f"Rollback cancel did not cancel: {rb_cancelled.status}")
-    service.start_render(
-        project_id,
-        FullRenderRequest(preset="1080p60", resume=True, png_compression=15),
-    )
-    rb_completed = _wait_terminal(service, project_id)
-    if rb_completed.status != "completed" or rb_completed.skipped_frames < cancel_at_frames:
-        raise RuntimeError(
-            f"Rollback resume failed: status={rb_completed.status}, "
-            f"skipped={rb_completed.skipped_frames}"
-        )
-    return rb_completed
+    return cancelled, resumed, media
 
 
 def _run_encode_only_step(
@@ -222,6 +223,72 @@ def _render_baseline_v1(service: RenderService, project_id: str, output_mp4: Pat
     return hashlib.sha256(output_mp4.read_bytes()).hexdigest()
 
 
+def _run_rollback_fixture(
+    out_dir: Path,
+    *,
+    png_compression: int,
+    duration_sec: float,
+    cancel_at_frames: int,
+    source: Path,
+) -> RenderState:
+    p2_dir = out_dir / "rollback_fixture"
+    p2_id = build_fixture(p2_dir, duration_sec, source)
+    p2_wav = p2_dir / "signal.wav"
+    actual_dur = _wav_duration(p2_wav)
+    p2_svc = RenderService(store=FilesystemProjectStore(p2_dir / "projects"))
+    p2_mp4 = p2_dir / "projects" / p2_id / "output" / "final_1080p60.mp4"
+    _, rb_completed, _ = _run_partial_cancel_and_resume(
+        p2_svc,
+        p2_id,
+        p2_mp4,
+        p2_wav,
+        start_compression=png_compression,
+        resume_compression=15,
+        cancel_at_frames=cancel_at_frames,
+        actual_dur=actual_dur,
+        positions=_verify_positions(actual_dur),
+    )
+    return rb_completed
+
+
+def _run_partial_and_encode_fixture(
+    out_dir: Path,
+    *,
+    png_compression: int,
+    duration_sec: float,
+    cancel_at_frames: int,
+    source: Path,
+) -> tuple[float, RenderState, RenderState, dict[str, Any], RenderState, float, dict[str, Any]]:
+    p1_dir = out_dir / "partial_resume_fixture"
+    p1_id = build_fixture(p1_dir, duration_sec, source)
+    p1_wav = p1_dir / "signal.wav"
+    actual_dur = _wav_duration(p1_wav)
+    positions = _verify_positions(actual_dur)
+    p1_svc = RenderService(store=FilesystemProjectStore(p1_dir / "projects"))
+    p1_mp4 = p1_dir / "projects" / p1_id / "output" / "final_1080p60.mp4"
+    cancelled, resumed, resumed_media = _run_partial_cancel_and_resume(
+        p1_svc,
+        p1_id,
+        p1_mp4,
+        p1_wav,
+        start_compression=png_compression,
+        resume_compression=png_compression,
+        cancel_at_frames=cancel_at_frames,
+        actual_dur=actual_dur,
+        positions=positions,
+    )
+    encoded, enc_elapsed, encode_only_media = _run_encode_only_step(
+        p1_svc,
+        p1_id,
+        p1_mp4,
+        p1_wav,
+        png_compression=png_compression,
+        actual_dur=actual_dur,
+        positions=positions,
+    )
+    return actual_dur, cancelled, resumed, resumed_media, encoded, enc_elapsed, encode_only_media
+
+
 def run_lifecycle_verification(
     out_dir: Path,
     *,
@@ -232,41 +299,33 @@ def run_lifecycle_verification(
 ) -> dict[str, Any]:
     """Verify baseline protection, real cancel+resume, encode-only, and rollback resume."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    fixture_dir = out_dir / "fixture"
-    project_id = build_fixture(fixture_dir, duration_sec, source)
-    wav = fixture_dir / "signal.wav"
-    actual_dur = _wav_duration(wav)
-    positions = _verify_positions(actual_dur)
-    service = RenderService(store=FilesystemProjectStore(fixture_dir / "projects"))
-    output_mp4 = fixture_dir / "projects" / project_id / "output" / "final_1080p60.mp4"
-    v1_sha = _render_baseline_v1(service, project_id, output_mp4)
-    cancelled, resumed, v1_preserved, resumed_media = _run_cancel_and_resume_step(
-        service,
-        project_id,
-        output_mp4,
-        wav,
-        v1_sha,
+    v1_info = _run_v1_protection_step(
+        out_dir,
         png_compression=png_compression,
+        duration_sec=duration_sec,
         cancel_at_frames=cancel_at_frames,
-        actual_dur=actual_dur,
-        positions=positions,
+        source=source,
     )
-    encoded, enc_elapsed, encode_only_media = _run_encode_only_step(
-        service,
-        project_id,
-        output_mp4,
-        wav,
+    actual_dur, cancelled, resumed, resumed_media, encoded, enc_elapsed, encode_only_media = (
+        _run_partial_and_encode_fixture(
+            out_dir,
+            png_compression=png_compression,
+            duration_sec=duration_sec,
+            cancel_at_frames=cancel_at_frames,
+            source=source,
+        )
+    )
+    rb_completed = _run_rollback_fixture(
+        out_dir,
         png_compression=png_compression,
-        actual_dur=actual_dur,
-        positions=positions,
-    )
-    rb_completed = _run_rollback_step(
-        service, project_id, png_compression=png_compression, cancel_at_frames=cancel_at_frames
+        duration_sec=duration_sec,
+        cancel_at_frames=cancel_at_frames,
+        source=source,
     )
     result = _format_lifecycle_summary(
         png_compression=png_compression,
         actual_dur=actual_dur,
-        v1_preserved=v1_preserved,
+        v1_preserved=bool(v1_info["previous_mp4_preserved_on_cancel"]),
         cancelled=cancelled,
         resumed=resumed,
         resumed_media=resumed_media,

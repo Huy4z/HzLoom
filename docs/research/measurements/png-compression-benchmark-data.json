@@ -1,0 +1,1960 @@
+{
+  "schema_version": "1.0",
+  "spec_issue": 34,
+  "ticket_issue": 49,
+  "adoption_criteria_issue": 32,
+  "measurement_date": "2026-12-26",
+  "environment": {
+    "git_commit": "0e5577cf8caef0cf5e9f1a2a13bbd5c6595a6a6e",
+    "git_branch": "feat/spec-34-issue-49",
+    "python": "3.14.4",
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "cpu": "AMD Ryzen 7 7745HX with Radeon Graphics",
+    "ram_gib": 30.02,
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.73.04, 8188 MiB",
+    "blender_path": "/home/huy/.local/opt/blender-5.1.2-linux-x64/blender",
+    "blender_version": "Blender 5.1.2",
+    "ffmpeg_version": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+    "storage_path": ".scratch/png-bench-49",
+    "storage_df": "/dev/nvme0n1p2 ext4 982292956 161246328 771075172   18% /",
+    "benchmarked_commit": "0e5577cf8caef0cf5e9f1a2a13bbd5c6595a6a6e"
+  },
+  "source_fixture": {
+    "commit": "0e5577cf8caef0cf5e9f1a2a13bbd5c6595a6a6e",
+    "source_audio": "/usr/share/sounds/freedesktop/stereo/audio-test-signal.oga",
+    "source_audio_sha256": "9031709b87e34df81230db1c9fa2d208de9554ac74392d2d038ff81161f1a509",
+    "signal_wav_sha256": "c5d50658736e38a3ae0774d99ad7c353adcee2661074b37e4355979ffbaca71d",
+    "signal_wav_duration_sec": 19.962667,
+    "project_id": "export-benchmark-20261226-784acc",
+    "project_json_sha256": "a51c68549673ac3c39f86e4c7646cf9c77a39c5378342f0cf0286e8e853a5595",
+    "audio_features_relpath": "audio_features_7c4183be13fd.json",
+    "audio_features_sha256": "94b04f6c8fc678b1c52cad00e8204d639599072389ac5b57197d49b6861f018a"
+  },
+  "blender_zlib_quantization_probe": [
+    {
+      "blender_compression": 0,
+      "zlib_level": 0,
+      "deflate_btype": 0,
+      "probe_640x360_bytes": 923879,
+      "idat_bytes": 922106
+    },
+    {
+      "blender_compression": 5,
+      "zlib_level": 0,
+      "deflate_btype": 0,
+      "probe_640x360_bytes": 923879,
+      "idat_bytes": 922106
+    },
+    {
+      "blender_compression": 10,
+      "zlib_level": 0,
+      "deflate_btype": 0,
+      "probe_640x360_bytes": 923879,
+      "idat_bytes": 922106
+    },
+    {
+      "blender_compression": 11,
+      "zlib_level": 0,
+      "deflate_btype": 0,
+      "probe_640x360_bytes": 923879,
+      "idat_bytes": 922106
+    },
+    {
+      "blender_compression": 12,
+      "zlib_level": 1,
+      "deflate_btype": 2,
+      "probe_640x360_bytes": 131784,
+      "idat_bytes": 131163
+    },
+    {
+      "blender_compression": 15,
+      "zlib_level": 1,
+      "deflate_btype": 2,
+      "probe_640x360_bytes": 131784,
+      "idat_bytes": 131163
+    },
+    {
+      "blender_compression": 22,
+      "zlib_level": 1,
+      "deflate_btype": 2,
+      "probe_640x360_bytes": 131784,
+      "idat_bytes": 131163
+    },
+    {
+      "blender_compression": 23,
+      "zlib_level": 2,
+      "deflate_btype": 2,
+      "probe_640x360_bytes": 119240,
+      "idat_bytes": 118643
+    }
+  ],
+  "step_a_short_window_screening": {
+    "warmup": {
+      "run_name": "warmup",
+      "condition": "warmup",
+      "png_compression": 15,
+      "batch_mode": false,
+      "pair_index": 0,
+      "frames": 60,
+      "warmup_frames": 0,
+      "total_sec": 25.9348,
+      "blender_sec": 24.7303,
+      "ffmpeg_sec": 1.2045,
+      "png_bytes": 118764086,
+      "peak_frames_and_temp_bytes": 121742044,
+      "mp4_bytes": 2977958,
+      "all_frames": {
+        "frames": 60,
+        "update_seconds": 0.002108502,
+        "update_median_ms": 0.018284,
+        "frame_set_seconds": 0.113358949,
+        "frame_set_median_ms": 1.4971635,
+        "blender_call_seconds": 23.783815913,
+        "blender_call_median_ms": 380.1464505,
+        "rename_seconds": 0.005709563,
+        "rename_median_ms": 0.0910805,
+        "frame_period_p50_ms": 382.215407,
+        "frame_period_p95_ms": 495.564506,
+        "frame_stage_seconds": 23.907666829,
+        "frames_per_second": 2.5096551842198167
+      },
+      "steady_frames": {
+        "frames": 60,
+        "update_seconds": 0.002108502,
+        "update_median_ms": 0.018284,
+        "frame_set_seconds": 0.113358949,
+        "frame_set_median_ms": 1.4971635,
+        "blender_call_seconds": 23.783815913,
+        "blender_call_median_ms": 380.1464505,
+        "rename_seconds": 0.005709563,
+        "rename_median_ms": 0.0910805,
+        "frame_period_p50_ms": 382.215407,
+        "frame_period_p95_ms": 495.564506,
+        "frame_stage_seconds": 23.907666829,
+        "frames_per_second": 2.5096551842198167
+      },
+      "png_dir": ".scratch/png-bench-49/screening/warmup/png"
+    },
+    "runs": [
+      {
+        "run_name": "p1_png15",
+        "condition": "png15",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 135.284,
+        "blender_sec": 131.8452,
+        "ffmpeg_sec": 3.4388,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.00766994,
+          "update_median_ms": 0.018029,
+          "frame_set_seconds": 0.652217058,
+          "frame_set_median_ms": 1.475097,
+          "blender_call_seconds": 130.532535644,
+          "blender_call_median_ms": 353.4599735,
+          "rename_seconds": 0.036016707,
+          "rename_median_ms": 0.0987795,
+          "frame_period_p50_ms": 355.230763,
+          "frame_period_p95_ms": 403.293762,
+          "frame_stage_seconds": 131.244047056,
+          "frames_per_second": 2.742981552880589
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005695806,
+          "update_median_ms": 0.0180885,
+          "frame_set_seconds": 0.542628001,
+          "frame_set_median_ms": 1.474311,
+          "blender_call_seconds": 107.91699536,
+          "blender_call_median_ms": 352.762585,
+          "rename_seconds": 0.030472532,
+          "rename_median_ms": 0.099566,
+          "frame_period_p50_ms": 354.57636,
+          "frame_period_p95_ms": 392.852358,
+          "frame_stage_seconds": 108.50879558,
+          "frames_per_second": 2.7647528331361837
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p1_png15/png"
+      },
+      {
+        "run_name": "p1_png10",
+        "condition": "png10",
+        "png_compression": 10,
+        "batch_mode": false,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 119.8736,
+        "blender_sec": 116.3742,
+        "ffmpeg_sec": 3.4994,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.0077063,
+          "update_median_ms": 0.018164,
+          "frame_set_seconds": 0.654126801,
+          "frame_set_median_ms": 1.486493,
+          "blender_call_seconds": 115.103761202,
+          "blender_call_median_ms": 310.530639,
+          "rename_seconds": 0.035779003,
+          "rename_median_ms": 0.0980585,
+          "frame_period_p50_ms": 312.460736,
+          "frame_period_p95_ms": 364.543629,
+          "frame_stage_seconds": 115.816772982,
+          "frames_per_second": 3.1083580618840974
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005793036,
+          "update_median_ms": 0.018244,
+          "frame_set_seconds": 0.546920132,
+          "frame_set_median_ms": 1.486739,
+          "blender_call_seconds": 95.143154081,
+          "blender_call_median_ms": 309.0894505,
+          "rename_seconds": 0.030450384,
+          "rename_median_ms": 0.0993205,
+          "frame_period_p50_ms": 310.988615,
+          "frame_period_p95_ms": 361.867617,
+          "frame_stage_seconds": 95.739133328,
+          "frames_per_second": 3.1335148916818283
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p1_png10/png"
+      },
+      {
+        "run_name": "p1_png5",
+        "condition": "png5",
+        "png_compression": 5,
+        "batch_mode": false,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 113.686,
+        "blender_sec": 110.2306,
+        "ffmpeg_sec": 3.4554,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007433548,
+          "update_median_ms": 0.017773,
+          "frame_set_seconds": 0.632409795,
+          "frame_set_median_ms": 1.463572,
+          "blender_call_seconds": 108.972632014,
+          "blender_call_median_ms": 296.993699,
+          "rename_seconds": 0.035295495,
+          "rename_median_ms": 0.0974725,
+          "frame_period_p50_ms": 298.661055,
+          "frame_period_p95_ms": 338.528717,
+          "frame_stage_seconds": 109.662705385,
+          "frames_per_second": 3.282793350174287
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005509043,
+          "update_median_ms": 0.0178585,
+          "frame_set_seconds": 0.525884355,
+          "frame_set_median_ms": 1.461109,
+          "blender_call_seconds": 89.272887718,
+          "blender_call_median_ms": 294.8548665,
+          "rename_seconds": 0.029877929,
+          "rename_median_ms": 0.098509,
+          "frame_period_p50_ms": 296.481341,
+          "frame_period_p95_ms": 330.329674,
+          "frame_stage_seconds": 89.846569109,
+          "frames_per_second": 3.3390256631396373
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p1_png5/png"
+      },
+      {
+        "run_name": "p1_png0",
+        "condition": "png0",
+        "png_compression": 0,
+        "batch_mode": false,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 117.8742,
+        "blender_sec": 114.3537,
+        "ffmpeg_sec": 3.5205,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.00747658,
+          "update_median_ms": 0.017814,
+          "frame_set_seconds": 0.641694936,
+          "frame_set_median_ms": 1.478016,
+          "blender_call_seconds": 113.088415627,
+          "blender_call_median_ms": 309.419187,
+          "rename_seconds": 0.035998547,
+          "rename_median_ms": 0.100037,
+          "frame_period_p50_ms": 311.236954,
+          "frame_period_p95_ms": 339.729413,
+          "frame_stage_seconds": 113.788586331,
+          "frames_per_second": 3.1637619519482802
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005569247,
+          "update_median_ms": 0.0178435,
+          "frame_set_seconds": 0.534384215,
+          "frame_set_median_ms": 1.476012,
+          "blender_call_seconds": 93.525775335,
+          "blender_call_median_ms": 308.5266565,
+          "rename_seconds": 0.030415479,
+          "rename_median_ms": 0.101029,
+          "frame_period_p50_ms": 310.464638,
+          "frame_period_p95_ms": 337.534616,
+          "frame_stage_seconds": 94.108573145,
+          "frames_per_second": 3.1878073375713387
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p1_png0/png"
+      },
+      {
+        "run_name": "p2_png0",
+        "condition": "png0",
+        "png_compression": 0,
+        "batch_mode": false,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 115.5174,
+        "blender_sec": 112.1385,
+        "ffmpeg_sec": 3.3789,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007551988,
+          "update_median_ms": 0.018074,
+          "frame_set_seconds": 0.647260038,
+          "frame_set_median_ms": 1.483396,
+          "blender_call_seconds": 110.867716519,
+          "blender_call_median_ms": 304.229555,
+          "rename_seconds": 0.036223943,
+          "rename_median_ms": 0.0996065,
+          "frame_period_p50_ms": 306.043204,
+          "frame_period_p95_ms": 337.890752,
+          "frame_stage_seconds": 111.573851966,
+          "frames_per_second": 3.226562439644937
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005609326,
+          "update_median_ms": 0.018164,
+          "frame_set_seconds": 0.53743917,
+          "frame_set_median_ms": 1.483396,
+          "blender_call_seconds": 91.618029455,
+          "blender_call_median_ms": 302.756228,
+          "rename_seconds": 0.030622463,
+          "rename_median_ms": 0.100604,
+          "frame_period_p50_ms": 304.719067,
+          "frame_period_p95_ms": 337.456089,
+          "frame_stage_seconds": 92.204222697,
+          "frames_per_second": 3.2536470806316
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p2_png0/png"
+      },
+      {
+        "run_name": "p2_png5",
+        "condition": "png5",
+        "png_compression": 5,
+        "batch_mode": false,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 109.2799,
+        "blender_sec": 105.9421,
+        "ffmpeg_sec": 3.3378,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007312641,
+          "update_median_ms": 0.017633,
+          "frame_set_seconds": 0.630653325,
+          "frame_set_median_ms": 1.4547075,
+          "blender_call_seconds": 104.702812092,
+          "blender_call_median_ms": 287.3493665,
+          "rename_seconds": 0.034978747,
+          "rename_median_ms": 0.0963705,
+          "frame_period_p50_ms": 289.281257,
+          "frame_period_p95_ms": 316.85681,
+          "frame_stage_seconds": 105.390650087,
+          "frames_per_second": 3.4158627895626408
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005420332,
+          "update_median_ms": 0.017668,
+          "frame_set_seconds": 0.52455249,
+          "frame_set_median_ms": 1.453144,
+          "blender_call_seconds": 86.494166353,
+          "blender_call_median_ms": 286.286302,
+          "rename_seconds": 0.029564764,
+          "rename_median_ms": 0.097522,
+          "frame_period_p50_ms": 288.319397,
+          "frame_period_p95_ms": 313.280878,
+          "frame_stage_seconds": 87.066096731,
+          "frames_per_second": 3.4456580835004242
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p2_png5/png"
+      },
+      {
+        "run_name": "p2_png10",
+        "condition": "png10",
+        "png_compression": 10,
+        "batch_mode": false,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 109.8175,
+        "blender_sec": 106.3877,
+        "ffmpeg_sec": 3.4298,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007380947,
+          "update_median_ms": 0.017863,
+          "frame_set_seconds": 0.63187067,
+          "frame_set_median_ms": 1.453565,
+          "blender_call_seconds": 105.139144739,
+          "blender_call_median_ms": 286.5975995,
+          "rename_seconds": 0.034866632,
+          "rename_median_ms": 0.09591,
+          "frame_period_p50_ms": 288.591446,
+          "frame_period_p95_ms": 330.988115,
+          "frame_stage_seconds": 105.828203663,
+          "frames_per_second": 3.401739683179224
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005500436,
+          "update_median_ms": 0.017924,
+          "frame_set_seconds": 0.525738202,
+          "frame_set_median_ms": 1.453565,
+          "blender_call_seconds": 86.72614132,
+          "blender_call_median_ms": 284.4088385,
+          "rename_seconds": 0.029537963,
+          "rename_median_ms": 0.097052,
+          "frame_period_p50_ms": 286.36008,
+          "frame_period_p95_ms": 322.864883,
+          "frame_stage_seconds": 87.299322168,
+          "frames_per_second": 3.4364527988278755
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p2_png10/png"
+      },
+      {
+        "run_name": "p2_png15",
+        "condition": "png15",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 129.0621,
+        "blender_sec": 125.5257,
+        "ffmpeg_sec": 3.5365,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.00735129,
+          "update_median_ms": 0.017678,
+          "frame_set_seconds": 0.634290204,
+          "frame_set_median_ms": 1.463764,
+          "blender_call_seconds": 124.255337357,
+          "blender_call_median_ms": 344.7765225,
+          "rename_seconds": 0.03508489,
+          "rename_median_ms": 0.0958145,
+          "frame_period_p50_ms": 346.817638,
+          "frame_period_p95_ms": 378.818192,
+          "frame_stage_seconds": 124.947032166,
+          "frames_per_second": 2.8812208962411954
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005507973,
+          "update_median_ms": 0.017813,
+          "frame_set_seconds": 0.527261839,
+          "frame_set_median_ms": 1.46413,
+          "blender_call_seconds": 103.09707866,
+          "blender_call_median_ms": 346.799579,
+          "rename_seconds": 0.02968745,
+          "rename_median_ms": 0.098144,
+          "frame_period_p50_ms": 348.613649,
+          "frame_period_p95_ms": 377.675904,
+          "frame_stage_seconds": 103.672002956,
+          "frames_per_second": 2.893741718555632
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p2_png15/png"
+      },
+      {
+        "run_name": "p3_png15",
+        "condition": "png15",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 135.7673,
+        "blender_sec": 132.2477,
+        "ffmpeg_sec": 3.5196,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007334448,
+          "update_median_ms": 0.017723,
+          "frame_set_seconds": 0.639047785,
+          "frame_set_median_ms": 1.4783015,
+          "blender_call_seconds": 130.962656582,
+          "blender_call_median_ms": 358.329605,
+          "rename_seconds": 0.035326522,
+          "rename_median_ms": 0.096746,
+          "frame_period_p50_ms": 360.057955,
+          "frame_period_p95_ms": 393.671678,
+          "frame_stage_seconds": 131.659404098,
+          "frames_per_second": 2.7343280373047705
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005472934,
+          "update_median_ms": 0.0178085,
+          "frame_set_seconds": 0.532734895,
+          "frame_set_median_ms": 1.480125,
+          "blender_call_seconds": 108.419663124,
+          "blender_call_median_ms": 357.8232475,
+          "rename_seconds": 0.029860391,
+          "rename_median_ms": 0.0975925,
+          "frame_period_p50_ms": 359.660511,
+          "frame_period_p95_ms": 391.190806,
+          "frame_stage_seconds": 109.000213185,
+          "frames_per_second": 2.7522881949856983
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p3_png15/png"
+      },
+      {
+        "run_name": "p3_png10",
+        "condition": "png10",
+        "png_compression": 10,
+        "batch_mode": false,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 117.8708,
+        "blender_sec": 114.194,
+        "ffmpeg_sec": 3.6769,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007563224,
+          "update_median_ms": 0.018149,
+          "frame_set_seconds": 0.649050844,
+          "frame_set_median_ms": 1.476984,
+          "blender_call_seconds": 112.894283977,
+          "blender_call_median_ms": 309.864746,
+          "rename_seconds": 0.038754686,
+          "rename_median_ms": 0.098269,
+          "frame_period_p50_ms": 311.709067,
+          "frame_period_p95_ms": 348.594823,
+          "frame_stage_seconds": 113.604838775,
+          "frames_per_second": 3.1688791065757136
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.00567973,
+          "update_median_ms": 0.01825,
+          "frame_set_seconds": 0.542785035,
+          "frame_set_median_ms": 1.478777,
+          "blender_call_seconds": 93.123252117,
+          "blender_call_median_ms": 308.254307,
+          "rename_seconds": 0.033483263,
+          "rename_median_ms": 0.1001025,
+          "frame_period_p50_ms": 309.933193,
+          "frame_period_p95_ms": 344.184369,
+          "frame_stage_seconds": 93.717864682,
+          "frames_per_second": 3.2010972616368174
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p3_png10/png"
+      },
+      {
+        "run_name": "p3_png5",
+        "condition": "png5",
+        "png_compression": 5,
+        "batch_mode": false,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 122.1182,
+        "blender_sec": 118.5557,
+        "ffmpeg_sec": 3.5625,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.00757222,
+          "update_median_ms": 0.018144,
+          "frame_set_seconds": 0.653378906,
+          "frame_set_median_ms": 1.497838,
+          "blender_call_seconds": 117.253538974,
+          "blender_call_median_ms": 321.186342,
+          "rename_seconds": 0.036602918,
+          "rename_median_ms": 0.1013095,
+          "frame_period_p50_ms": 323.045712,
+          "frame_period_p95_ms": 350.707527,
+          "frame_stage_seconds": 117.96602356,
+          "frames_per_second": 3.0517261592436102
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005641806,
+          "update_median_ms": 0.018239,
+          "frame_set_seconds": 0.543962229,
+          "frame_set_median_ms": 1.4962,
+          "blender_call_seconds": 96.692783932,
+          "blender_call_median_ms": 320.1441575,
+          "rename_seconds": 0.031019632,
+          "rename_median_ms": 0.102632,
+          "frame_period_p50_ms": 321.975379,
+          "frame_period_p95_ms": 345.567938,
+          "frame_stage_seconds": 97.28583259,
+          "frames_per_second": 3.0836966905995
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p3_png5/png"
+      },
+      {
+        "run_name": "p3_png0",
+        "condition": "png0",
+        "png_compression": 0,
+        "batch_mode": false,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 123.0738,
+        "blender_sec": 119.6383,
+        "ffmpeg_sec": 3.4356,
+        "png_bytes": 2243670840,
+        "peak_frames_and_temp_bytes": 2259507987,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.007770415,
+          "update_median_ms": 0.018089,
+          "frame_set_seconds": 0.653764489,
+          "frame_set_median_ms": 1.496215,
+          "blender_call_seconds": 118.360789902,
+          "blender_call_median_ms": 325.133584,
+          "rename_seconds": 0.036648334,
+          "rename_median_ms": 0.100128,
+          "frame_period_p50_ms": 327.397275,
+          "frame_period_p95_ms": 355.496509,
+          "frame_stage_seconds": 119.074331454,
+          "frames_per_second": 3.0233216143571027
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.005748598,
+          "update_median_ms": 0.018229,
+          "frame_set_seconds": 0.544669036,
+          "frame_set_median_ms": 1.494682,
+          "blender_call_seconds": 97.731209502,
+          "blender_call_median_ms": 322.8942435,
+          "rename_seconds": 0.030975223,
+          "rename_median_ms": 0.10132,
+          "frame_period_p50_ms": 325.105016,
+          "frame_period_p95_ms": 353.949113,
+          "frame_stage_seconds": 98.32531079,
+          "frames_per_second": 3.051096381894284
+        },
+        "png_dir": ".scratch/png-bench-49/screening/p3_png0/png"
+      }
+    ],
+    "pixel_parity": {
+      "png10_vs_png15": [
+        {
+          "frame_index": 1,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 61,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 180,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 360,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        }
+      ],
+      "png5_vs_png15": [
+        {
+          "frame_index": 1,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 61,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 180,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 360,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        }
+      ],
+      "png0_vs_png15": [
+        {
+          "frame_index": 1,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 61,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 180,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        },
+        {
+          "frame_index": 360,
+          "exact_match": true,
+          "mean_channel_diff_255": 0.0,
+          "max_channel_diff_255": 0.0,
+          "outlier_pixel_ratio": 0.0
+        }
+      ]
+    }
+  },
+  "step_b_full_standard_export": {
+    "warmup": {
+      "metrics": {
+        "run_name": "warmup",
+        "condition": "warmup",
+        "png_compression": 15,
+        "pair_index": 0,
+        "total_sec": 507.1399,
+        "blender_sec": 480.9157,
+        "ffmpeg_sec": 4.9502,
+        "verify_sec": 14.177,
+        "png_bytes": 2312549245,
+        "peak_frames_and_temp_bytes": 2365476711,
+        "frames_rendered": 1198,
+        "steady_fps": 2.4879,
+        "frame_period_p50_ms": 401.66,
+        "frame_period_p95_ms": 434.835,
+        "audio_max_offset_ms": 0.0,
+        "mp4_valid": true
+      },
+      "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/warmup/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-9bff7a13",
+      "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/warmup/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+      "all_frames": {
+        "frames": 1198,
+        "update_seconds": 0.026086283,
+        "update_median_ms": 0.020243,
+        "frame_set_seconds": 2.252050619,
+        "frame_set_median_ms": 1.5424945,
+        "blender_call_seconds": 477.839071708,
+        "blender_call_median_ms": 399.4607745,
+        "rename_seconds": 0.132384435,
+        "rename_median_ms": 0.107757,
+        "frame_period_p50_ms": 401.234671,
+        "frame_period_p95_ms": 434.669116,
+        "frame_stage_seconds": 480.304075261,
+        "frames_per_second": 2.4942532485259465
+      },
+      "steady_frames": {
+        "frames": 1138,
+        "update_seconds": 0.024063175,
+        "update_median_ms": 0.020378,
+        "frame_set_seconds": 2.142978428,
+        "frame_set_median_ms": 1.5444935,
+        "blender_call_seconds": 455.06180154,
+        "blender_call_median_ms": 399.8651475,
+        "rename_seconds": 0.126618095,
+        "rename_median_ms": 0.108133,
+        "frame_period_p50_ms": 401.659969,
+        "frame_period_p95_ms": 434.835128,
+        "frame_stage_seconds": 457.407366268,
+        "frames_per_second": 2.4879354464379864
+      },
+      "media_check": {
+        "media": {
+          "path": ".scratch/png-bench-49/full_png15_vs_png5/warmup/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 19.95,
+          "nb_video_frames": 1197,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 19.962,
+          "av_sync_delta_sec": 0.012
+        },
+        "quality": {
+          "min_luma": 23.61,
+          "max_luma": 24.36,
+          "min_frame_diff": 8.01
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 2.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999152832143385
+          },
+          {
+            "time_sec": 10.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999183651466877
+          },
+          {
+            "time_sec": 18.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999095609876677
+          }
+        ],
+        "audio_max_offset_ms": 0.0
+      },
+      "render_state_png_compression": 15
+    },
+    "candidate_png_compression": 5,
+    "decision": {
+      "passed": false,
+      "verdict": "retain_baseline",
+      "failed_gates": [
+        "peak_disk_exceeds_limit"
+      ],
+      "paired_run_count": 3,
+      "baseline_median_total_sec": 552.842,
+      "candidate_median_total_sec": 473.8865,
+      "median_reduction_sec": 78.9555,
+      "median_reduction_pct": 14.2817,
+      "baseline_spread_sec": 67.4725,
+      "baseline_spread_pct": 12.2047,
+      "candidate_spread_sec": 85.6107,
+      "candidate_spread_pct": 18.0657,
+      "all_pairs_faster": true,
+      "paired_deltas_sec": [
+        40.6613,
+        111.9972,
+        55.5648
+      ],
+      "exceeds_baseline_noise": true,
+      "non_overlapping_ranges": false,
+      "baseline_noise_warning": true,
+      "baseline_peak_disk_bytes": 2365476763,
+      "candidate_peak_disk_bytes": 7519365651,
+      "peak_disk_ratio": 3.1788,
+      "baseline_median_ffmpeg_sec": 5.1092,
+      "candidate_median_ffmpeg_sec": 6.1273,
+      "ffmpeg_delta_sec": 1.0181
+    },
+    "pixel_parity": [
+      {
+        "frame_index": 1,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "frame_index": 61,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "frame_index": 300,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "frame_index": 600,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "frame_index": 900,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "frame_index": 1198,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      }
+    ],
+    "runs": [
+      {
+        "metrics": {
+          "run_name": "p1_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 1,
+          "total_sec": 514.5478,
+          "blender_sec": 486.9193,
+          "ffmpeg_sec": 6.3829,
+          "verify_sec": 14.2742,
+          "png_bytes": 2312549245,
+          "peak_frames_and_temp_bytes": 2365476763,
+          "frames_rendered": 1198,
+          "steady_fps": 2.4688,
+          "frame_period_p50_ms": 401.254,
+          "frame_period_p95_ms": 429.036,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p1_png15/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-602ba14b",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p1_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.025715168,
+          "update_median_ms": 0.020127,
+          "frame_set_seconds": 2.237360209,
+          "frame_set_median_ms": 1.5425785,
+          "blender_call_seconds": 483.813030711,
+          "blender_call_median_ms": 399.560316,
+          "rename_seconds": 0.133530663,
+          "rename_median_ms": 0.109886,
+          "frame_period_p50_ms": 401.449624,
+          "frame_period_p95_ms": 429.419631,
+          "frame_stage_seconds": 486.2615489,
+          "frames_per_second": 2.4636946982751655
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.023628055,
+          "update_median_ms": 0.020178,
+          "frame_set_seconds": 2.124748033,
+          "frame_set_median_ms": 1.5423325,
+          "blender_call_seconds": 458.627700455,
+          "blender_call_median_ms": 399.299277,
+          "rename_seconds": 0.127540059,
+          "rename_median_ms": 0.110287,
+          "frame_period_p50_ms": 401.253627,
+          "frame_period_p95_ms": 429.035942,
+          "frame_stage_seconds": 460.952950045,
+          "frames_per_second": 2.4687986049094683
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p1_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 15
+      },
+      {
+        "metrics": {
+          "run_name": "p1_png5",
+          "condition": "png5",
+          "png_compression": 5,
+          "pair_index": 1,
+          "total_sec": 473.8865,
+          "blender_sec": 438.6615,
+          "ffmpeg_sec": 5.9733,
+          "verify_sec": 17.9713,
+          "png_bytes": 7466438161,
+          "peak_frames_and_temp_bytes": 7519365651,
+          "frames_rendered": 1198,
+          "steady_fps": 2.738,
+          "frame_period_p50_ms": 363.145,
+          "frame_period_p95_ms": 391.808,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p1_png5/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-a1d16687",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p1_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.026456349,
+          "update_median_ms": 0.020644,
+          "frame_set_seconds": 2.303211578,
+          "frame_set_median_ms": 1.5781495,
+          "blender_call_seconds": 435.543788564,
+          "blender_call_median_ms": 360.6143395,
+          "rename_seconds": 0.133176386,
+          "rename_median_ms": 0.10928,
+          "frame_period_p50_ms": 362.924522,
+          "frame_period_p95_ms": 392.133883,
+          "frame_stage_seconds": 438.0593273,
+          "frames_per_second": 2.7347893888801122
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.024456098,
+          "update_median_ms": 0.0207285,
+          "frame_set_seconds": 2.19033783,
+          "frame_set_median_ms": 1.578681,
+          "blender_call_seconds": 413.243029165,
+          "blender_call_median_ms": 360.8149055,
+          "rename_seconds": 0.127179052,
+          "rename_median_ms": 0.109521,
+          "frame_period_p50_ms": 363.145376,
+          "frame_period_p95_ms": 391.807551,
+          "frame_stage_seconds": 415.635056668,
+          "frames_per_second": 2.737978863291623
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p1_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 5
+      },
+      {
+        "metrics": {
+          "run_name": "p2_png5",
+          "condition": "png5",
+          "png_compression": 5,
+          "pair_index": 2,
+          "total_sec": 440.8448,
+          "blender_sec": 405.3115,
+          "ffmpeg_sec": 6.1273,
+          "verify_sec": 18.1512,
+          "png_bytes": 7466438161,
+          "peak_frames_and_temp_bytes": 7519365651,
+          "frames_rendered": 1198,
+          "steady_fps": 2.9465,
+          "frame_period_p50_ms": 337.888,
+          "frame_period_p95_ms": 366.551,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p2_png5/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-0b8aa25e",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p2_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.02674633,
+          "update_median_ms": 0.020869,
+          "frame_set_seconds": 2.23612798,
+          "frame_set_median_ms": 1.5224655,
+          "blender_call_seconds": 402.208817536,
+          "blender_call_median_ms": 335.485777,
+          "rename_seconds": 0.134709171,
+          "rename_median_ms": 0.1092645,
+          "frame_period_p50_ms": 337.429246,
+          "frame_period_p95_ms": 366.43714,
+          "frame_stage_seconds": 404.658685339,
+          "frames_per_second": 2.960519675974294
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.024826548,
+          "update_median_ms": 0.0209795,
+          "frame_set_seconds": 2.128212829,
+          "frame_set_median_ms": 1.5243285,
+          "blender_call_seconds": 383.892243271,
+          "blender_call_median_ms": 336.041529,
+          "rename_seconds": 0.128892711,
+          "rename_median_ms": 0.109651,
+          "frame_period_p50_ms": 337.888207,
+          "frame_period_p95_ms": 366.550902,
+          "frame_stage_seconds": 386.223923848,
+          "frames_per_second": 2.9464772369923526
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p2_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 5
+      },
+      {
+        "metrics": {
+          "run_name": "p2_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 2,
+          "total_sec": 552.842,
+          "blender_sec": 525.4009,
+          "ffmpeg_sec": 5.106,
+          "verify_sec": 15.1423,
+          "png_bytes": 2312549245,
+          "peak_frames_and_temp_bytes": 2365476763,
+          "frames_rendered": 1198,
+          "steady_fps": 2.273,
+          "frame_period_p50_ms": 449.494,
+          "frame_period_p95_ms": 488.176,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p2_png15/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-466fda83",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p2_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.028701668,
+          "update_median_ms": 0.0215305,
+          "frame_set_seconds": 2.353908462,
+          "frame_set_median_ms": 1.597376,
+          "blender_call_seconds": 522.127433314,
+          "blender_call_median_ms": 445.9053095,
+          "rename_seconds": 0.140570161,
+          "rename_median_ms": 0.112406,
+          "frame_period_p50_ms": 447.855116,
+          "frame_period_p95_ms": 488.158755,
+          "frame_stage_seconds": 524.705728324,
+          "frames_per_second": 2.283184526737715
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.026655294,
+          "update_median_ms": 0.0216455,
+          "frame_set_seconds": 2.244262042,
+          "frame_set_median_ms": 1.6030115,
+          "blender_call_seconds": 498.203569109,
+          "blender_call_median_ms": 447.4737355,
+          "rename_seconds": 0.1344631,
+          "rename_median_ms": 0.112827,
+          "frame_period_p50_ms": 449.49437,
+          "frame_period_p95_ms": 488.176287,
+          "frame_stage_seconds": 500.661424408,
+          "frames_per_second": 2.2729931736714324
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p2_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 15
+      },
+      {
+        "metrics": {
+          "run_name": "p3_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 3,
+          "total_sec": 582.0203,
+          "blender_sec": 553.9958,
+          "ffmpeg_sec": 5.1092,
+          "verify_sec": 15.1381,
+          "png_bytes": 2312549245,
+          "peak_frames_and_temp_bytes": 2365476763,
+          "frames_rendered": 1198,
+          "steady_fps": 2.1675,
+          "frame_period_p50_ms": 460.0,
+          "frame_period_p95_ms": 490.45,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p3_png15/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-cda673c3",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p3_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.030150069,
+          "update_median_ms": 0.0220615,
+          "frame_set_seconds": 2.406285244,
+          "frame_set_median_ms": 1.639094,
+          "blender_call_seconds": 550.620257667,
+          "blender_call_median_ms": 457.9003355,
+          "rename_seconds": 0.148029794,
+          "rename_median_ms": 0.113468,
+          "frame_period_p50_ms": 459.94513,
+          "frame_period_p95_ms": 490.557714,
+          "frame_stage_seconds": 553.262402909,
+          "frames_per_second": 2.1653378102344063
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.027918652,
+          "update_median_ms": 0.022216,
+          "frame_set_seconds": 2.289558848,
+          "frame_set_median_ms": 1.640101,
+          "blender_call_seconds": 522.508443614,
+          "blender_call_median_ms": 457.9507805,
+          "rename_seconds": 0.141798835,
+          "rename_median_ms": 0.1139035,
+          "frame_period_p50_ms": 460.000184,
+          "frame_period_p95_ms": 490.449661,
+          "frame_stage_seconds": 525.022530124,
+          "frames_per_second": 2.167526029275785
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p3_png15/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 15
+      },
+      {
+        "metrics": {
+          "run_name": "p3_png5",
+          "condition": "png5",
+          "png_compression": 5,
+          "pair_index": 3,
+          "total_sec": 526.4555,
+          "blender_sec": 488.4084,
+          "ffmpeg_sec": 6.3282,
+          "verify_sec": 19.6819,
+          "png_bytes": 7466438161,
+          "peak_frames_and_temp_bytes": 7519365651,
+          "frames_rendered": 1198,
+          "steady_fps": 2.4564,
+          "frame_period_p50_ms": 407.064,
+          "frame_period_p95_ms": 432.324,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "frames_dir": ".scratch/png-bench-49/full_png15_vs_png5/p3_png5/projects/export-benchmark-20261226-784acc/render/frames_1080p60__render-e91d77c0",
+        "output_mp4": ".scratch/png-bench-49/full_png15_vs_png5/p3_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 0.029401014,
+          "update_median_ms": 0.0217055,
+          "frame_set_seconds": 2.505067457,
+          "frame_set_median_ms": 1.65585,
+          "blender_call_seconds": 484.924206331,
+          "blender_call_median_ms": 403.858818,
+          "rename_seconds": 0.145878759,
+          "rename_median_ms": 0.1149805,
+          "frame_period_p50_ms": 406.455833,
+          "frame_period_p95_ms": 432.555783,
+          "frame_stage_seconds": 487.662080858,
+          "frames_per_second": 2.456619136538606
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 0.02715988,
+          "update_median_ms": 0.021866,
+          "frame_set_seconds": 2.387492972,
+          "frame_set_median_ms": 1.658651,
+          "blender_call_seconds": 460.678147239,
+          "blender_call_median_ms": 404.7512615,
+          "rename_seconds": 0.139660073,
+          "rename_median_ms": 0.115386,
+          "frame_period_p50_ms": 407.063593,
+          "frame_period_p95_ms": 432.323908,
+          "frame_stage_seconds": 463.287267063,
+          "frames_per_second": 2.456359328013324
+        },
+        "media_check": {
+          "media": {
+            "path": ".scratch/png-bench-49/full_png15_vs_png5/p3_png5/projects/export-benchmark-20261226-784acc/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0
+        },
+        "render_state_png_compression": 5
+      }
+    ]
+  },
+  "step_c_lifecycle_verification": {
+    "png_compression": 5,
+    "duration_sec": 2.9947,
+    "total_frames": 180,
+    "previous_mp4_preserved_on_cancel": true,
+    "cancel_stage": {
+      "status": "cancelled",
+      "completed_frames": 41,
+      "png_compression": 5
+    },
+    "resume_stage": {
+      "status": "completed",
+      "completed_frames": 180,
+      "skipped_frames": 41,
+      "png_compression": 5,
+      "media_check": {
+        "media": {
+          "path": ".scratch/png-bench-49/lifecycle_png5_isolated/partial_resume_fixture/projects/export-benchmark-20261226-e1a1a1/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 2.9833,
+          "nb_video_frames": 179,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 2.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 13.13,
+          "max_luma": 24.67,
+          "min_frame_diff": 9.38
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 1.5,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999268071395119
+          }
+        ],
+        "audio_max_offset_ms": 0.0
+      }
+    },
+    "encode_only_stage": {
+      "status": "completed",
+      "elapsed_sec": 6.305,
+      "media_check": {
+        "media": {
+          "path": ".scratch/png-bench-49/lifecycle_png5_isolated/partial_resume_fixture/projects/export-benchmark-20261226-e1a1a1/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 2.9833,
+          "nb_video_frames": 179,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 2.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 13.13,
+          "max_luma": 24.67,
+          "min_frame_diff": 9.38
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 1.5,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999268071395119
+          }
+        ],
+        "audio_max_offset_ms": 0.0
+      }
+    },
+    "rollback_resume_to_15": {
+      "status": "completed",
+      "skipped_frames": 41,
+      "png_compression": 15
+    }
+  },
+  "step_d_batch_rendering_diagnostic": {
+    "png_compression": 15,
+    "runs": [
+      {
+        "run_name": "p1_single_frame",
+        "condition": "single_frame",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 167.4263,
+        "blender_sec": 163.4913,
+        "ffmpeg_sec": 3.935,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.009172228,
+          "update_median_ms": 0.019797,
+          "frame_set_seconds": 0.70714215,
+          "frame_set_median_ms": 1.624041,
+          "blender_call_seconds": 162.033088148,
+          "blender_call_median_ms": 446.002071,
+          "rename_seconds": 0.041247261,
+          "rename_median_ms": 0.108348,
+          "frame_period_p50_ms": 448.00062,
+          "frame_period_p95_ms": 480.336715,
+          "frame_stage_seconds": 162.807849398,
+          "frames_per_second": 2.2111955985607556
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.006583555,
+          "update_median_ms": 0.0200775,
+          "frame_set_seconds": 0.588384682,
+          "frame_set_median_ms": 1.624346,
+          "blender_call_seconds": 134.040890114,
+          "blender_call_median_ms": 444.5592845,
+          "rename_seconds": 0.035087015,
+          "rename_median_ms": 0.1096405,
+          "frame_period_p50_ms": 446.383666,
+          "frame_period_p95_ms": 475.829131,
+          "frame_stage_seconds": 134.685364831,
+          "frames_per_second": 2.2274135009132796
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p1_single_frame/png"
+      },
+      {
+        "run_name": "p1_batch_anim",
+        "condition": "batch_anim",
+        "png_compression": 15,
+        "batch_mode": true,
+        "pair_index": 1,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 168.412,
+        "blender_sec": 164.4155,
+        "ffmpeg_sec": 3.9965,
+        "png_bytes": 701109150,
+        "peak_frames_and_temp_bytes": 717005784,
+        "mp4_bytes": 15896634,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.81834643,
+          "update_median_ms": 1.9191745,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 162.535133111,
+          "blender_call_median_ms": 447.117543,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 450.154138,
+          "frame_period_p95_ms": 482.830271,
+          "frame_stage_seconds": 163.730339434,
+          "frames_per_second": 2.1987372727894248
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.681164423,
+          "update_median_ms": 1.918618,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 134.716919834,
+          "blender_call_median_ms": 447.117543,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 450.154138,
+          "frame_period_p95_ms": 479.649055,
+          "frame_stage_seconds": 135.715894672,
+          "frames_per_second": 2.2105001092542924
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p1_batch_anim/png"
+      },
+      {
+        "run_name": "p2_batch_anim",
+        "condition": "batch_anim",
+        "png_compression": 15,
+        "batch_mode": true,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 170.0679,
+        "blender_sec": 166.0352,
+        "ffmpeg_sec": 4.0327,
+        "png_bytes": 701109150,
+        "peak_frames_and_temp_bytes": 717005784,
+        "mp4_bytes": 15896634,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.821842114,
+          "update_median_ms": 1.928216,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 164.112498897,
+          "blender_call_median_ms": 449.8257575,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 452.99739,
+          "frame_period_p95_ms": 494.482714,
+          "frame_stage_seconds": 165.333953094,
+          "frames_per_second": 2.1774111926987154
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.684043651,
+          "update_median_ms": 1.9250105,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 135.505695993,
+          "blender_call_median_ms": 448.36905,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 451.477569,
+          "frame_period_p95_ms": 486.407099,
+          "frame_stage_seconds": 136.515154505,
+          "frames_per_second": 2.197558220461247
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p2_batch_anim/png"
+      },
+      {
+        "run_name": "p2_single_frame",
+        "condition": "single_frame",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 2,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 171.6396,
+        "blender_sec": 167.6817,
+        "ffmpeg_sec": 3.9579,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.008848142,
+          "update_median_ms": 0.020057,
+          "frame_set_seconds": 0.72212136,
+          "frame_set_median_ms": 1.653356,
+          "blender_call_seconds": 166.214764313,
+          "blender_call_median_ms": 459.0695035,
+          "rename_seconds": 0.042547863,
+          "rename_median_ms": 0.1105695,
+          "frame_period_p50_ms": 461.035381,
+          "frame_period_p95_ms": 493.894391,
+          "frame_stage_seconds": 167.00581985,
+          "frames_per_second": 2.1556135009147708
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.006715694,
+          "update_median_ms": 0.0201585,
+          "frame_set_seconds": 0.601686613,
+          "frame_set_median_ms": 1.654125,
+          "blender_call_seconds": 137.572564673,
+          "blender_call_median_ms": 457.2475665,
+          "rename_seconds": 0.036072921,
+          "rename_median_ms": 0.1125325,
+          "frame_period_p50_ms": 459.533388,
+          "frame_period_p95_ms": 490.922768,
+          "frame_stage_seconds": 138.231581322,
+          "frames_per_second": 2.17027105622971
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p2_single_frame/png"
+      },
+      {
+        "run_name": "p3_single_frame",
+        "condition": "single_frame",
+        "png_compression": 15,
+        "batch_mode": false,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 171.8114,
+        "blender_sec": 167.8002,
+        "ffmpeg_sec": 4.0112,
+        "png_bytes": 701120504,
+        "peak_frames_and_temp_bytes": 716957651,
+        "mp4_bytes": 15837147,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.00972164,
+          "update_median_ms": 0.020429,
+          "frame_set_seconds": 0.715191051,
+          "frame_set_median_ms": 1.6379965,
+          "blender_call_seconds": 166.34406203,
+          "blender_call_median_ms": 458.806464,
+          "rename_seconds": 0.041628223,
+          "rename_median_ms": 0.1081855,
+          "frame_period_p50_ms": 460.893262,
+          "frame_period_p95_ms": 487.434044,
+          "frame_stage_seconds": 167.127969909,
+          "frames_per_second": 2.1540380116865983
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.006652889,
+          "update_median_ms": 0.020574,
+          "frame_set_seconds": 0.595962248,
+          "frame_set_median_ms": 1.6396495,
+          "blender_call_seconds": 138.034569396,
+          "blender_call_median_ms": 458.963797,
+          "rename_seconds": 0.035238428,
+          "rename_median_ms": 0.110309,
+          "frame_period_p50_ms": 461.238256,
+          "frame_period_p95_ms": 485.172125,
+          "frame_stage_seconds": 138.686922504,
+          "frames_per_second": 2.1631455553521812
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p3_single_frame/png"
+      },
+      {
+        "run_name": "p3_batch_anim",
+        "condition": "batch_anim",
+        "png_compression": 15,
+        "batch_mode": true,
+        "pair_index": 3,
+        "frames": 360,
+        "warmup_frames": 60,
+        "total_sec": 167.9214,
+        "blender_sec": 163.9043,
+        "ffmpeg_sec": 4.0171,
+        "png_bytes": 701109150,
+        "peak_frames_and_temp_bytes": 717005784,
+        "mp4_bytes": 15896634,
+        "all_frames": {
+          "frames": 360,
+          "update_seconds": 0.813697969,
+          "update_median_ms": 1.923503,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 162.001756758,
+          "blender_call_median_ms": 446.687341,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 450.020963,
+          "frame_period_p95_ms": 477.410846,
+          "frame_stage_seconds": 163.214099206,
+          "frames_per_second": 2.205691798388248
+        },
+        "steady_frames": {
+          "frames": 300,
+          "update_seconds": 0.677298604,
+          "update_median_ms": 1.9239785,
+          "frame_set_seconds": 0.0,
+          "frame_set_median_ms": 0.0,
+          "blender_call_seconds": 134.319984097,
+          "blender_call_median_ms": 446.641804,
+          "rename_seconds": 0.0,
+          "rename_median_ms": 0.0,
+          "frame_period_p50_ms": 450.187389,
+          "frame_period_p95_ms": 474.540483,
+          "frame_stage_seconds": 135.33335069,
+          "frames_per_second": 2.216748484172183
+        },
+        "png_dir": ".scratch/png-bench-49/batch_diag_png15/p3_batch_anim/png"
+      }
+    ],
+    "visual_parity": [
+      {
+        "frame": 1,
+        "passed_spec34": false,
+        "mean_channel_diff_255": 3.905888,
+        "max_channel_diff_255": 212.0,
+        "outlier_pixel_ratio": 0.067074
+      },
+      {
+        "frame": 61,
+        "passed_spec34": false,
+        "mean_channel_diff_255": 1.715499,
+        "max_channel_diff_255": 179.0,
+        "outlier_pixel_ratio": 0.053603
+      },
+      {
+        "frame": 180,
+        "passed_spec34": true,
+        "mean_channel_diff_255": 0.037497,
+        "max_channel_diff_255": 51.0,
+        "outlier_pixel_ratio": 5e-06
+      },
+      {
+        "frame": 360,
+        "passed_spec34": false,
+        "mean_channel_diff_255": 0.840201,
+        "max_channel_diff_255": 101.0,
+        "outlier_pixel_ratio": 0.023091
+      }
+    ]
+  },
+  "recommendation_for_ticket_50": {
+    "verdict": "retain_baseline",
+    "production_default_png_compression": 15,
+    "production_render_loop": "single_frame_write_still",
+    "reasons": [
+      "Blender 5.1.2 maps scene.render.image_settings.compression via int(c * 9 / 100): baseline 15 is already zlib level 1 (minimum compressed PNG), while 10, 5, and 0 all collapse identically to zlib level 0 (uncompressed stored deflate blocks).",
+      "Full 1080p60 20s alternating benchmark (png15 vs png5, 3 pairs + warmup): median end-to-end time drops 14.28% (552.84s -> 473.89s), but peak frames+temp disk jumps 3.1788x (2.365 GB -> 7.519 GB), decisively failing the #32 <= 1.5x peak disk gate.",
+      "FFmpeg encode time increases +1.02s median (5.11s -> 6.13s) and verification rises ~3.5s due to 3.2x larger PNG reads.",
+      "Batch rendering diagnostic (render(animation=True) vs write_still=True at fixed png15, 3 alternating pairs x 360 frames) yields only +1.88% median speedup (171.64s -> 168.41s), inconsistent pair direction (-0.99s, +1.57s, +3.89s), within baseline spread (4.39s), and fails Spec #34 visual parity (frame 1 mean diff 3.91/255, 6.71% outlier pixels) while breaking atomic .part.png commit and per-frame skip-existing resume."
+    ]
+  }
+}
