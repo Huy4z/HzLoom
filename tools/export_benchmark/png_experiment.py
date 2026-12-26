@@ -80,6 +80,8 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
     wav = root / "fixture" / "signal.wav"
     project_id = (root / "fixture" / "project-id").read_text(encoding="utf-8").strip()
     proj_dir = root / "fixture" / "projects" / project_id
+    proj_data = json.loads((proj_dir / "project.json").read_text(encoding="utf-8"))
+    features_rel = proj_data["audio_features_relpath"]
     source_meta = {
         "commit": commit,
         "source_audio": str(source),
@@ -88,7 +90,8 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
         "signal_wav_duration_sec": round(_wav_duration(wav), 6),
         "project_id": project_id,
         "project_json_sha256": sha256_file(proj_dir / "project.json"),
-        "audio_features_sha256": sha256_file(proj_dir / "analysis" / "audio_features.json"),
+        "audio_features_relpath": features_rel,
+        "audio_features_sha256": sha256_file(proj_dir / features_rel),
     }
     (root / "source.json").write_text(json.dumps(source_meta, indent=2), encoding="utf-8")
     print(f"Setup complete at {root} (commit {commit[:10]})", flush=True)
