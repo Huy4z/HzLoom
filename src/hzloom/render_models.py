@@ -34,6 +34,7 @@ class FullRenderRequest(BaseModel):
     scene_source: SceneSource | None = None
     use_custom_scene: bool | None = None
     source_job_id: str | None = None
+    png_compression: int = Field(default=15, ge=0, le=100)
 
 
 class RenderJobResponse(BaseModel):

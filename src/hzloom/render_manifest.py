@@ -79,6 +79,7 @@ class RenderJobManifest(BaseModel):
     frames_dir_relpath: str
     render_fingerprint: str
     inputs: RenderInputSignature
+    png_compression: int = Field(default=15, ge=0, le=100)
     bound_audio_filename: str | None = None
     status: str = "in_progress"
     created_at: datetime = Field(default_factory=utc_now)

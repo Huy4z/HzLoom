@@ -10,15 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_inputs
-from hzloom.blender_render_runner import (
-    BlenderFullRenderRunner as BlenderFullRenderRunner,
-)
-from hzloom.blender_render_runner import (
-    FullRenderRunner as FullRenderRunner,
-)
-from hzloom.blender_render_runner import (
-    resolve_output_verifier,
-)
+from hzloom.blender_render_runner import BlenderFullRenderRunner as BlenderFullRenderRunner
+from hzloom.blender_render_runner import FullRenderRunner as FullRenderRunner
+from hzloom.blender_render_runner import resolve_output_verifier
 from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH
 from hzloom.gpu_queue import GpuTaskKind, SharedGpuQueue
 from hzloom.output_verification import OutputVerifier
@@ -307,6 +301,7 @@ class RenderService:
             width=resolved.width,
             height=resolved.height,
             fps=resolved.fps,
+            png_compression=request.png_compression,
             total_frames=resolved.total_frames,
             completed_frames=resolved.total_frames if request.encode_only else 0,
             skipped_frames=resolved.total_frames if request.encode_only else 0,
@@ -381,6 +376,7 @@ class RenderService:
             inputs=sig,
             audio_path=inputs.audio_path,
             resume=request.resume,
+            png_compression=request.png_compression,
             now_fn=self._now_fn,
         )
 
@@ -449,6 +445,7 @@ class RenderService:
             custom_scene_blend=binding.custom_scene_blend,
             lease=inputs.lease,
             occupancy=occupancy,
+            png_compression=request.png_compression,
             scene_source=binding.scene_source,
             bound_assets_dir=binding.bound_assets_dir,
             pinned_input_hashes=self._pin_render_inputs(binding, inputs, resolved.audio_path),

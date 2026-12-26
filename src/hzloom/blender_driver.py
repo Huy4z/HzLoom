@@ -32,6 +32,7 @@ from timeline_mapping import (  # noqa: E402
     emit_frame_progress,
     frame_index_to_track_time,
     is_complete_png_bytes,
+    resolve_png_compression,
     resolve_scene_timeline_params,
     set_scene_track_time,
 )
@@ -710,7 +711,7 @@ def apply_static_assets_and_theme(
     scene.render.resolution_y = int(cfg["height"])
     scene.render.fps = int(cfg["fps"])
     scene.eevee.taa_render_samples = int(cfg.get("eevee_samples", 16))
-    scene.render.image_settings.compression = 15
+    scene.render.image_settings.compression = resolve_png_compression(cfg)
 
     spec_cfg = comp["spectrum"]
     primary_lin = hex_to_linear_rgba(spec_cfg["primary_color"])
@@ -1460,7 +1461,7 @@ def run_render_job(job_path: Path) -> None:
         scene.render.resolution_y = int(cfg["height"])
         scene.render.fps = int(cfg["fps"])
         scene.eevee.taa_render_samples = int(cfg.get("eevee_samples", 16))
-        scene.render.image_settings.compression = 15
+        scene.render.image_settings.compression = resolve_png_compression(cfg)
         backdrop_name = contract.get("backdrop", "HZ_Backdrop")
         bg_base_strength = _get_mat_input_obj(
             backdrop_name, "HZ_Mat_Backdrop", "HZ_BackdropEmission", "Strength", 0.65

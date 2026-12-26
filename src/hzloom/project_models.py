@@ -243,6 +243,7 @@ class RenderState(BaseModel):
     width: int = Field(default=1920, ge=320, le=3840)
     height: int = Field(default=1080, ge=180, le=2160)
     fps: int = Field(default=60, ge=15, le=120)
+    png_compression: int = Field(default=15, ge=0, le=100)
     total_frames: int = Field(default=0, ge=0)
     completed_frames: int = Field(default=0, ge=0)
     skipped_frames: int = Field(default=0, ge=0)

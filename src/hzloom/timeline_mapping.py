@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+DEFAULT_PNG_COMPRESSION = 15
 _SNAP_EPSILON = 1e-6
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
@@ -99,6 +101,18 @@ def is_complete_png_bytes(path: Path) -> bool:
         fh.seek(-12, 2)
         trailer = fh.read(12)
     return sig == _PNG_SIG and trailer == _PNG_IEND
+
+
+def resolve_png_compression(cfg: Mapping[str, Any]) -> int:
+    """Resolve and validate PNG compression level (0..100), defaulting to 15."""
+    raw = cfg.get("png_compression", DEFAULT_PNG_COMPRESSION)
+    if raw is None:
+        return DEFAULT_PNG_COMPRESSION
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"png_compression must be an integer in 0..100, got {raw!r}")
+    if not 0 <= raw <= 100:
+        raise ValueError(f"png_compression must be in 0..100, got {raw}")
+    return raw
 
 
 def default_components_from_legacy_job(job: dict[str, Any]) -> dict[str, Any]:

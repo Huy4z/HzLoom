@@ -21,6 +21,7 @@ from hzloom.output_verification import (
 from hzloom.overlay import OverlayAssets, build_overlay_assets
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.renderer import load_template_pack, render_frame_sequence
+from hzloom.timeline_mapping import DEFAULT_PNG_COMPRESSION
 from hzloom.visual_components import VisualComponents
 
 
@@ -66,6 +67,7 @@ class _RunnerExecHooks:
     terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC
     on_process_started: Callable[[int], Callable[[], None] | None] | None = None
     on_encode_progress: Callable[[int, float], None] | None = None
+    png_compression: int = DEFAULT_PNG_COMPRESSION
 
 
 class BlenderFullRenderRunner:
@@ -83,6 +85,7 @@ class BlenderFullRenderRunner:
         terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
         on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
         on_encode_progress: Callable[[int, float], None] | None = None,
+        png_compression: int = DEFAULT_PNG_COMPRESSION,
     ) -> Iterator[None]:
         prev = getattr(self._tls, "hooks", None)
         self._tls.hooks = _RunnerExecHooks(
@@ -90,6 +93,7 @@ class BlenderFullRenderRunner:
             terminate_grace_sec=terminate_grace_sec,
             on_process_started=on_process_started,
             on_encode_progress=on_encode_progress,
+            png_compression=png_compression,
         )
         try:
             yield
@@ -135,6 +139,7 @@ class BlenderFullRenderRunner:
         duration_sec: float,
         cover_path: Path | None,
         background_path: Path | None,
+        png_compression: int = DEFAULT_PNG_COMPRESSION,
     ) -> PreviewRenderConfig:
         return PreviewRenderConfig(
             template_id=template_id,
@@ -143,6 +148,7 @@ class BlenderFullRenderRunner:
             fps=fps,
             start_sec=0.0,
             duration_sec=duration_sec,
+            png_compression=png_compression,
             cover_path=str(cover_path) if cover_path else None,
             background_path=str(background_path) if background_path else None,
         )
@@ -216,8 +222,12 @@ class BlenderFullRenderRunner:
         cancel_event: threading.Event,
         on_progress: Callable[[int, int, int], None],
         custom_scene_blend: Path | None = None,
+        png_compression: int | None = None,
     ) -> tuple[int, int]:
         del project_id, audio_path
+        effective_compression = (
+            self._current_hooks().png_compression if png_compression is None else png_compression
+        )
         cfg = self._build_render_config(
             template_id=template_id,
             width=width,
@@ -226,6 +236,7 @@ class BlenderFullRenderRunner:
             duration_sec=duration_sec,
             cover_path=cover_path,
             background_path=background_path,
+            png_compression=effective_compression,
         )
         frames_dir.mkdir(parents=True, exist_ok=True)
         work_dir = Path(tempfile.mkdtemp(prefix="hzloom_full_hud_", dir=str(frames_dir.parent)))
