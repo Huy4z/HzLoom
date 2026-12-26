@@ -18,6 +18,7 @@ from tools.release_acceptance.clean_env import (
     venv_env,
 )
 from tools.release_acceptance.errors import ReleaseAcceptanceError
+from tools.release_acceptance.gpu_identity import query_nvidia_gpu, validate_gpu_probe_payload
 from tools.release_acceptance.gpu_rendering import (
     assert_gpu_idle,
     complete_render,
@@ -33,8 +34,9 @@ from tools.release_acceptance.workspace import ReleaseWorkspace
 
 
 def check_gpu_cli_probe(ws: ReleaseWorkspace) -> dict[str, Any]:
-    """Run installed `hzloom gpu-check` and require RTX 4060 Blender 5.x without fallback."""
+    """Run installed `hzloom gpu-check` and validate the actual NVIDIA GPU + Blender 5.x."""
     assert_gpu_idle("gpu-check CLI")
+    detected_gpu = query_nvidia_gpu()
     run = run_logged(
         [str(ws.new_venv["hzloom_bin"]), "gpu-check"],
         cwd=ws.new_package_dir,
@@ -43,17 +45,12 @@ def check_gpu_cli_probe(ws: ReleaseWorkspace) -> dict[str, Any]:
         timeout=120,
     )
     payload = json.loads(run["stdout"])
-    if not payload.get("blender_version", "").startswith("5."):
-        raise ReleaseAcceptanceError(f"Blender version not 5.x: {payload}")
-    if not payload.get("is_nvidia_discrete") or payload.get("is_software_fallback"):
-        raise ReleaseAcceptanceError(f"GPU probe failed discrete NVIDIA check: {payload}")
-    if "RTX 4060" not in payload.get("gpu_renderer", "").upper():
-        raise ReleaseAcceptanceError(f"GPU renderer is not RTX 4060: {payload}")
+    validated = validate_gpu_probe_payload(payload, detected_gpu)
     output_path = ws.probes_dir / "cli-gpu-check.json"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return {
-        "metrics": {"gpu_probe": payload, "log": run["log"]},
+        "metrics": {"gpu_probe": payload, "gpu_identity": validated, "log": run["log"]},
         "artifacts": [run["log"], str(output_path)],
     }
 
@@ -118,13 +115,13 @@ def _render_and_verify_template(
 
 
 def check_template_cyber_hud(ws: ReleaseWorkspace) -> dict[str, Any]:
-    """Render legacy cyber-hud project on real RTX 4060 and extract keyframes/metrics."""
+    """Render legacy cyber-hud project on the real NVIDIA GPU and extract keyframes/metrics."""
     assert_gpu_idle("cyber-hud template")
     return _render_and_verify_template(ws, project_id="legacy-analyzed", template_id="cyber-hud")
 
 
 def check_template_anime_ambient(ws: ReleaseWorkspace) -> dict[str, Any]:
-    """Render legacy anime-ambient project on real RTX 4060 and extract keyframes/metrics."""
+    """Render legacy anime-ambient project on the real NVIDIA GPU and extract keyframes/metrics."""
     assert_gpu_idle("anime-ambient template")
     return _render_and_verify_template(
         ws, project_id="legacy-archived", template_id="anime-ambient"
@@ -168,7 +165,7 @@ def _previous_server_preview(
 
 
 def check_previous_baseline_previews(ws: ReleaseWorkspace) -> dict[str, Any]:
-    """Launch previous 0aef9fe release cleanly and render single-frame visual baselines."""
+    """Launch the preserved previous release cleanly and render single-frame visual baselines."""
     assert_gpu_idle("previous release baseline previews")
     baseline_root = ws.data_dir / "previous-baseline"
     copy = copy_legacy_fixtures(ws.legacy_fixtures_source, baseline_root / "projects")
@@ -261,7 +258,7 @@ def _visual_parity_cases(ws: ReleaseWorkspace) -> list[tuple[str, str, Path]]:
 
 
 def check_visual_parity(ws: ReleaseWorkspace) -> dict[str, Any]:
-    """Compare previews against previous 0aef9fe and full-export frames via visual_diff."""
+    """Compare previews against the previous release and full-export frames via visual_diff."""
     results: dict[str, Any] = {}
     artifacts: list[str] = []
     for key, project_id, candidate in _visual_parity_cases(ws):

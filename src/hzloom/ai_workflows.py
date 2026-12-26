@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from hzloom.ai_agent import AiKickstartOutcome, run_ai_kickstart, run_ai_tune
+from hzloom.ai_kickstart_legacy import (
+    run_protected_legacy_kickstart as run_protected_legacy_kickstart,
+)
+from hzloom.ai_kickstart_legacy import sanitize_project_for_model
 from hzloom.ai_proposals import (
     AiKickstartApplyRequest,
     AiKickstartApplyResponse,
@@ -18,10 +22,10 @@ from hzloom.ai_proposals import (
     ValidatedAiMutation,
     build_ai_snapshot,
     build_proposal_diffs,
-    is_default_auto_kickstart_eligible,
     parse_proposal_patch,
     validate_and_build_mutation,
 )
+from hzloom.ai_template_discovery import discover_ai_template_packs
 from hzloom.llm_gateway import LlmGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
 from hzloom.media_assets import MediaValidationError
@@ -33,18 +37,10 @@ from hzloom.project_models import (
     ProjectDetailResponse,
     PublishingNotesResponse,
     SongProject,
-    TrackMetadataField,
     utc_now,
 )
+from hzloom.project_mutations import freeze_custom_scene_bindings
 from hzloom.project_store import ProjectStore
-from hzloom.template_registry import TemplatePack, discover_templates
-
-
-def _discover_pack_map(templates_root: str | Path | None) -> dict[str, TemplatePack]:
-    discovered = discover_templates(templates_root)
-    if not discovered:
-        raise RuntimeError("No valid TemplatePacks found")
-    return {pack.manifest.template_id: pack for pack in discovered}
 
 
 def _short_changed_names(changed_fields: list[str]) -> list[str]:
@@ -54,6 +50,10 @@ def _short_changed_names(changed_fields: list[str]) -> list[str]:
         else field
         for field in changed_fields
     ]
+
+
+def _changes_scene(fields: list[str]) -> bool:
+    return any(field == "template_id" or field.startswith("visual_components.") for field in fields)
 
 
 def _empty_tune_proposal(
@@ -123,7 +123,7 @@ def propose_ai_tune(
         )
         return _empty_tune_proposal(project, instruction, status=mapped, message=outcome.message)
 
-    packs = _discover_pack_map(templates_root)
+    packs = discover_ai_template_packs(templates_root)
     try:
         diffs, protected_fields = build_proposal_diffs(
             project, parse_proposal_patch(outcome.patch), packs, kickstart_mode=False
@@ -153,6 +153,36 @@ def propose_ai_tune(
     )
 
 
+def _build_ai_tune_commit(
+    latest: SongProject,
+    req: AiTuneApplyRequest,
+    mutation: ValidatedAiMutation,
+) -> SongProject:
+    snapshot = build_ai_snapshot(latest, mutation, instruction=req.instruction, source="ai_tune")
+    log_entry = PipelineLogEntry(
+        step="ai_tune",
+        level="info",
+        message=(
+            f"已确认应用 AI 调参建议（{len(mutation.changed_fields)} 项变更）："
+            f"{', '.join(mutation.changed_fields[:4])}。"
+        ),
+    )
+    updates: dict[str, Any] = {
+        "template_id": mutation.template_id,
+        "visual_components": mutation.visual_components,
+        "track": mutation.track,
+        "recommended_preview_window": mutation.recommended_preview_window,
+        "last_ai_tune_snapshot": snapshot,
+        "pipeline_logs": [*latest.pipeline_logs, log_entry][-50:],
+    }
+    freeze_custom_scene_bindings(
+        latest,
+        updates,
+        changed=_changes_scene(mutation.changed_fields),
+    )
+    return latest.model_copy(update=updates)
+
+
 def apply_ai_tune_proposal(
     store: ProjectStore,
     project_id: str,
@@ -161,7 +191,7 @@ def apply_ai_tune_proposal(
     templates_root: str | Path | None,
 ) -> AiTuneResponse:
     """Atomically verify version, re-validate the entire proposal, and commit approved fields."""
-    packs = _discover_pack_map(templates_root)
+    packs = discover_ai_template_packs(templates_root)
     holder: dict[str, ValidatedAiMutation] = {}
 
     def _mutate(latest: SongProject) -> SongProject:
@@ -175,26 +205,7 @@ def apply_ai_tune_proposal(
             kickstart_mode=False,
         )
         holder["mutation"] = mutation
-        snapshot = build_ai_snapshot(
-            latest, mutation, instruction=req.instruction, source="ai_tune"
-        )
-        log_entry = PipelineLogEntry(
-            step="ai_tune",
-            level="info",
-            message=(
-                f"已确认应用 AI 调参建议（{len(mutation.changed_fields)} 项变更）："
-                f"{', '.join(mutation.changed_fields[:4])}。"
-            ),
-        )
-        return latest.model_copy(
-            update={
-                "template_id": mutation.template_id,
-                "visual_components": mutation.visual_components,
-                "track": mutation.track,
-                "last_ai_tune_snapshot": snapshot,
-                "pipeline_logs": [*latest.pipeline_logs, log_entry][-50:],
-            }
-        )
+        return _build_ai_tune_commit(latest, req, mutation)
 
     saved = store.update(
         project_id,
@@ -271,19 +282,6 @@ def run_protected_legacy_tune(
     return result.model_copy(update={"message": proposal.message})
 
 
-def _sanitize_project_for_model(project: SongProject) -> SongProject:
-    """Strip any path segments from source_filename before passing metadata to LLM prompts."""
-    raw_name = project.track.source_filename
-    if not raw_name:
-        return project
-    safe_name = Path(raw_name.replace("\\", "/")).name
-    if safe_name == raw_name:
-        return project
-    return project.model_copy(
-        update={"track": project.track.model_copy(update={"source_filename": safe_name})}
-    )
-
-
 def _kickstart_outcome_to_patch(outcome: AiKickstartOutcome) -> dict[str, Any]:
     return {
         "template_id": outcome.template_id,
@@ -298,6 +296,28 @@ def _kickstart_outcome_to_patch(outcome: AiKickstartOutcome) -> dict[str, Any]:
             "end_sec": outcome.recommended_preview_window.end_sec,
         },
     }
+
+
+def _rejected_kickstart_proposal(
+    project: SongProject,
+    outcome: AiKickstartOutcome,
+    *,
+    base_notes_version: int,
+    existing_notes_non_empty: bool,
+    detail: str,
+) -> AiKickstartProposalResponse:
+    return AiKickstartProposalResponse(
+        status="rejected",
+        source=outcome.state.source,
+        can_apply=False,
+        model=outcome.state.model,
+        rationale="",
+        warning=f"AI 建议未通过强校验，未写入工程：{detail}",
+        project_id=project.project_id,
+        base_edit_version=project.edit_version,
+        base_notes_version=base_notes_version,
+        existing_notes_non_empty=existing_notes_non_empty,
+    )
 
 
 def propose_ai_kickstart(
@@ -316,17 +336,26 @@ def propose_ai_kickstart(
         raise MediaValidationError("LLM settings store is not configured")
 
     outcome = run_ai_kickstart(
-        _sanitize_project_for_model(project),
+        sanitize_project_for_model(project),
         settings_store=settings_store,
         gateway=gateway,
         templates_root=templates_root,
     )
-    packs = _discover_pack_map(templates_root)
+    packs = discover_ai_template_packs(templates_root)
     raw_patch = _kickstart_outcome_to_patch(outcome)
-    diffs, protected_fields = build_proposal_diffs(
-        project, parse_proposal_patch(raw_patch), packs, kickstart_mode=True
-    )
     stored_notes = store.read_notes(project_id)
+    try:
+        diffs, protected_fields = build_proposal_diffs(
+            project, parse_proposal_patch(raw_patch), packs, kickstart_mode=True
+        )
+    except AiProposalValidationError as exc:
+        return _rejected_kickstart_proposal(
+            project,
+            outcome,
+            base_notes_version=stored_notes.notes_version,
+            existing_notes_non_empty=bool(stored_notes.content.strip()),
+            detail=str(exc),
+        )
     prop_status: AiProposalStatus = (
         "ready"
         if outcome.state.source == "llm"
@@ -383,6 +412,11 @@ def _build_kickstart_apply_updates(
             warning=req.warning,
             updated_at=utc_now(),
         )
+        freeze_custom_scene_bindings(
+            latest,
+            updates,
+            changed=_changes_scene(mutation.changed_fields),
+        )
     notes_desc = (
         "追加笔记"
         if req.notes_action == "append"
@@ -413,6 +447,42 @@ def _read_optional_notes_response(
     )
 
 
+def _kickstart_params_will_apply(
+    store: ProjectStore,
+    project_id: str,
+    req: AiKickstartApplyRequest,
+    packs: dict[str, Any],
+    *,
+    wants_notes: bool,
+) -> bool:
+    """Preview whether a kickstart apply selects real parameter changes (for edit_version bump)."""
+    try:
+        probe = validate_and_build_mutation(
+            store.get(project_id),
+            req.patch,
+            packs,
+            selected_fields=req.selected_fields,
+            authorized_sensitive_fields=req.authorized_sensitive_fields,
+            expected_before=req.expected_before,
+            kickstart_mode=True,
+            allow_empty=wants_notes,
+        )
+    except AiProposalValidationError:
+        return bool(req.selected_fields is None or req.selected_fields)
+    return bool(probe.applied_changes)
+
+
+def _validate_kickstart_notes_request(
+    req: AiKickstartApplyRequest,
+    *,
+    wants_notes: bool,
+) -> None:
+    if wants_notes and req.expected_notes_version is None:
+        raise AiProposalValidationError("写入宣发灵感笔记必须携带 expected_notes_version")
+    if wants_notes and not (req.notes_draft or "").strip():
+        raise AiProposalValidationError("待写入的宣发灵感笔记草稿不能为空")
+
+
 def apply_ai_kickstart_proposal(
     store: ProjectStore,
     project_id: str,
@@ -422,12 +492,9 @@ def apply_ai_kickstart_proposal(
 ) -> AiKickstartApplyResponse:
     """Atomically verify edit & notes versions, then apply approved kickstart diffs/notes."""
     wants_notes = req.notes_action != "none"
-    if wants_notes and req.expected_notes_version is None:
-        raise AiProposalValidationError("写入宣发灵感笔记必须携带 expected_notes_version")
-    if wants_notes and not (req.notes_draft or "").strip():
-        raise AiProposalValidationError("待写入的宣发灵感笔记草稿不能为空")
+    _validate_kickstart_notes_request(req, wants_notes=wants_notes)
 
-    packs = _discover_pack_map(templates_root)
+    packs = discover_ai_template_packs(templates_root)
     holder: dict[str, ValidatedAiMutation] = {}
 
     def _mutate(latest: SongProject) -> SongProject:
@@ -446,12 +513,15 @@ def apply_ai_kickstart_proposal(
         holder["mutation"] = mutation
         return _build_kickstart_apply_updates(latest, mutation, req)
 
+    bump_edit_version = _kickstart_params_will_apply(
+        store, project_id, req, packs, wants_notes=wants_notes
+    )
     saved = store.update(
         project_id,
         _mutate,
         expected_edit_version=req.expected_edit_version,
         expected_notes_version=req.expected_notes_version if wants_notes else None,
-        bump_edit_version=bool(req.selected_fields is None or req.selected_fields),
+        bump_edit_version=bump_edit_version,
         bump_notes_version=wants_notes,
         notes_mutator=(
             lambda cur: _merge_notes_action(req.notes_action, cur, req.notes_draft or "")
@@ -470,105 +540,4 @@ def apply_ai_kickstart_proposal(
         suggest_preview=bool(mutation.applied_changes),
         project=ProjectDetailResponse.from_project(saved),
         notes=_read_optional_notes_response(store, project_id, include=wants_notes),
-    )
-
-
-def _merge_protected_kickstart_track(
-    latest: SongProject,
-    outcome: AiKickstartOutcome,
-) -> dict[str, str]:
-    protected = latest.track.protected_fields()
-    updates: dict[str, str] = {}
-    proposed: list[tuple[TrackMetadataField, str]] = [
-        ("title", outcome.track_title),
-        ("artist", outcome.track_artist),
-        ("genre", outcome.track_genre),
-    ]
-    for key, value in proposed:
-        current_val = getattr(latest.track, key)
-        if key in protected:
-            continue
-        if current_val.strip() and latest.track.metadata_source == "tags":
-            continue
-        updates[key] = value
-    return updates
-
-
-def _build_legacy_llm_kickstart_commit(
-    latest: SongProject,
-    outcome: AiKickstartOutcome,
-    *,
-    auto_triggered: bool,
-    base_edit_version: int,
-) -> SongProject | None:
-    if auto_triggered and latest.edit_version != base_edit_version:
-        return None
-    track_updates = _merge_protected_kickstart_track(latest, outcome)
-    next_track = latest.track.model_copy(update=track_updates) if track_updates else latest.track
-    next_name = (
-        next_track.title if latest.name == "Untitled Track" and next_track.title else latest.name
-    )
-    return latest.model_copy(
-        update={
-            "name": next_name,
-            "template_id": outcome.template_id,
-            "visual_components": outcome.visual_components,
-            "recommended_preview_window": outcome.recommended_preview_window,
-            "track": next_track,
-            "steps": latest.steps.model_copy(update={"ai_kickstart": "completed"}),
-            "ai_kickstart": outcome.state,
-            "pipeline_logs": [*latest.pipeline_logs, outcome.log_entry][-50:],
-        }
-    )
-
-
-def run_protected_legacy_kickstart(
-    store: ProjectStore,
-    project_id: str,
-    *,
-    settings_store: FilesystemLlmSettingsStore | None,
-    gateway: LlmGateway,
-    templates_root: str | Path | None,
-    auto_triggered: bool = False,
-) -> SongProject:
-    """Legacy POST /ai-kickstart and auto-kickstart with hand-edit, notes & fallback guards."""
-    project = store.get(project_id)
-    if project.audio_overview is None:
-        raise MediaValidationError("Run audio analysis before triggering AI kickstart")
-    if settings_store is None:
-        raise MediaValidationError("LLM settings store is not configured")
-
-    packs = _discover_pack_map(templates_root)
-    if auto_triggered:
-        pack = packs.get(project.template_id)
-        if pack is None or not is_default_auto_kickstart_eligible(
-            project, pack.manifest.resolved_default_components()
-        ):
-            return project
-
-    outcome = run_ai_kickstart(
-        _sanitize_project_for_model(project),
-        settings_store=settings_store,
-        gateway=gateway,
-        templates_root=templates_root,
-    )
-    if outcome.state.source != "llm":
-        return store.update(
-            project_id,
-            lambda latest: latest.model_copy(
-                update={
-                    "ai_kickstart": outcome.state,
-                    "pipeline_logs": [*latest.pipeline_logs, outcome.log_entry][-50:],
-                }
-            ),
-            bump_edit_version=False,
-        )
-
-    return store.update(
-        project_id,
-        lambda latest: _build_legacy_llm_kickstart_commit(
-            latest, outcome, auto_triggered=auto_triggered, base_edit_version=project.edit_version
-        ),
-        bump_edit_version=True,
-        notes_mutator=lambda cur: None if cur.strip() else outcome.notes_markdown,
     )

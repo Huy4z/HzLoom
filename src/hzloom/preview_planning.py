@@ -31,6 +31,29 @@ from hzloom.visual_components import VisualComponents
 StatusReader = Callable[[], GpuTaskSnapshot | None]
 
 
+def acquire_preview_occupancy(
+    store: ProjectStore,
+    project_id: str,
+    *,
+    holder: str,
+    holder_fn: Callable[[], str],
+) -> OccupancyHandle:
+    """Acquire preview occupancy while excluding concurrent cache cleanup."""
+    guarded = getattr(store, "acquire_guarded_project_occupancy", None)
+    if callable(guarded):
+        result: OccupancyHandle = guarded(
+            project_id,
+            kind="preview_job",
+            holder=holder,
+            holder_fn=holder_fn,
+            blocking_kinds=("cache_cleanup",),
+        )
+        return result
+    return store.acquire_project_occupancy(
+        project_id, kind="preview_job", holder=holder, holder_fn=holder_fn
+    )
+
+
 @dataclass
 class PreparedPreviewPlan:
     """Leased, version-pinned execution plan for a single TruePreview task."""
@@ -166,9 +189,9 @@ def _acquire_pinned_resources(
         missing_scene_msg="尚未导出 scene.blend，无法基于手改工程渲染预览",
     )
     status_box: list[StatusReader] = []
-    occupancy = store.acquire_project_occupancy(
+    occupancy = acquire_preview_occupancy(
+        store,
         project_id,
-        kind="preview_job",
         holder="局部真渲染预览（排队中）",
         holder_fn=lambda: occupancy_label(status_box),
     )

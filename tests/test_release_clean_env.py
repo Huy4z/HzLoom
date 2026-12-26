@@ -12,17 +12,21 @@ from pathlib import Path
 
 import pytest
 
+from tools.release_acceptance import clean_env as clean_env_module
 from tools.release_acceptance.clean_env import (
     create_clean_venv,
     ensure_clean_directory,
+    install_clean_package,
     launch_api_server,
     run_probe,
     sanitized_env,
     stage_probe_script,
     stop_process_group,
+    validate_artifacts_root,
     verify_import_provenance,
 )
 from tools.release_acceptance.errors import ReleaseAcceptanceError
+from tools.release_acceptance.package_builder import ReleasePackageError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROBE_SOURCE = REPO_ROOT / "tools" / "release_acceptance" / "staged_probe.py"
@@ -231,3 +235,56 @@ def test_stop_process_group_escalates_to_sigkill_and_ensure_clean_directory_guar
     stage = stage_probe_script(PROBE_SOURCE, tmp_path / "staging")
     assert stage.parent == (tmp_path / "staging").resolve()
     assert os.access(stage, os.R_OK)
+
+
+def test_ensure_clean_directory_rejects_repo_root_sources_and_ancestors(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src" / "hzloom").mkdir(parents=True)
+    marker = repo / "pyproject.toml"
+    marker.write_text("[project]\n", encoding="utf-8")
+
+    with pytest.raises(ReleaseAcceptanceError, match="protected repository path"):
+        ensure_clean_directory(repo, repo.parent, repo_root=repo)
+    with pytest.raises(ReleaseAcceptanceError, match="protected repository path"):
+        ensure_clean_directory(repo / "src", repo, repo_root=repo)
+    with pytest.raises(ReleaseAcceptanceError, match="protected repository path"):
+        ensure_clean_directory(repo / "src" / "hzloom", repo, repo_root=repo)
+    assert marker.is_file() and (repo / "src" / "hzloom").is_dir()
+
+    with pytest.raises(ReleaseAcceptanceError, match="unsafe artifacts"):
+        validate_artifacts_root(repo, repo)
+    with pytest.raises(ReleaseAcceptanceError, match="unsafe artifacts"):
+        validate_artifacts_root(repo / "tools", repo)
+    with pytest.raises(ReleaseAcceptanceError, match="must live under"):
+        validate_artifacts_root(repo / "artifacts", repo)
+    safe_root = validate_artifacts_root(repo / ".scratch" / "acceptance", repo)
+    target = repo / ".scratch" / "acceptance" / "logs"
+    target.mkdir(parents=True)
+    (target / "old.log").write_text("stale", encoding="utf-8")
+    ensure_clean_directory(target, safe_root, repo_root=repo)
+    assert target.is_dir() and not (target / "old.log").exists()
+
+
+def test_install_clean_package_rejects_wheel_path_escape_before_venv_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "package"
+    package.mkdir()
+    (tmp_path / "evil.whl").write_bytes(b"wheel")
+    manifest = {"wheel": {"relpath": "../evil.whl"}}
+    monkeypatch.setattr(clean_env_module, "validate_release_package", lambda _root: manifest)
+    calls: list[bool] = []
+
+    def _fake_create(*args: object, **kwargs: object) -> dict[str, object]:
+        calls.append(True)
+        return {"venv": {}}
+
+    monkeypatch.setattr(clean_env_module, "create_clean_venv", _fake_create)
+    with pytest.raises(ReleasePackageError, match="Unsafe manifest path"):
+        install_clean_package(
+            package,
+            artifacts_root=tmp_path / "artifacts",
+            logs_dir=tmp_path / "logs",
+            label="escape",
+        )
+    assert calls == []

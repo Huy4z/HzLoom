@@ -129,28 +129,22 @@ def test_scene_contract_allows_omitted_optional_decorations_and_flags_missing_re
     None
 ):
     base_components: dict[str, object] = {
-        "cover": {"shape": "circle"},
+        "cover": {"shape": "circle", "show_border": True},
         "text_overlay": {"style": "artistic", "show_progress": False},
     }
-    # Minimal scene with ONLY required hooks (no backplate, cover_glow, particles, progress, bloom)
+    base_objects = {
+        "HZ_Camera": "CAMERA",
+        "HZ_Backdrop": "MESH",
+        "HZ_HudBackplate": "MESH",
+        "HZ_CoverArt": "MESH",
+    }
+    # Minimal scene with ONLY required hooks (no optional glow, particles, progress, bloom)
     validate_scene_contract(
         "minimal-studio",
         contract={},
         components=base_components,
-        object_types={"HZ_Camera": "CAMERA", "HZ_Backdrop": "MESH", "HZ_CoverArt": "MESH"},
+        object_types=base_objects,
         compositor_node_names={"HZ_Comp_HudForeground"},
-    )
-
-    # Hidden cover & hidden text allow omitting cover_art and compositor nodes altogether
-    validate_scene_contract(
-        "minimal-studio",
-        contract={},
-        components={
-            "cover": {"shape": "hidden"},
-            "text_overlay": {"style": "hidden", "show_progress": False},
-        },
-        object_types={"HZ_Camera": "CAMERA", "HZ_Backdrop": "MESH"},
-        compositor_node_names=None,
     )
 
     # Missing backdrop must name template_id and exact missing object
@@ -159,7 +153,11 @@ def test_scene_contract_allows_omitted_optional_decorations_and_flags_missing_re
             "minimal-studio",
             contract={},
             components=base_components,
-            object_types={"HZ_Camera": "CAMERA", "HZ_CoverArt": "MESH"},
+            object_types={
+                "HZ_Camera": "CAMERA",
+                "HZ_HudBackplate": "MESH",
+                "HZ_CoverArt": "MESH",
+            },
             compositor_node_names={"HZ_Comp_HudForeground"},
         )
 
@@ -175,9 +173,89 @@ def test_scene_contract_allows_omitted_optional_decorations_and_flags_missing_re
                 "cover": {"shape": "hidden"},
                 "text_overlay": {"style": "artistic", "show_progress": True},
             },
-            object_types={"HZ_Camera": "CAMERA", "HZ_Backdrop": "MESH"},
+            object_types={
+                "HZ_Camera": "CAMERA",
+                "HZ_Backdrop": "MESH",
+                "HZ_HudBackplate": "MESH",
+            },
             compositor_node_names={"HZ_Comp_HudForeground"},
         )
+
+
+def test_scene_contract_allows_hidden_cover_and_text_without_compositor_nodes() -> None:
+    validate_scene_contract(
+        "minimal-studio",
+        contract={},
+        components={
+            "cover": {"shape": "hidden"},
+            "text_overlay": {"style": "hidden", "show_progress": False},
+        },
+        object_types={
+            "HZ_Camera": "CAMERA",
+            "HZ_Backdrop": "MESH",
+            "HZ_HudBackplate": "MESH",
+        },
+        compositor_node_names=None,
+    )
+
+
+def test_scene_contract_requires_hud_backplate_and_hud_foreground_for_borders_overlays() -> None:
+    required_objects = {
+        "HZ_Camera": "CAMERA",
+        "HZ_Backdrop": "MESH",
+        "HZ_HudBackplate": "MESH",
+    }
+    # Missing HZ_HudBackplate is rejected even with otherwise complete scene hooks.
+    with pytest.raises(TemplatePackError, match="hud_backplate.*HZ_HudBackplate"):
+        validate_scene_contract(
+            "minimal-studio",
+            contract={},
+            components={
+                "cover": {"shape": "hidden"},
+                "text_overlay": {"style": "hidden", "show_progress": False},
+            },
+            object_types={"HZ_Camera": "CAMERA", "HZ_Backdrop": "MESH"},
+            compositor_node_names=None,
+        )
+
+    # Cover border still uses HUD foreground layer even when text overlay is hidden.
+    with pytest.raises(TemplatePackError, match="compositor_hud_node.*HZ_Comp_HudForeground"):
+        validate_scene_contract(
+            "minimal-studio",
+            contract={},
+            components={
+                "cover": {"shape": "circle", "show_border": True},
+                "text_overlay": {"style": "hidden", "show_progress": False},
+            },
+            object_types=required_objects,
+            compositor_node_names=None,
+        )
+
+    # Foreground overlay vectors also require the HUD foreground compositor node.
+    with pytest.raises(TemplatePackError, match="compositor_hud_node.*HZ_Comp_HudForeground"):
+        validate_scene_contract(
+            "minimal-studio",
+            contract={},
+            components={
+                "cover": {"shape": "hidden", "show_border": False},
+                "text_overlay": {"style": "hidden", "show_progress": False},
+            },
+            object_types=required_objects,
+            compositor_node_names={"HZ_Comp_Timecode"},
+            has_foreground_overlay=True,
+        )
+
+    # Hidden text + borderless hidden cover + no foreground overlay needs no HUD node.
+    validate_scene_contract(
+        "minimal-studio",
+        contract={},
+        components={
+            "cover": {"shape": "hidden", "show_border": False},
+            "text_overlay": {"style": "hidden", "show_progress": False},
+        },
+        object_types=required_objects,
+        compositor_node_names=None,
+    )
 
 
 def test_user_saved_components_override_dropin_template_defaults_via_api(tmp_path: Path) -> None:
@@ -248,3 +326,42 @@ def test_builtin_third_template_and_legacy_entrypoints_coexist_cleanly(tmp_path:
     assert pack.entry_blend_path.is_file()
     assert "foreground_overlay" in pack.resolved_vectors
     assert pack.resolved_vectors["foreground_overlay"].is_file()
+    raw_manifest = json.loads(
+        (Path(__file__).resolve().parents[1] / "templates/minimal-studio/manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "compositor_streaks_node" not in raw_manifest["scene_contract"]
+    assert "compositor_post_glow_node" not in raw_manifest["scene_contract"]
+
+
+def test_discovery_reports_missing_manifest_and_directory_entry_blend_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    templates_root = tmp_path / "templates"
+    _write_minimal_pack(templates_root, "valid-studio")
+    (templates_root / "missing-manifest").mkdir(parents=True)
+    dir_pack = _write_minimal_pack(templates_root, "dir-blend-pack", create_blend=False)
+    (dir_pack / "master.blend").mkdir()
+    (dir_pack / "build_template.py").write_text("# build stub\n", encoding="utf-8")
+    manifest = json.loads((dir_pack / "manifest.json").read_text(encoding="utf-8"))
+    manifest["build_script"] = "build_template.py"
+    (dir_pack / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    broken_read = _write_minimal_pack(templates_root, "unreadable-pack")
+    unreadable_manifest = (broken_read / "manifest.json").resolve()
+    original_read_text = Path.read_text
+
+    def _read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self.resolve() == unreadable_manifest:
+            raise OSError("simulated read failure")
+        return original_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", _read_text)
+    result = discover_templates_with_errors(templates_root=templates_root)
+    assert [pack.manifest.template_id for pack in result.packs] == ["valid-studio"]
+    by_id = {diag.template_id: diag.message for diag in result.errors}
+    assert set(by_id) == {"missing-manifest", "dir-blend-pack", "unreadable-pack"}
+    assert "missing-manifest" in by_id["missing-manifest"]
+    assert "manifest.json" in by_id["missing-manifest"]
+    assert "entry_blend" in by_id["dir-blend-pack"] and "file" in by_id["dir-blend-pack"]
+    assert "Invalid manifest.json" in by_id["unreadable-pack"]

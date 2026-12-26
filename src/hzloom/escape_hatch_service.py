@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
@@ -18,16 +20,21 @@ from hzloom.blender_env import build_nvidia_gpu_env, find_blender_executable
 from hzloom.escape_hatch_queue import (
     ESCAPE_HATCH_HUD_RELPATH,
     SCENE_BLEND_RELPATH,
+    EscapeHatchConflictError,
     run_queued_scene_assembly,
+    scene_blend_relpath_for_project,
+    swap_directory_from_staging,
 )
 from hzloom.gpu_queue import DEFAULT_SYNC_QUEUE_TIMEOUT_SEC, SharedGpuQueue
 from hzloom.media_assets import MediaValidationError
 from hzloom.models import AudioFeatures, PreviewRenderConfig
-from hzloom.overlay import build_overlay_assets
+from hzloom.overlay import OverlayAssets, build_overlay_assets
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
 from hzloom.project_models import EscapeHatchState, PipelineLogEntry, SongProject, utc_now
+from hzloom.project_occupancy import is_process_alive
 from hzloom.project_store import ProjectStore
 from hzloom.renderer import export_scene_blend, load_template_pack
+from hzloom.template_registry import TemplatePack
 from hzloom.visual_components import VisualComponents
 
 __all__ = [
@@ -45,11 +52,8 @@ __all__ = [
     "LocalBlenderLauncher",
     "TrackedBlenderLaunch",
     "compute_file_sha256",
+    "scene_blend_relpath_for_project",
 ]
-
-
-class EscapeHatchConflictError(RuntimeError):
-    """Raised when an operation would overwrite a manually edited scene.blend."""
 
 
 class EscapeHatchStatusResponse(BaseModel):
@@ -98,6 +102,40 @@ def compute_file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _stage_overlay_assets(
+    *,
+    hud_dir: Path,
+    features: AudioFeatures,
+    config: PreviewRenderConfig,
+    components: VisualComponents,
+    pack: TemplatePack,
+) -> OverlayAssets:
+    hud_dir.parent.mkdir(parents=True, exist_ok=True)
+    build_dir = hud_dir.parent / f".tmp_hud_build_{secrets.token_hex(4)}"
+    try:
+        built = build_overlay_assets(
+            output_dir=build_dir,
+            metadata=features.metadata,
+            bpm=features.bpm,
+            config=config,
+            components=components,
+            layout=pack.manifest.layout,
+            custom_fonts=pack.resolved_fonts,
+            custom_vectors=pack.resolved_vectors,
+        )
+        swap_directory_from_staging(build_dir, hud_dir)
+    except Exception:
+        shutil.rmtree(build_dir, ignore_errors=True)
+        raise
+    return OverlayAssets(
+        backplate_png=hud_dir / "hud_backplate.png",
+        foreground_png=hud_dir / "hud_foreground.png",
+        cover_png=hud_dir / "cover_resolved.png",
+        background_png=hud_dir / "background_resolved.png",
+        timecode_pngs={sec: hud_dir / path.name for sec, path in built.timecode_pngs.items()},
+    )
+
+
 class EscapeHatchRunner(Protocol):
     """External boundary for exporting a standalone assembled scene.blend."""
 
@@ -142,6 +180,8 @@ class _EscapeExecHooks:
 
 class BlenderEscapeHatchRunner:
     """Real Ubuntu Blender 5.x runner that assembles and saves a standalone scene.blend."""
+
+    requires_live_hud_dir = True
 
     def __init__(self, templates_root: str | Path | None = None) -> None:
         self._tls = threading.local()
@@ -203,16 +243,12 @@ class BlenderEscapeHatchRunner:
             cover_path=str(cover_path) if cover_path else None,
             background_path=str(background_path) if background_path else None,
         )
-        hud_dir.mkdir(parents=True, exist_ok=True)
-        hud_assets = build_overlay_assets(
-            output_dir=hud_dir,
-            metadata=features.metadata,
-            bpm=features.bpm,
+        hud_assets = _stage_overlay_assets(
+            hud_dir=hud_dir,
+            features=features,
             config=cfg,
             components=components,
-            layout=pack.manifest.layout,
-            custom_fonts=pack.resolved_fonts,
-            custom_vectors=pack.resolved_vectors,
+            pack=pack,
         )
         export_scene_blend(
             features=features,
@@ -258,6 +294,13 @@ def _stat_and_hash_scene(blend_path: Path) -> tuple[int, str] | None:
         return blend_path.stat().st_mtime_ns, compute_file_sha256(blend_path)
     except FileNotFoundError:
         return None
+
+
+def _pid_alive_check(pid: int) -> Callable[[], bool]:
+    def _check() -> bool:
+        return is_process_alive(pid)
+
+    return _check
 
 
 def _build_detected_state(
@@ -441,16 +484,23 @@ class EscapeHatchService:
         return self.export_scene(project_id, force_reassemble=True)
 
     def open_in_blender(self, project_id: str) -> EscapeHatchOpenResponse:
-        with self._store.acquire_project_occupancy(
-            project_id, kind="blender_launch", holder="启动本地 Blender"
+        with self._store.acquire_guarded_project_occupancy(
+            project_id,
+            kind="blender_launch",
+            holder="启动本地 Blender",
+            blocking_kinds=("cache_cleanup",),
         ):
-            _, blend_path = self.sync_custom_edit_state(project_id)
+            project, blend_path = self.sync_custom_edit_state(project_id)
             if blend_path is None or not blend_path.is_file():
                 raise MediaValidationError("尚未导出 scene.blend，请先一键导出独立 Blender 工程")
+            scene_relpath = scene_blend_relpath_for_project(project)
             launch_fn = getattr(self._launcher, "launch_session", None)
             if callable(launch_fn):
                 launch = launch_fn(blend_path)
                 msg = launch.message
+                lease_alive = launch.is_alive
+                if lease_alive is None and launch.pid is not None:
+                    lease_alive = _pid_alive_check(launch.pid)
                 if launch.pid is not None:
                     self._store.register_tracked_process(
                         project_id,
@@ -465,6 +515,14 @@ class EscapeHatchService:
                         kind="blender_session",
                         holder="Blender 本地编辑会话",
                         is_alive=launch.is_alive,
+                    )
+                if lease_alive is not None:
+                    self._store.acquire_file_lease(
+                        project_id,
+                        [scene_relpath],
+                        holder="Blender 本地编辑会话",
+                        block_replace=True,
+                        is_alive=lease_alive,
                     )
             else:
                 msg = self._launcher.open_blend(blend_path)

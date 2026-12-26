@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from hzloom.ai_proposals import field_label
+from hzloom.ai_template_discovery import discover_ai_template_ids
 from hzloom.models import ClimaxWindow
 from hzloom.project_models import (
     TRACK_METADATA_FIELDS,
@@ -21,8 +22,8 @@ from hzloom.project_models import (
     ProjectDetailResponse,
     SongProject,
 )
+from hzloom.project_mutations import freeze_custom_scene_bindings
 from hzloom.project_store import ProjectStore
-from hzloom.template_registry import discover_templates
 from hzloom.visual_components import VisualComponents
 
 
@@ -181,7 +182,7 @@ def _finalize_restored_project(
 ) -> SongProject | None:
     updates: dict[str, Any] = {"last_ai_tune_snapshot": None}
     if next_template != latest.template_id:
-        known = {pack.manifest.template_id for pack in discover_templates(templates_root)}
+        known = discover_ai_template_ids(templates_root)
         if next_template not in known:
             return None
         updates["template_id"] = next_template
@@ -194,6 +195,11 @@ def _finalize_restored_project(
         updates["track"] = latest.track.model_copy(update=track_updates)
     if window_changed:
         updates["recommended_preview_window"] = next_window
+    freeze_custom_scene_bindings(
+        latest,
+        updates,
+        changed=next_template != latest.template_id or visual_changed,
+    )
 
     restored_names = [change.field for change in changes]
     log_entry = PipelineLogEntry(

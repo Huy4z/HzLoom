@@ -91,7 +91,7 @@ def compare_rgb_arrays(
             f"Image dimensions do not match for {name!r}: {baseline.shape} vs {candidate.shape}"
         )
     abs_diff = np.abs(baseline - candidate)
-    mean_diff = float(np.mean(abs_diff))
+    mean_diff = float(np.max(np.mean(abs_diff, axis=(0, 1))))
     max_per_pixel = np.max(abs_diff, axis=-1)
     outlier_ratio = float(np.mean(max_per_pixel > outlier_channel_delta))
     max_diff = float(np.max(abs_diff))

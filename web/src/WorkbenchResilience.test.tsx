@@ -15,11 +15,13 @@ import {
   ProjectEditConflictError,
   type PreviewJobResponse,
   type ProjectApiClient,
+  type PublishingNotesResponse,
   type RenderJobResponse,
   type SongProject,
   type TemplateSummary,
   type UpdateProjectPatch,
 } from "./api/projects";
+import { loadProjectDraft } from "./workbench/draftStore";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -556,6 +558,14 @@ describe("Workbench resilience & draft/task isolation (#46)", () => {
         }
         return makePreviewJob("proj-b", "frame", { job_id: jobId });
       }),
+      cancelPreviewJob: vi.fn(async () =>
+        makePreviewJob("proj-b", "frame", {
+          job_id: "pj_b_v2",
+          status: "cancelled",
+          source_edit_version: 2,
+          artifact: null,
+        }),
+      ),
       startFullRender: vi.fn(async () => delayedRenderA.promise),
     });
 
@@ -631,6 +641,13 @@ describe("Workbench resilience & draft/task isolation (#46)", () => {
     expect(
       await screen.findByTestId("preview-job-status-frame"),
     ).toHaveTextContent("pj_b_v2");
+    // Cancel the queued v2 job so a newer preview submission is allowed
+    await user.click(screen.getByTestId("cancel-preview-job-frame"));
+    await waitFor(() => {
+      expect(screen.getByTestId("preview-job-status-frame")).toHaveTextContent(
+        /已取消/,
+      );
+    });
 
     // Save B to v3 and preview v3 -> displays frame_b_v3.png
     const titleB2 = screen.getByLabelText(/曲目名称/i);
@@ -1142,5 +1159,371 @@ describe("Workbench resilience & draft/task isolation (#46)", () => {
       expect(cancelFullRender).toHaveBeenCalledWith("proj-a", "render-bg-1");
     });
     expect(await screen.findByText("已取消")).toBeInTheDocument();
+  });
+
+  it("clears notes immediately on project switch and never lets late notes responses bleed into the active project", async () => {
+    const user = userEvent.setup();
+    const deferredB = createDeferred<PublishingNotesResponse>();
+    let getNotesBCalls = 0;
+    const server = createTwoProjectServer({
+      getNotes: vi.fn(async (id: string) => {
+        if (id === "proj-a") {
+          return {
+            content: "Alpha notes",
+            notes_relpath: "notes.md",
+            notes_version: 1,
+            updated_at: "2026-12-25T09:05:00Z",
+          };
+        }
+        getNotesBCalls += 1;
+        if (getNotesBCalls === 1) {
+          return deferredB.promise;
+        }
+        return {
+          content: "Beta notes",
+          notes_relpath: "notes.md",
+          notes_version: 1,
+          updated_at: "2026-12-25T09:05:00Z",
+        };
+      }),
+    });
+
+    render(<App api={server.api} />);
+    expect(await screen.findByDisplayValue("Alpha notes")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Song Beta/i }));
+    expect(await screen.findByDisplayValue("Song Beta")).toBeInTheDocument();
+    // While B notes are still loading, A's notes must not prefill B's editor.
+    expect(screen.getByLabelText("宣发灵感笔记内容")).toHaveValue("");
+
+    // Switch back to A before B's notes request resolves.
+    await user.click(screen.getByRole("button", { name: /Song Alpha/i }));
+    expect(await screen.findByDisplayValue("Alpha notes")).toBeInTheDocument();
+
+    await act(async () => {
+      deferredB.resolve({
+        content: "Beta notes",
+        notes_relpath: "notes.md",
+        notes_version: 1,
+        updated_at: "2026-12-25T09:05:00Z",
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText("宣发灵感笔记内容")).toHaveValue(
+      "Alpha notes",
+    );
+    expect(screen.queryByDisplayValue("Beta notes")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Song Beta/i }));
+    expect(await screen.findByDisplayValue("Beta notes")).toBeInTheDocument();
+  });
+
+  it("does not steal active selection when a delayed delete response resolves after switching projects", async () => {
+    const user = userEvent.setup();
+    const deleteDeferred = createDeferred<void>();
+    const server = createTwoProjectServer();
+    server.store.set("proj-c", makeProject("proj-c", "Song Gamma"));
+    server.api.deleteProject = vi.fn(async (id: string) => {
+      if (id === "proj-a") {
+        await deleteDeferred.promise;
+      }
+      server.store.delete(id);
+    });
+
+    render(<App api={server.api} />);
+    await screen.findByDisplayValue("Song Alpha");
+
+    await user.click(screen.getByRole("button", { name: "删除工程" }));
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => {
+      expect(server.api.deleteProject).toHaveBeenCalledWith("proj-a");
+    });
+
+    await user.click(screen.getByRole("button", { name: /Song Gamma/i }));
+    expect(await screen.findByDisplayValue("Song Gamma")).toBeInTheDocument();
+
+    await act(async () => {
+      deleteDeferred.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(server.api.listProjects).toHaveBeenCalledTimes(2);
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Song Gamma" }),
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Song Gamma")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Song Beta")).not.toBeInTheDocument();
+  });
+
+  it("keeps the user-selected project when a delayed create/upload finishes after switching away", async () => {
+    const user = userEvent.setup();
+    const uploadDeferred = createDeferred<SongProject>();
+    const created = makeProject("proj-new", "New Created");
+    const server = createTwoProjectServer({
+      createProject: vi.fn(async () => structuredClone(created)),
+      uploadAssets: vi.fn(async () => uploadDeferred.promise),
+    });
+
+    render(<App api={server.api} />);
+    await screen.findByDisplayValue("Song Alpha");
+
+    await user.click(screen.getByRole("button", { name: /新建曲目工程/i }));
+    const audioFile = new File(["audio"], "new.wav", { type: "audio/wav" });
+    await user.upload(screen.getByLabelText(/原曲音频/i), audioFile);
+    await user.click(
+      screen.getByRole("button", { name: /上传素材并极速分析/i }),
+    );
+    await waitFor(() => {
+      expect(server.api.createProject).toHaveBeenCalledTimes(1);
+      expect(server.api.uploadAssets).toHaveBeenCalledTimes(1);
+    });
+
+    await user.click(screen.getByRole("button", { name: /Song Beta/i }));
+    expect(await screen.findByDisplayValue("Song Beta")).toBeInTheDocument();
+
+    await act(async () => {
+      uploadDeferred.resolve(created);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(server.api.listProjects).toHaveBeenCalledTimes(2);
+    });
+
+    expect(screen.getByDisplayValue("Song Beta")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("New Created")).not.toBeInTheDocument();
+  });
+
+  it("cancels in-flight preview save continuation and preserves the stashed draft after unmount/switch", async () => {
+    const user = userEvent.setup();
+    const updateDeferred = createDeferred<SongProject>();
+    const submitFramePreviewJob = vi.fn();
+    const server = createTwoProjectServer();
+    server.api.updateProject = vi.fn(
+      async (id: string, patch: UpdateProjectPatch) => {
+        if (id === "proj-a" && patch.track?.title === "Alpha Stash Preview") {
+          return updateDeferred.promise;
+        }
+        return structuredClone(server.store.get(id)!);
+      },
+    );
+    server.api.submitFramePreviewJob = submitFramePreviewJob;
+
+    render(<App api={server.api} tabId="tab-ws-preview" />);
+    const titleInput = await screen.findByLabelText(/曲目名称/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, "Alpha Stash Preview");
+    await user.click(screen.getByRole("button", { name: "保存并预览单帧" }));
+    await waitFor(() => {
+      expect(server.api.updateProject).toHaveBeenCalled();
+    });
+
+    await user.click(screen.getByRole("button", { name: /Song Beta/i }));
+    const dialog = await screen.findByTestId("unsaved-switch-dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "暂存草稿并切换" }),
+    );
+    expect(await screen.findByDisplayValue("Song Beta")).toBeInTheDocument();
+
+    await act(async () => {
+      updateDeferred.resolve(
+        makeProject("proj-a", "Alpha Stash Preview", { edit_version: 3 }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(submitFramePreviewJob).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Song Beta")).toBeInTheDocument();
+    const draft = loadProjectDraft(
+      "tab-ws-preview",
+      "proj-a",
+      window.sessionStorage,
+    );
+    expect(draft?.metadata.title).toBe("Alpha Stash Preview");
+    expect(draft?.metadataDirty).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: /Song Alpha/i }));
+    expect(
+      await screen.findByDisplayValue("Alpha Stash Preview"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not overwrite or delete a newer stashed draft when a late notes save resolves after unmount", async () => {
+    const user = userEvent.setup();
+    const notesDeferred = createDeferred<PublishingNotesResponse>();
+    const server = createTwoProjectServer({
+      saveNotes: vi.fn(async (id: string, content: string) => {
+        if (id === "proj-a" && content === "Alpha Pending Notes") {
+          return notesDeferred.promise;
+        }
+        return {
+          content,
+          notes_relpath: "notes.md",
+          notes_version: 2,
+          updated_at: "2026-12-25T09:10:00Z",
+        };
+      }),
+    });
+
+    render(<App api={server.api} tabId="tab-ws-notes" />);
+    const notesBox = await screen.findByDisplayValue("Alpha notes");
+    await user.clear(notesBox);
+    await user.type(notesBox, "Alpha Pending Notes");
+    await user.click(screen.getByRole("button", { name: /保存灵感笔记/i }));
+    await waitFor(() => {
+      expect(server.api.saveNotes).toHaveBeenCalledWith(
+        "proj-a",
+        "Alpha Pending Notes",
+        1,
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: /Song Beta/i }));
+    const dialog = await screen.findByTestId("unsaved-switch-dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "暂存草稿并切换" }),
+    );
+    expect(await screen.findByDisplayValue("Song Beta")).toBeInTheDocument();
+
+    await act(async () => {
+      notesDeferred.resolve({
+        content: "Alpha Pending Notes",
+        notes_relpath: "notes.md",
+        notes_version: 2,
+        updated_at: "2026-12-25T09:10:00Z",
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const draft = loadProjectDraft(
+      "tab-ws-notes",
+      "proj-a",
+      window.sessionStorage,
+    );
+    expect(draft?.notes).toBe("Alpha Pending Notes");
+    expect(draft?.notesDirty).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: /Song Alpha/i }));
+    expect(
+      await screen.findByDisplayValue("Alpha Pending Notes"),
+    ).toBeInTheDocument();
+  });
+
+  it("blocks duplicate preview submissions while a queued/running preview job is active", async () => {
+    const submitClipPreviewJob = vi.fn(
+      async (pid: string, input?: { expected_edit_version?: number }) =>
+        makePreviewJob(pid, "clip", {
+          status: "queued",
+          queue_position: 1,
+          ahead_count: 1,
+          source_edit_version: input?.expected_edit_version ?? 2,
+          artifact: null,
+        }),
+    );
+    const server = createTwoProjectServer({ submitClipPreviewJob });
+
+    render(<App api={server.api} />);
+    await screen.findByDisplayValue("Song Alpha");
+
+    const clipBtn = screen.getByRole("button", { name: "局部动效预览" });
+    fireEvent.click(clipBtn);
+    fireEvent.click(clipBtn);
+    await waitFor(() => {
+      expect(submitClipPreviewJob).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await screen.findByTestId("preview-job-status-clip"),
+    ).toHaveTextContent(/排队中/);
+    expect(screen.getByRole("button", { name: /渲染短片中/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /单帧快览/ })).toBeDisabled();
+    expect(screen.getByTestId("force-refresh-clip-btn")).toBeDisabled();
+
+    fireEvent.click(clipBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(submitClipPreviewJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks loaded preview artifacts stale with source/current edit versions after saved edits advance", async () => {
+    const user = userEvent.setup();
+    const submitFramePreviewJob = vi.fn(
+      async (pid: string, input?: { expected_edit_version?: number }) => {
+        const version = input?.expected_edit_version ?? 2;
+        return makePreviewJob(pid, "frame", {
+          job_id: `pj_frame_v${version}`,
+          status: "completed",
+          source_edit_version: version,
+          artifact: {
+            kind: "frame",
+            cache_key: `key_frame_v${version}`,
+            cache_hit: false,
+            filename: `frame_v${version}.png`,
+            url: `/api/projects/${pid}/previews/frame_v${version}.png`,
+            width: 1280,
+            height: 720,
+            elapsed_sec: 0.5,
+            created_at: "2026-12-25T09:10:00Z",
+          },
+        });
+      },
+    );
+    const server = createTwoProjectServer({ submitFramePreviewJob });
+
+    render(<App api={server.api} />);
+    await screen.findByDisplayValue("Song Alpha");
+    await user.click(screen.getByRole("button", { name: "单帧快览" }));
+    const imgV2 = await screen.findByAltText(/Blender 单帧真渲染预览/i);
+    expect(imgV2).toHaveAttribute(
+      "src",
+      "/api/projects/proj-a/previews/frame_v2.png",
+    );
+    expect(screen.getByTestId("frame-artifact-version")).toHaveTextContent(
+      "基于编辑版本 v2",
+    );
+    expect(
+      screen.queryByTestId("stale-frame-artifact"),
+    ).not.toBeInTheDocument();
+
+    const titleInput = screen.getByLabelText(/曲目名称/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, "Alpha Saved V3");
+    await user.click(screen.getByRole("button", { name: "保存曲目信息" }));
+    await waitFor(() => {
+      expect(server.store.get("proj-a")?.edit_version).toBe(3);
+    });
+
+    expect(await screen.findByTestId("stale-frame-artifact")).toHaveTextContent(
+      /旧版本预览（当前 v3）/,
+    );
+    expect(screen.getByTestId("stale-frame-artifact-notice")).toHaveTextContent(
+      /基于旧版本 v2/,
+    );
+    expect(screen.getByAltText(/Blender 单帧真渲染预览/i)).toHaveAttribute(
+      "data-stale",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "单帧快览" }));
+    await waitFor(() => {
+      expect(submitFramePreviewJob).toHaveBeenLastCalledWith(
+        "proj-a",
+        expect.objectContaining({ expected_edit_version: 3 }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("frame-artifact-version")).toHaveTextContent(
+        "基于编辑版本 v3",
+      );
+    });
+    expect(
+      screen.queryByTestId("stale-frame-artifact"),
+    ).not.toBeInTheDocument();
   });
 });

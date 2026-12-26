@@ -8,7 +8,6 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from hzloom.media_assets import MediaValidationError
 from hzloom.project_models import RenderPresetId, SongProject
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -68,23 +67,16 @@ def cleanup_partial_frames(frames_dir: Path) -> list[str]:
     return removed
 
 
-def validate_encode_only_frames(
-    frames_dir: Path,
-    frames_relpath: str,
-    total_frames: int,
-    *,
-    expected_size: tuple[int, int] | None = None,
-) -> None:
-    """Ensure all expected PNG frames exist and pass integrity checks before encode-only."""
-    missing = [
-        i
-        for i in range(1, total_frames + 1)
-        if not is_valid_png_frame(frames_dir / f"frame_{i:05d}.png", expected_size=expected_size)
-    ]
-    if missing:
-        raise MediaValidationError(
-            f"Cannot re-encode: missing {len(missing)} valid PNG frames in {frames_relpath}"
-        )
+def read_legacy_render_fingerprint(frames_dir: Path) -> str | None:
+    """Read the legacy `.render_fingerprint` token if present and non-empty."""
+    path = frames_dir / ".render_fingerprint"
+    if not path.is_file():
+        return None
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return token or None
 
 
 def _file_content_fingerprint(path: Path | None) -> str:

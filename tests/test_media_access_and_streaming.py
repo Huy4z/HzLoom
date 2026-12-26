@@ -46,6 +46,9 @@ class _SimplePreviewRunner(PreviewRunner):
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         output_png.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (32, 18), color=(40, 80, 160)).save(output_png, format="PNG")
@@ -67,6 +70,9 @@ class _SimplePreviewRunner(PreviewRunner):
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         output_mp4.parent.mkdir(parents=True, exist_ok=True)
         output_mp4.write_bytes(_VALID_MP4_HEADER)

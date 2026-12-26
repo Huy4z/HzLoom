@@ -133,26 +133,7 @@ def _reconcile_interrupted_job(
     total = rs.total_frames or (insp.valid_frames + insp.missing_frames)
     pct = round((insp.valid_frames / max(1, total)) * 85.0, 1) if total > 0 else 0.0
     msg = _build_interrupted_message(rs, insp)
-    next_rs = rs.model_copy(
-        update={
-            "status": "cancelled",
-            "phase": "interrupted",
-            "recovery_status": insp.recovery_status,
-            "queue_position": None,
-            "ahead_count": 0,
-            "completed_frames": insp.valid_frames,
-            "progress_pct": pct,
-            "can_resume": insp.can_resume,
-            "can_encode_only": insp.can_encode_only,
-            "valid_frames": insp.valid_frames,
-            "missing_frames": insp.missing_frames,
-            "invalid_frames": insp.invalid_frames,
-            "resume_reason": insp.resume_reason,
-            "recoverable_jobs": insp.recoverable_jobs,
-            "stage_message": msg,
-            "finished_at": now,
-        }
-    )
+    next_rs = _build_interrupted_state(rs, insp, now, pct=pct)
     entry = PipelineLogEntry(step="render", level="warning", message=msg)
     store.update(
         project.project_id,
@@ -166,6 +147,33 @@ def _reconcile_interrupted_job(
         bump_edit_version=False,
     )
     return "interrupted"
+
+
+def _build_interrupted_state(
+    rs: RenderState, insp: ResumabilityInspection, now: datetime, *, pct: float | None = None
+) -> RenderState:
+    total = rs.total_frames or (insp.valid_frames + insp.missing_frames)
+    computed_pct = pct if pct is not None else round((insp.valid_frames / max(1, total)) * 85.0, 1)
+    return rs.model_copy(
+        update={
+            "status": "cancelled",
+            "phase": "interrupted",
+            "recovery_status": insp.recovery_status,
+            "queue_position": None,
+            "ahead_count": 0,
+            "completed_frames": insp.valid_frames,
+            "progress_pct": computed_pct if total > 0 else 0.0,
+            "can_resume": insp.can_resume,
+            "can_encode_only": insp.can_encode_only,
+            "valid_frames": insp.valid_frames,
+            "missing_frames": insp.missing_frames,
+            "invalid_frames": insp.invalid_frames,
+            "resume_reason": insp.resume_reason,
+            "recoverable_jobs": insp.recoverable_jobs,
+            "stage_message": _build_interrupted_message(rs, insp),
+            "finished_at": now,
+        }
+    )
 
 
 def _is_inflight(rs: RenderState) -> bool:
@@ -215,6 +223,7 @@ def enrich_idle_render_state(
     *,
     render_env: RenderEnvironmentSignature,
     templates_root: str | Path | None = None,
+    now_fn: Callable[[], datetime] = utc_now,
 ) -> RenderState:
     """Attach live resumability and recoverable older jobs onto a non-active RenderState."""
     rs = project.render_state
@@ -231,6 +240,8 @@ def enrich_idle_render_state(
     insp = inspect_project_resumability(
         store, project, render_env=render_env, templates_root=templates_root
     )
+    if _is_inflight(rs):
+        return _transition_dead_orphan(store, project, insp, now_fn())
     recovery_status = "needs_resubmit" if rs.phase == "needs_resubmit" else insp.recovery_status
     resume_reason = (
         rs.resume_reason
@@ -249,3 +260,35 @@ def enrich_idle_render_state(
             "recoverable_jobs": insp.recoverable_jobs,
         }
     )
+
+
+def _transition_dead_orphan(
+    store: ProjectStore,
+    project: SongProject,
+    insp: ResumabilityInspection,
+    now: datetime,
+) -> RenderState:
+    rs = project.render_state
+    next_rs = _build_interrupted_state(rs, insp, now)
+    msg = _build_interrupted_message(rs, insp)
+    entry = PipelineLogEntry(step="render", level="warning", message=msg)
+    project_dir = _project_root_dir(store, project.project_id)
+    if project_dir is not None and rs.frames_dir_relpath:
+        frames_dir = project_dir / rs.frames_dir_relpath
+        if frames_dir.is_dir():
+            update_manifest_status(frames_dir, "interrupted", now_fn=lambda: now)
+
+    def _apply(latest: SongProject) -> SongProject:
+        current = latest.render_state
+        if current.job_id != rs.job_id or not _is_inflight(current):
+            return latest
+        return latest.model_copy(
+            update={
+                "render_state": next_rs,
+                "steps": latest.steps.model_copy(update={"render": "pending"}),
+                "pipeline_logs": [*latest.pipeline_logs, entry][-80:],
+            }
+        )
+
+    store.update(project.project_id, _apply, bump_edit_version=False)
+    return next_rs

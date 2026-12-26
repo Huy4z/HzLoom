@@ -138,7 +138,11 @@ class _GatePreviewRunner(PreviewRunner):
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         self.started.set()
         assert self.release.wait(timeout=5.0)
         output_png.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +165,11 @@ class _GatePreviewRunner(PreviewRunner):
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         output_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
 
 

@@ -135,7 +135,14 @@ class _TrackedEscapeRunner:
             if self.block_export:
                 assert self.release.wait(timeout=5.0)
             hud_dir.mkdir(parents=True, exist_ok=True)
-            (hud_dir / "backplate.png").write_bytes(_MINIMAL_PNG)
+            for name in (
+                "hud_backplate.png",
+                "hud_foreground.png",
+                "cover_resolved.png",
+                "background_resolved.png",
+                "timecode_0000.png",
+            ):
+                (hud_dir / name).write_bytes(_MINIMAL_PNG)
             output_blend.parent.mkdir(parents=True, exist_ok=True)
             output_blend.write_bytes(
                 f"BLENDER-ASSEMBLED:{template_id}:{components.spectrum.style}".encode()

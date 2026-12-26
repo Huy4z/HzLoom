@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type {
-  ClipPreviewInput,
-  FramePreviewInput,
-  PreviewArtifactResponse,
-  PreviewJobListResponse,
-  PreviewJobResponse,
+import {
+  isHttpNotFoundError,
+  type ClipPreviewInput,
+  type FramePreviewInput,
+  type PreviewArtifactResponse,
+  type PreviewJobListResponse,
+  type PreviewJobResponse,
 } from "../api/projects";
 import { loadTrackedProjectJobs, saveTrackedProjectJobs } from "./draftStore";
 import {
@@ -111,11 +112,25 @@ export function usePreviewJobs({
   const [byProject, setByProject] = useState<
     Record<string, ProjectPreviewView>
   >({});
+  const [onlineRecoveryTick, setOnlineRecoveryTick] = useState(0);
 
   const editVersionsByProjectRef = useRef<Map<string, number | undefined>>(
     new Map(),
   );
-  editVersionsByProjectRef.current.set(projectId, currentEditVersion);
+  useEffect(() => {
+    editVersionsByProjectRef.current.set(projectId, currentEditVersion);
+  }, [currentEditVersion, projectId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOnline = () => {
+      setOnlineRecoveryTick((prev) => prev + 1);
+    };
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+    };
+  }, []);
 
   const reconcilersRef = useRef<
     Map<string, { frame: PreviewReconcilerState; clip: PreviewReconcilerState }>
@@ -223,6 +238,66 @@ export function usePreviewJobs({
     [getReconcilerPair, persistJobSlot],
   );
 
+  const markJobGone = useCallback(
+    (
+      pid: string,
+      kind: "frame" | "clip",
+      jobId: string,
+      requestSeq?: number,
+    ) => {
+      const pair = getReconcilerPair(pid);
+      const currentJob = kind === "frame" ? pair.frame.job : pair.clip.job;
+      if (currentJob && currentJob.job_id !== jobId) {
+        // Tracked vanished job was superseded by a newer active job.
+        persistJobSlot(pid, kind, null);
+        return;
+      }
+      if (currentJob && !isPreviewJobActive(currentJob)) {
+        // Never regress a terminal job view into a failed/gone state.
+        persistJobSlot(pid, kind, null);
+        return;
+      }
+      const sourceEditVersion =
+        currentJob?.source_edit_version ??
+        editVersionsByProjectRef.current.get(pid) ??
+        0;
+      const base: PreviewJobResponse = currentJob ?? {
+        job_id: jobId,
+        project_id: pid,
+        kind,
+        status: "failed",
+        queue_position: null,
+        ahead_count: 0,
+        cache_key: "",
+        cache_hit: false,
+        coalesced: false,
+        force: false,
+        source_edit_version: sourceEditVersion,
+        use_custom_scene: false,
+        width: 0,
+        height: 0,
+        artifact: null,
+        error: null,
+        created_at: new Date().toISOString(),
+      };
+      const goneJob: PreviewJobResponse = {
+        ...base,
+        job_id: jobId,
+        project_id: pid,
+        kind,
+        status: "failed",
+        queue_position: null,
+        ahead_count: 0,
+        artifact: null,
+        error:
+          "预览任务已不存在（可能已过期或被清理），已停止轮询，可重新提交预览。",
+        finished_at: base.finished_at ?? new Date().toISOString(),
+      };
+      applyJobUpdate(goneJob, requestSeq);
+    },
+    [applyJobUpdate, getReconcilerPair, persistJobSlot],
+  );
+
   // Recover active or recently completed persisted preview jobs on mount / switch-back
   useEffect(() => {
     if (!projectId || (!onListPreviewJobs && !onGetPreviewJob)) return;
@@ -235,19 +310,24 @@ export function usePreviewJobs({
       if (onListPreviewJobs) {
         const seqFrame = nextSeq(pid, "frame");
         const seqClip = nextSeq(pid, "clip");
-        const res = await onListPreviewJobs(pid, true);
-        if (cancelled) return;
-        if (res) {
-          const activeFrame = res.items.find((j) => j.kind === "frame") ?? null;
-          const activeClip = res.items.find((j) => j.kind === "clip") ?? null;
-          if (activeFrame) {
-            foundIds.add(activeFrame.job_id);
-            applyJobUpdate(activeFrame, seqFrame);
+        try {
+          const res = await onListPreviewJobs(pid, true);
+          if (cancelled) return;
+          if (res) {
+            const activeFrame =
+              res.items.find((j) => j.kind === "frame") ?? null;
+            const activeClip = res.items.find((j) => j.kind === "clip") ?? null;
+            if (activeFrame) {
+              foundIds.add(activeFrame.job_id);
+              applyJobUpdate(activeFrame, seqFrame);
+            }
+            if (activeClip) {
+              foundIds.add(activeClip.job_id);
+              applyJobUpdate(activeClip, seqClip);
+            }
           }
-          if (activeClip) {
-            foundIds.add(activeClip.job_id);
-            applyJobUpdate(activeClip, seqClip);
-          }
+        } catch {
+          // Offline/list failure: fall back to tracked job ids and retry on online.
         }
       }
       if (onGetPreviewJob) {
@@ -269,7 +349,12 @@ export function usePreviewJobs({
               } else {
                 persistJobSlot(pid, kind, null);
               }
-            } catch {
+            } catch (err) {
+              if (cancelled) return;
+              if (isHttpNotFoundError(err)) {
+                markJobGone(pid, kind, id, seq);
+                return;
+              }
               // Transient recovery error: keep tracked job id for next retry
             }
           }),
@@ -283,6 +368,7 @@ export function usePreviewJobs({
     };
   }, [
     applyJobUpdate,
+    markJobGone,
     nextSeq,
     onGetPreviewJob,
     onListPreviewJobs,
@@ -290,6 +376,7 @@ export function usePreviewJobs({
     projectId,
     storage,
     tabId,
+    onlineRecoveryTick,
   ]);
 
   const currentView = byProject[projectId] ?? EMPTY_PREVIEW_VIEW;
@@ -334,9 +421,16 @@ export function usePreviewJobs({
               if (disposed) return;
               if (updated) {
                 applyJobUpdate(updated, seq);
+              } else {
+                markJobGone(pid, kind, jobId, seq);
               }
-            } catch {
-              hadNetworkFailure = true;
+            } catch (err) {
+              if (disposed) return;
+              if (isHttpNotFoundError(err)) {
+                markJobGone(pid, kind, jobId, seq);
+              } else {
+                hadNetworkFailure = true;
+              }
             }
           }),
         );
@@ -373,6 +467,7 @@ export function usePreviewJobs({
     activeFrameJobId,
     applyJobUpdate,
     hiddenPollIntervalMs,
+    markJobGone,
     nextSeq,
     onGetPreviewJob,
     projectId,
@@ -383,6 +478,13 @@ export function usePreviewJobs({
     async (pid: string, payload: FramePreviewInput) => {
       const lockKey = `${pid}:frame`;
       if (inFlightSubmitRef.current.has(lockKey)) return;
+      const pair = getReconcilerPair(pid);
+      if (
+        isPreviewJobActive(pair.frame.job) ||
+        isPreviewJobActive(pair.clip.job)
+      ) {
+        return;
+      }
       inFlightSubmitRef.current.add(lockKey);
       const seq = nextSeq(pid, "frame");
       try {
@@ -439,8 +541,8 @@ export function usePreviewJobs({
     },
     [
       applyJobUpdate,
+      getReconcilerPair,
       nextSeq,
-      onListPreviewJobs,
       onRenderFramePreview,
       onSubmitFramePreviewJob,
     ],
@@ -450,6 +552,13 @@ export function usePreviewJobs({
     async (pid: string, payload: ClipPreviewInput) => {
       const lockKey = `${pid}:clip`;
       if (inFlightSubmitRef.current.has(lockKey)) return;
+      const pair = getReconcilerPair(pid);
+      if (
+        isPreviewJobActive(pair.frame.job) ||
+        isPreviewJobActive(pair.clip.job)
+      ) {
+        return;
+      }
       inFlightSubmitRef.current.add(lockKey);
       const seq = nextSeq(pid, "clip");
       try {
@@ -506,8 +615,8 @@ export function usePreviewJobs({
     },
     [
       applyJobUpdate,
+      getReconcilerPair,
       nextSeq,
-      onListPreviewJobs,
       onRenderClipPreview,
       onSubmitClipPreviewJob,
     ],

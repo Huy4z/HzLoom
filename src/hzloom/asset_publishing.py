@@ -31,9 +31,31 @@ from hzloom.project_mutations import (
     build_assets_only_commit,
     merge_analysis_result,
 )
+from hzloom.project_occupancy import OccupancyHandle
 from hzloom.project_store import AssetInUseError, ProjectStore, ProjectStoreError
 
 AudioAnalyzer = Callable[..., AudioFeatures]
+_ASSET_PUBLISHING_BLOCKING_KINDS = (
+    "cache_cleanup",
+    "render",
+    "render_process",
+    "preview_job",
+    "preview_process",
+    "scene_assembly",
+    "scene_assembly_process",
+    "blender_session",
+)
+
+
+def _acquire_publish_guard(
+    store: ProjectStore, project_id: str, *, kind: str, holder: str
+) -> OccupancyHandle:
+    return store.acquire_guarded_project_occupancy(
+        project_id,
+        kind=kind,
+        holder=holder,
+        blocking_kinds=_ASSET_PUBLISHING_BLOCKING_KINDS,
+    )
 
 
 class AudioAnalysisError(RuntimeError):
@@ -351,7 +373,7 @@ def publish_uploaded_assets(
         raise MediaValidationError("At least one of audio, cover, or background must be sent")
 
     flags = _ReplaceFlags(audio is not None, cover is not None, background is not None)
-    with store.acquire_project_occupancy(project_id, kind="asset_upload", holder="素材上传与分析"):
+    with _acquire_publish_guard(store, project_id, kind="asset_upload", holder="素材上传与分析"):
         snapshot, read_lease = store.snapshot_and_lease(
             project_id,
             lambda p: [
@@ -498,7 +520,7 @@ def publish_audio_analysis(
 ) -> SongProject:
     """Analyze the current audio under a read lease and reject stale commits if inputs changed."""
     superseded: list[str] = []
-    with store.acquire_project_occupancy(project_id, kind="audio_analysis", holder="音频特征分析"):
+    with _acquire_publish_guard(store, project_id, kind="audio_analysis", holder="音频特征分析"):
         snapshot, read_lease = store.snapshot_and_lease(
             project_id,
             lambda p: [ref for ref in (p.assets.audio_relpath, p.assets.cover_relpath) if ref],

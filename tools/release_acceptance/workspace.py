@@ -50,12 +50,10 @@ class ReleaseWorkspace:
     def config_dir(self) -> Path:
         return self.data_dir / "config"
 
-    def base_url(self, *, previous: bool = False) -> str:
+    def base_url(self) -> str:
         """Return active server base URL or fail closed when no server is running."""
         if self.server is None:
             raise ReleaseAcceptanceError("No active API server")
-        if previous and "previous_base_url" in self.extra:
-            return str(self.extra["previous_base_url"])
         return self.server.base_url
 
     def probe(
@@ -64,20 +62,17 @@ class ReleaseWorkspace:
         arguments: list[str],
         *,
         name: str,
-        venv: str = "new",
         cwd: Path | None = None,
         extra_env: dict[str, str] | None = None,
         timeout: float = 300.0,
     ) -> dict[str, Any]:
-        """Run a staged probe command in the selected clean venv and save JSON/log."""
-        target_venv = self.new_venv if venv == "new" else self.previous_venv
-        default_cwd = self.new_package_dir if venv == "new" else self.previous_package_dir
+        """Run a staged probe command in the new release clean venv and save JSON/log."""
         result = run_probe(
-            target_venv,
+            self.new_venv,
             self.probe_script,
             command,
             arguments,
-            cwd=cwd or default_cwd,
+            cwd=cwd or self.new_package_dir,
             log_path=self.logs_dir / f"{name}.log",
             output_path=self.probes_dir / f"{name}.json",
             extra_env=extra_env,

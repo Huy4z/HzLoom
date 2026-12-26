@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,76 @@ BENCH_ENV_KEYS = (
 def clear_bench_env() -> None:
     for key in BENCH_ENV_KEYS:
         os.environ.pop(key, None)
+
+
+def ensure_condition_warmups(
+    warmup_root: Path,
+    conditions: Sequence[str],
+    run_once: Callable[[Path, str], object],
+    *,
+    enabled: bool = True,
+) -> dict[str, int]:
+    """Run one discarded warmup per formal condition and return persisted counts."""
+    counts: dict[str, int] = {}
+    for condition in dict.fromkeys(conditions):
+        run_dir = warmup_root / f"warmup_{condition}"
+        if enabled and not run_dir.exists():
+            run_once(run_dir, condition)
+        counts[condition] = 1 if run_dir.exists() else 0
+    return counts
+
+
+def run_screen_condition_warmups(
+    root: Path,
+    screen_root: Path,
+    *,
+    levels: Sequence[int],
+    warmup_frames: int,
+    runner: Callable[..., Any] | None = None,
+) -> dict[str, int]:
+    """Warm every screening compression condition once before formal pairs."""
+
+    def _run(run_dir: Path, condition: str) -> None:
+        level = int(condition.removeprefix("png"))
+        (runner or run_short_window_once)(
+            root,
+            run_dir,
+            frames=warmup_frames,
+            warmup=0,
+            png_compression=level,
+            batch_mode=False,
+            pair_index=0,
+            condition="warmup",
+        )
+
+    conditions = [f"png{level}" for level in dict.fromkeys(levels)]
+    return ensure_condition_warmups(screen_root, conditions, _run)
+
+
+def run_batch_condition_warmups(
+    root: Path,
+    batch_root: Path,
+    *,
+    png_compression: int,
+    warmup_frames: int,
+    runner: Callable[..., Any] | None = None,
+) -> dict[str, int]:
+    """Warm single-frame and batch rendering conditions once before formal pairs."""
+    modes = {"single_frame": False, "batch_anim": True}
+
+    def _run(run_dir: Path, condition: str) -> None:
+        (runner or run_short_window_once)(
+            root,
+            run_dir,
+            frames=warmup_frames,
+            warmup=0,
+            png_compression=png_compression,
+            batch_mode=modes[condition],
+            pair_index=0,
+            condition="warmup",
+        )
+
+    return ensure_condition_warmups(batch_root, list(modes), _run)
 
 
 def materialize_job_payload(root: Path) -> None:
@@ -222,18 +293,9 @@ def run_screen_experiment(
     screen_root = root / "screening"
     screen_root.mkdir(exist_ok=True)
     total_frames = warmup_frames + window_frames
-    warmup_dir = screen_root / "warmup"
-    if not warmup_dir.exists():
-        run_short_window_once(
-            root,
-            warmup_dir,
-            frames=warmup_frames,
-            warmup=0,
-            png_compression=15,
-            batch_mode=False,
-            pair_index=0,
-            condition="warmup",
-        )
+    warmup_counts = run_screen_condition_warmups(
+        root, screen_root, levels=levels, warmup_frames=warmup_frames
+    )
     records: list[dict[str, Any]] = []
     out_json = screen_root / "screening_results.json"
     for pair_idx in range(1, pairs + 1):
@@ -262,7 +324,15 @@ def run_screen_experiment(
             item.to_dict() for item in check_exact_pixel_identity(base_dir, cand_dir, key_indices)
         ]
     out_json.write_text(
-        json.dumps({"runs": records, "pixel_parity": parity}, indent=2), encoding="utf-8"
+        json.dumps(
+            {
+                "warmup_runs_by_condition": warmup_counts,
+                "runs": records,
+                "pixel_parity": parity,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
     print(f"Screening saved to {out_json}", flush=True)
 
@@ -275,6 +345,12 @@ def run_batch_diagnostic(
     batch_root = root / f"batch_diag_png{png_compression}"
     batch_root.mkdir(exist_ok=True)
     total_frames = warmup_frames + window_frames
+    warmup_counts = run_batch_condition_warmups(
+        root,
+        batch_root,
+        png_compression=png_compression,
+        warmup_frames=warmup_frames,
+    )
     records: list[dict[str, Any]] = []
     out_json = batch_root / "batch_results.json"
     for pair_idx in range(1, pairs + 1):
@@ -296,6 +372,25 @@ def run_batch_diagnostic(
     single_dir = Path(next(r["png_dir"] for r in records if not r["batch_mode"]))
     batch_dir = Path(next(r["png_dir"] for r in records if r["batch_mode"]))
     key_indices = sorted({1, warmup_frames + 1, total_frames // 2, total_frames})
+    visual_checks = _compare_batch_keyframes(single_dir, batch_dir, key_indices)
+    out_json.write_text(
+        json.dumps(
+            {
+                "png_compression": png_compression,
+                "warmup_runs_by_condition": warmup_counts,
+                "runs": records,
+                "visual_parity": visual_checks,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    print(f"Batch diagnostic saved to {out_json}", flush=True)
+
+
+def _compare_batch_keyframes(
+    single_dir: Path, batch_dir: Path, key_indices: list[int]
+) -> list[dict[str, Any]]:
     visual_checks: list[dict[str, Any]] = []
     for idx in key_indices:
         rep = compare_frame_pngs(
@@ -310,15 +405,4 @@ def run_batch_diagnostic(
                 "outlier_pixel_ratio": round(rep.full_frame.outlier_pixel_ratio, 6),
             }
         )
-    out_json.write_text(
-        json.dumps(
-            {
-                "png_compression": png_compression,
-                "runs": records,
-                "visual_parity": visual_checks,
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    print(f"Batch diagnostic saved to {out_json}", flush=True)
+    return visual_checks

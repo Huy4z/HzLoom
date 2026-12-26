@@ -43,8 +43,10 @@ def verify_preserved_edits(
     expected: dict[str, Any],
     actual_project: dict[str, Any],
     actual_notes: str,
+    *,
+    actual_notes_version: int | None = None,
 ) -> None:
-    """Fail closed when any user edit or saved notes changed after rollback."""
+    """Fail closed when any user edit, notes, or tracked version changed after rollback."""
     mismatches = [
         {
             "path": item["path"],
@@ -59,6 +61,19 @@ def verify_preserved_edits(
     if actual_notes != expected["notes"]:
         raise ReleaseAcceptanceError(
             f"rollback notes not preserved: expected {expected['notes']!r}, got {actual_notes!r}"
+        )
+    if (
+        "edit_version" in expected
+        and actual_project.get("edit_version") != expected["edit_version"]
+    ):
+        raise ReleaseAcceptanceError(
+            "rollback edit_version not preserved: "
+            f"expected {expected['edit_version']!r}, got {actual_project.get('edit_version')!r}"
+        )
+    if "notes_version" in expected and actual_notes_version != expected["notes_version"]:
+        raise ReleaseAcceptanceError(
+            "rollback notes_version not preserved: "
+            f"expected {expected['notes_version']!r}, got {actual_notes_version!r}"
         )
 
 
@@ -90,7 +105,11 @@ def _patch_rollback_edits(
         200,
         f"rollback PATCH {project_id}",
     )
-    snapshot = {"project": after, "notes": before["notes"]["content"]}
+    snapshot = {
+        "project": after,
+        "notes": before["notes"]["content"],
+        "notes_version": before["notes"]["notes_version"],
+    }
     if notes_text is not None:
         saved = expect_json(
             request_json(
@@ -105,6 +124,7 @@ def _patch_rollback_edits(
             f"rollback PUT notes {project_id}",
         )
         snapshot["notes"] = saved["content"]
+        snapshot["notes_version"] = saved["notes_version"]
     return snapshot
 
 
@@ -114,6 +134,15 @@ def _edited_components(project: dict[str, Any]) -> dict[str, Any]:
     visual["spectrum"]["primary_color"] = "#22DDAA"
     visual["text_overlay"]["title"] = "Rollback Keep Title"
     return visual
+
+
+def _expected_entry(snapshot: dict[str, Any], paths: list[str]) -> dict[str, Any]:
+    return {
+        "edits": collect_edit_values(snapshot["project"], paths),
+        "notes": snapshot["notes"],
+        "edit_version": snapshot["project"]["edit_version"],
+        "notes_version": snapshot["notes_version"],
+    }
 
 
 def apply_user_edits(base_url: str, project_ids: list[str]) -> dict[str, Any]:
@@ -148,27 +177,16 @@ def apply_user_edits(base_url: str, project_ids: list[str]) -> dict[str, Any]:
         "visual_components.spectrum.primary_color",
         "visual_components.text_overlay.title",
     ]
+    expected = {
+        "legacy-analyzed": _expected_entry(analyzed, analyzed_paths),
+        "legacy-draft-minimal": _expected_entry(draft, ["name"]),
+        "legacy-archived": _expected_entry(archived, ["name", "archived"]),
+    }
     return {
         "project_ids_checked": project_ids,
-        "expected": {
-            "legacy-analyzed": {
-                "edits": collect_edit_values(analyzed["project"], analyzed_paths),
-                "notes": analyzed["notes"],
-            },
-            "legacy-draft-minimal": {
-                "edits": collect_edit_values(draft["project"], ["name"]),
-                "notes": draft["notes"],
-            },
-            "legacy-archived": {
-                "edits": collect_edit_values(archived["project"], ["name", "archived"]),
-                "notes": archived["notes"],
-            },
-        },
-        "versions": {
-            "legacy-analyzed": analyzed["project"]["edit_version"],
-            "legacy-draft-minimal": draft["project"]["edit_version"],
-            "legacy-archived": archived["project"]["edit_version"],
-        },
+        "expected": expected,
+        "versions": {pid: entry["edit_version"] for pid, entry in expected.items()},
+        "notes_versions": {pid: entry["notes_version"] for pid, entry in expected.items()},
     }
 
 
@@ -222,11 +240,18 @@ def _read_old_release_and_verify(base_url: str, expected: dict[str, Any]) -> dic
     verified: dict[str, Any] = {}
     for project_id, entry in expected.items():
         snapshot = _get_snapshot(base_url, project_id)
-        notes_content = str(snapshot["notes"]["content"])
-        verify_preserved_edits(entry, snapshot["project"], notes_content)
+        notes_payload = snapshot["notes"]
+        notes_content = str(notes_payload["content"])
+        verify_preserved_edits(
+            entry,
+            snapshot["project"],
+            notes_content,
+            actual_notes_version=notes_payload.get("notes_version"),
+        )
         verified[project_id] = {
             "name": snapshot["project"].get("name"),
             "edit_version": snapshot["project"].get("edit_version"),
+            "notes_version": notes_payload.get("notes_version"),
             "notes_sha256": hashlib.sha256(notes_content.encode()).hexdigest(),
         }
     audio = request_json("GET", f"{base_url}/api/projects/legacy-analyzed/files/audio")
@@ -253,33 +278,86 @@ def _read_old_release_and_verify(base_url: str, expected: dict[str, Any]) -> dic
     }
 
 
-def _old_release_save_preserves_edits(base_url: str, expected: dict[str, Any]) -> dict[str, Any]:
+def _old_release_patch_name(
+    base_url: str, expected: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], int]:
+    before = _get_snapshot(base_url, "legacy-analyzed")
+    edit_before = before["project"]["edit_version"]
+    notes_before = before["notes"]["notes_version"]
     saved = expect_json(
         request_json(
             "PATCH",
             f"{base_url}/api/projects/legacy-analyzed",
-            payload={"name": "Rollback Previous Save"},
+            payload={
+                "name": "Rollback Previous Save",
+                "expected_edit_version": edit_before,
+            },
         ),
         200,
         "old release save",
     )
-    updated_expected = copy.deepcopy(expected)
-    for item in updated_expected["legacy-analyzed"]["edits"]:
+    if saved.get("edit_version") != edit_before + 1:
+        raise ReleaseAcceptanceError(
+            f"Old release did not bump edit_version: before={edit_before}, saved={saved}"
+        )
+    updated = copy.deepcopy(expected)
+    entry = updated["legacy-analyzed"]
+    for item in entry["edits"]:
         if item["path"] == "name":
             item["value"] = "Rollback Previous Save"
-    snapshot = _get_snapshot(base_url, "legacy-analyzed")
-    notes_content = str(snapshot["notes"]["content"])
-    verify_preserved_edits(updated_expected["legacy-analyzed"], snapshot["project"], notes_content)
+    entry["edit_version"] = edit_before + 1
+    entry["notes_version"] = notes_before
+    after_patch = _get_snapshot(base_url, "legacy-analyzed")
+    verify_preserved_edits(
+        entry,
+        after_patch["project"],
+        str(after_patch["notes"]["content"]),
+        actual_notes_version=after_patch["notes"].get("notes_version"),
+    )
+    return updated, saved, edit_before
+
+
+def _old_release_save_preserves_edits(base_url: str, expected: dict[str, Any]) -> dict[str, Any]:
+    updated, saved, edit_before = _old_release_patch_name(base_url, expected)
+    entry = updated["legacy-analyzed"]
+    notes_before = int(entry["notes_version"])
+    new_notes = str(entry["notes"]) + "\nOld release notes save after rollback.\n"
+    saved_notes = expect_json(
+        request_json(
+            "PUT",
+            f"{base_url}/api/projects/legacy-analyzed/notes",
+            payload={"content": new_notes, "expected_notes_version": notes_before},
+        ),
+        200,
+        "old release notes save",
+    )
+    if saved_notes.get("notes_version") != notes_before + 1:
+        raise ReleaseAcceptanceError(
+            f"Old release did not bump notes_version: before={notes_before}, saved={saved_notes}"
+        )
+    entry["notes"] = new_notes
+    entry["notes_version"] = notes_before + 1
+    final = _get_snapshot(base_url, "legacy-analyzed")
+    verify_preserved_edits(
+        entry,
+        final["project"],
+        str(final["notes"]["content"]),
+        actual_notes_version=final["notes"].get("notes_version"),
+    )
     return {
         "old_saved_name": saved.get("name"),
+        "edit_version_before": edit_before,
+        "edit_version_after": saved.get("edit_version"),
+        "notes_version_before": notes_before,
+        "notes_version_after": saved_notes.get("notes_version"),
         "preserved_after_old_save": True,
-        "notes_sha256": hashlib.sha256(notes_content.encode()).hexdigest(),
+        "notes_sha256": hashlib.sha256(new_notes.encode()).hexdigest(),
     }
 
 
 def _prepare_rollback_state(ws: ReleaseWorkspace) -> dict[str, Any]:
     root = ws.data_dir / "rollback"
-    ensure_clean_directory(root, ws.artifacts_dir)
+    ensure_clean_directory(root, ws.artifacts_dir, repo_root=ws.repo_root)
     projects_dir = root / "projects"
     config_dir = root / "config"
     copied = copy_legacy_fixtures(ws.legacy_fixtures_source, projects_dir)

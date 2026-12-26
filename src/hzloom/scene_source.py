@@ -12,6 +12,7 @@ from hzloom.escape_hatch_service import (
     ESCAPE_HATCH_HUD_RELPATH,
     SCENE_BLEND_RELPATH,
     EscapeHatchService,
+    scene_blend_relpath_for_project,
 )
 from hzloom.media_assets import MediaValidationError
 from hzloom.project_models import SongProject
@@ -28,6 +29,13 @@ _PINNED_LABELS: dict[str, str] = {
     "custom_scene_blend": "手改 Blender 场景（scene.blend）",
     "bound_hud_assets": "手改场景附属资源（escape_hatch/hud）",
 }
+_REQUIRED_BOUND_HUD_FILES = (
+    "hud_backplate.png",
+    "hud_foreground.png",
+    "cover_resolved.png",
+    "background_resolved.png",
+)
+_LEGACY_BOUND_HUD_RELPATH = "legacy-art"
 
 
 class PinnedInputChangedError(RuntimeError):
@@ -43,6 +51,7 @@ class ResolvedSceneBinding:
     template_id: str
     components: VisualComponents
     bound_assets_dir: Path | None = None
+    custom_scene_relpath: str | None = None
 
     @property
     def use_custom_scene(self) -> bool:
@@ -65,11 +74,19 @@ def sha256_file_or_none(path: Path | None) -> str:
 
 def hash_directory_contents(directory: Path | None) -> str:
     """Compute deterministic SHA-256 over all files inside directory, or 'none' if absent."""
-    if directory is None or not directory.is_dir():
+    if directory is None or directory.is_symlink() or not directory.is_dir():
         return "none"
+    resolved_dir = directory.resolve()
     entries: list[tuple[str, str]] = []
     try:
         for child in sorted(directory.rglob("*")):
+            if child.is_symlink():
+                continue
+            try:
+                if not child.resolve().is_relative_to(resolved_dir):
+                    continue
+            except OSError:
+                continue
             if child.is_file():
                 rel = child.relative_to(directory).as_posix()
                 entries.append((rel, sha256_file_or_none(child)))
@@ -118,18 +135,17 @@ def resolve_project_scene_binding(
         use_custom_scene=use_custom_scene,
     )
     project, blend_path = EscapeHatchService(store).sync_custom_edit_state(project_id)
-    use_custom = requested == "custom_scene" or (
-        requested is None
-        and project.escape_hatch.is_custom_edited
-        and project.escape_hatch.use_custom_scene_for_render
-        and blend_path is not None
-        and blend_path.is_file()
-    )
+    eh = project.escape_hatch
+    preferred = eh.is_custom_edited and eh.use_custom_scene_for_render
+    use_custom = requested == "custom_scene" or (requested is None and preferred)
+    relpath = scene_blend_relpath_for_project(project)
     if use_custom:
         if blend_path is None or not blend_path.is_file():
-            raise MediaValidationError(missing_scene_msg)
-        eh = project.escape_hatch
-        hud_dir = store.resolve_asset_path(project_id, ESCAPE_HATCH_HUD_RELPATH)
+            raise MediaValidationError(
+                f"{missing_scene_msg}（请重新导出 scene.blend，"
+                '或显式使用 scene_source="workbench"）'
+            )
+        hud_dir = _resolve_bound_hud_dir(store, project_id, required=eh.exported_sha256 is not None)
         return project, ResolvedSceneBinding(
             scene_source="custom_scene",
             custom_scene_blend=blend_path,
@@ -139,7 +155,8 @@ def resolve_project_scene_binding(
                 if eh.bound_visual_components is not None
                 else project.visual_components.model_copy(deep=True)
             ),
-            bound_assets_dir=hud_dir if hud_dir.is_dir() else None,
+            bound_assets_dir=hud_dir,
+            custom_scene_relpath=relpath,
         )
     return project, ResolvedSceneBinding(
         scene_source="workbench",
@@ -147,12 +164,67 @@ def resolve_project_scene_binding(
         template_id=project.template_id,
         components=project.visual_components.model_copy(deep=True),
         bound_assets_dir=None,
+        custom_scene_relpath=None,
     )
 
 
+def _has_timecode_asset(hud_dir: Path) -> bool:
+    for entry in hud_dir.iterdir():
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        if entry.name == "timecode_blank.png" or (
+            entry.name.startswith("timecode_") and entry.name.endswith(".png")
+        ):
+            return True
+    return False
+
+
+def _missing_bound_hud_assets(hud_dir: Path) -> list[str]:
+    missing = [
+        name
+        for name in _REQUIRED_BOUND_HUD_FILES
+        if (hud_dir / name).is_symlink() or not (hud_dir / name).is_file()
+    ]
+    if not _has_timecode_asset(hud_dir):
+        missing.append("timecode_*.png")
+    return missing
+
+
+def _bound_hud_candidates(store: ProjectStore, project_id: str) -> list[Path]:
+    candidates: list[Path] = []
+    for relpath in (ESCAPE_HATCH_HUD_RELPATH, _LEGACY_BOUND_HUD_RELPATH):
+        candidate = store.resolve_asset_path(project_id, relpath)
+        if candidate.is_dir() and not candidate.is_symlink():
+            candidates.append(candidate)
+    return candidates
+
+
+def _resolve_bound_hud_dir(store: ProjectStore, project_id: str, *, required: bool) -> Path | None:
+    candidates = _bound_hud_candidates(store, project_id)
+    for candidate in candidates:
+        if not _missing_bound_hud_assets(candidate):
+            return candidate
+    if not candidates:
+        if not required:
+            return None
+        raise MediaValidationError(
+            "手改场景缺少绑定的附属资源目录 escape_hatch/hud；"
+            '请重新导出或装配 scene.blend 补齐资源，或显式改用 scene_source="workbench"。'
+        )
+    missing = _missing_bound_hud_assets(candidates[0])
+    if missing:
+        raise MediaValidationError(
+            f"手改场景缺少绑定的附属资源（escape_hatch/hud：{', '.join(missing)}）；"
+            '请重新导出或装配 scene.blend 补齐资源，或显式改用 scene_source="workbench"。'
+        )
+    return candidates[0]
+
+
 def custom_scene_relpath_for_binding(binding: ResolvedSceneBinding) -> str | None:
-    """Return SCENE_BLEND_RELPATH when binding targets custom_scene, else None."""
-    return SCENE_BLEND_RELPATH if binding.use_custom_scene else None
+    """Return the tracked scene relpath when binding targets custom_scene, else None."""
+    if not binding.use_custom_scene:
+        return None
+    return binding.custom_scene_relpath or SCENE_BLEND_RELPATH
 
 
 def collect_pinned_input_hashes(

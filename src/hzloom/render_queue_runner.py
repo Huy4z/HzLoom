@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import threading
 import time
@@ -329,14 +330,7 @@ def _run_encode_verify_publish(
                 "stage_message": "正在校验成片 MP4 容器、音画流与可解码性...",
             }
         )
-        verification = verifier.verify_mp4(
-            mp4_path=staged_mp4,
-            expected_width=tracker.state.width,
-            expected_height=tracker.state.height,
-            expected_fps=tracker.state.fps,
-            expected_duration_sec=plan.duration_sec,
-            cancel_event=plan.stop_event,
-        )
+        verification = _verify_staged_mp4(verifier, tracker, staged_mp4)
         _check_aborted(tracker, queue_cancel_event)
         if not tracker.gpu_queue.begin_commit(plan.job_id):
             raise ProcessCancelledError("Render cancelled before publishing MP4")
@@ -346,6 +340,26 @@ def _run_encode_verify_publish(
     except Exception:
         staged_mp4.unlink(missing_ok=True)
         raise
+
+
+def _verify_staged_mp4(
+    verifier: OutputVerifier, tracker: _ExecutionTracker, staged_mp4: Path
+) -> OutputVerificationResult:
+    kwargs: dict[str, object] = {
+        "mp4_path": staged_mp4,
+        "expected_width": tracker.state.width,
+        "expected_height": tracker.state.height,
+        "expected_fps": tracker.state.fps,
+        "expected_duration_sec": tracker.plan.duration_sec,
+        "cancel_event": tracker.plan.stop_event,
+    }
+    method = verifier.verify_mp4
+    params = inspect.signature(method).parameters
+    if "on_process_started" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    ):
+        kwargs["on_process_started"] = tracker.register_subprocess
+    return method(**kwargs)  # type: ignore[arg-type]
 
 
 def _runner_context(

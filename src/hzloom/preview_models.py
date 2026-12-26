@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol
@@ -127,6 +129,9 @@ class PreviewRunner(Protocol):
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None: ...
 
     def render_clip(
@@ -146,4 +151,7 @@ class PreviewRunner(Protocol):
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None: ...

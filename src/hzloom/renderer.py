@@ -169,6 +169,7 @@ def _build_base_job_payload(
         "progress_bar": progress_bar,
         "layout": pack.manifest.layout.model_dump(),
         "scene_contract": pack.manifest.scene_contract.model_dump(),
+        "has_foreground_overlay": bool(pack.resolved_vectors.get("foreground_overlay")),
         "start_sec": start_sec,
         "duration_sec": config.duration_sec,
         "save_scene_blend": str(save_scene_blend.resolve()) if save_scene_blend else None,
@@ -271,6 +272,7 @@ def _run_blender_job(
         env=env,
         cancel_event=cancel_event,
         stall_timeout_sec=stall_timeout_sec,
+        timeout_sec=timeout_sec,
         terminate_grace_sec=terminate_grace_sec,
         merge_stderr=True,
         on_output_line=_make_blender_progress_parser(on_progress),
@@ -352,6 +354,10 @@ def render_single_frame(
     rebuild_template: bool = False,
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> tuple[Path, GpuProbeResult]:
     """Render a single preview PNG via Blender 5.x RTX 4060 EEVEE."""
     pack = load_template_pack(config.template_id, templates_root=templates_root)
@@ -383,6 +389,10 @@ def render_single_frame(
         blender_path=blender_path,
         rebuild_template=rebuild_template,
         timeout_sec=120,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
     )
     verify_frame_not_blank(output_png, (config.width, config.height))
     return output_png, gpu_result

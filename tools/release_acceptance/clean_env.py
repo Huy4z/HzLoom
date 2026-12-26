@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import IO, Any
 
 from tools.release_acceptance.errors import ReleaseAcceptanceError
-from tools.release_acceptance.package_builder import validate_release_package
+from tools.release_acceptance.package_builder import (
+    resolve_package_path,
+    validate_release_package,
+)
 
 _SCRUBBED_ENV = (
     "PYTHONPATH",
@@ -36,6 +39,11 @@ _SCRUBBED_ENV = (
     "HZLOOM_CHECK_ROOT",
     "HZLOOM_CHECK_TREE",
 )
+
+_PROTECTED_REPO_DIRS = frozenset(
+    {".git", ".github", "src", "tests", "tools", "web", "templates", "docs", "scripts"}
+)
+_ARTIFACTS_SUBDIR = ".scratch"
 
 
 def sanitized_env(
@@ -73,12 +81,61 @@ def find_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def ensure_clean_directory(path: Path, allowed_root: Path) -> None:
+def is_protected_repo_path(path: Path, repo_root: Path) -> bool:
+    """Return True when path is the repo root, an ancestor, or a source directory."""
+    resolved = Path(path).resolve()
+    repo = Path(repo_root).resolve()
+    if resolved == repo or repo.is_relative_to(resolved):
+        return True
+    if not resolved.is_relative_to(repo):
+        return False
+    relative = resolved.relative_to(repo)
+    return bool(relative.parts) and relative.parts[0] in _PROTECTED_REPO_DIRS
+
+
+def is_broad_system_path(path: Path) -> bool:
+    """Reject filesystem root, its direct children, and home/ancestors of home."""
+    resolved = Path(path).resolve()
+    anchor = Path(resolved.anchor)
+    if resolved == anchor or resolved.parent == anchor:
+        return True
+    home = Path.home().resolve()
+    return resolved == home or home.is_relative_to(resolved)
+
+
+def validate_artifacts_root(path: Path, repo_root: Path) -> Path:
+    """Fail closed unless path is a dedicated artifacts directory safe to manage."""
+    resolved = Path(path).resolve()
+    repo = Path(repo_root).resolve()
+    if is_protected_repo_path(resolved, repo):
+        raise ReleaseAcceptanceError(f"Refusing unsafe artifacts directory: {path}")
+    if is_broad_system_path(resolved):
+        raise ReleaseAcceptanceError(f"Refusing broad system path as artifacts directory: {path}")
+    if resolved.is_relative_to(repo):
+        relative = resolved.relative_to(repo)
+        if not relative.parts or relative.parts[0] != _ARTIFACTS_SUBDIR:
+            raise ReleaseAcceptanceError(
+                "Artifacts directory inside repository must live under "
+                f"{_ARTIFACTS_SUBDIR}/: {path}"
+            )
+    return resolved
+
+
+def ensure_clean_directory(
+    path: Path, allowed_root: Path, *, repo_root: Path | None = None
+) -> None:
     """Remove and recreate a known staging directory only when safely under allowed_root."""
+    raw = Path(path)
+    if raw.is_symlink():
+        raise ReleaseAcceptanceError(f"Refusing to clean symlink directory: {path}")
     resolved_root = allowed_root.resolve()
-    resolved = path.resolve()
+    resolved = raw.resolve()
     if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
         raise ReleaseAcceptanceError(f"Refusing to clean directory outside root: {path}")
+    if repo_root is not None and is_protected_repo_path(resolved, repo_root):
+        raise ReleaseAcceptanceError(f"Refusing to clean protected repository path: {path}")
+    if resolved.exists() and not resolved.is_dir():
+        raise ReleaseAcceptanceError(f"Refusing to clean non-directory: {path}")
     if resolved.exists():
         shutil.rmtree(resolved)
     resolved.mkdir(parents=True, exist_ok=True)
@@ -202,7 +259,11 @@ def install_clean_package(
     """Validate a release package and install its wheel into a clean isolated venv."""
     manifest = validate_release_package(package_dir)
     root = Path(package_dir).resolve()
-    wheel_path = root / manifest["wheel"]["relpath"]
+    wheel_path = resolve_package_path(root, manifest["wheel"]["relpath"])
+    if not wheel_path.is_file():
+        raise ReleaseAcceptanceError(
+            f"Release package wheel missing after validation: {wheel_path}"
+        )
     target = Path(venv_dir) if venv_dir is not None else Path(artifacts_root) / "clean-env" / label
     venv = create_clean_venv(
         wheel_path,

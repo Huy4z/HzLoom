@@ -10,6 +10,12 @@ Therefore production defaults remain `png_compression = 15` and `single_frame_wr
 across every path (`workbench_1080p60`, `workbench_4k`, `custom_scene`, `workbench_other`).
 Any future change to a path default—including 4K or custom scenes—requires its own
 warmup + 3-run paired benchmark evidence passing every #32 adoption gate.
+
+Public HTTP render requests without a verified rule always run with the legacy default; an
+explicit non-default `png_compression` on an `unverified` or `rejected_no_go` path is
+downgraded fail-closed (never reported as `speedup_enabled=True`). Only a policy explicitly
+constructed with `allow_benchmark_overrides=True` for the isolated benchmark harness may opt
+into non-default explicit compression on unverified paths; the public app never enables it.
 """
 
 from __future__ import annotations
@@ -31,7 +37,9 @@ RenderSpeedupPathId = Literal[
 ]
 RenderExecutionMode = Literal["single_frame_write_still", "batch_animation"]
 PathPolicyStatus = Literal["verified_enabled", "rejected_no_go", "unverified"]
-ResolutionSource = Literal["explicit_request", "verified_policy", "legacy_default"]
+ResolutionSource = Literal[
+    "explicit_request", "verified_policy", "legacy_default", "policy_blocked"
+]
 
 LEGACY_PNG_COMPRESSION: int = DEFAULT_PNG_COMPRESSION
 LEGACY_EXECUTION_MODE: RenderExecutionMode = "single_frame_write_still"
@@ -181,10 +189,57 @@ class RenderSpeedupPolicy:
     """Per-path render-speedup policy ensuring unverified paths always retain legacy defaults."""
 
     rules: Mapping[RenderSpeedupPathId, RenderSpeedupPathRule] = field(default_factory=dict)
+    allow_benchmark_overrides: bool = False
+
+    def __post_init__(self) -> None:
+        for key, rule in self.rules.items():
+            if key != rule.path_id:
+                raise ValueError(
+                    f"RenderSpeedupPolicy rule key {key!r} does not match rule path_id "
+                    f"{rule.path_id!r}"
+                )
 
     def rule_for(self, path_id: RenderSpeedupPathId) -> RenderSpeedupPathRule:
         rule = self.rules.get(path_id)
-        return rule if rule is not None else _unverified_fallback_rule(path_id)
+        if rule is None:
+            return _unverified_fallback_rule(path_id)
+        if rule.path_id != path_id:
+            raise ValueError(
+                f"RenderSpeedupPolicy rule for {path_id!r} has mismatched path_id {rule.path_id!r}"
+            )
+        return rule
+
+    def _resolve_explicit(
+        self, path_id: RenderSpeedupPathId, rule: RenderSpeedupPathRule, level: int
+    ) -> ResolvedRenderSpeedup:
+        if level != LEGACY_PNG_COMPRESSION and (
+            rule.status != "verified_enabled" and not self.allow_benchmark_overrides
+        ):
+            return ResolvedRenderSpeedup(
+                path_id=path_id,
+                png_compression=LEGACY_PNG_COMPRESSION,
+                execution_mode=LEGACY_EXECUTION_MODE,
+                speedup_enabled=False,
+                source="policy_blocked",
+                policy_status=rule.status,
+                rationale=(
+                    f"显式请求 png_compression={level} 被路径策略拒绝："
+                    f"路径 {path_id} 状态为 {rule.status}，已回退旧默认值 "
+                    f"png_compression={LEGACY_PNG_COMPRESSION}"
+                ),
+                report_path=rule.report_path,
+            )
+        override_note = "（基准测试显式覆盖）" if rule.status != "verified_enabled" else ""
+        return ResolvedRenderSpeedup(
+            path_id=path_id,
+            png_compression=level,
+            execution_mode=LEGACY_EXECUTION_MODE,
+            speedup_enabled=level != LEGACY_PNG_COMPRESSION,
+            source="explicit_request",
+            policy_status=rule.status,
+            rationale=f"调用方显式指定 png_compression={level}{override_note}",
+            report_path=rule.report_path,
+        )
 
     def resolve(
         self,
@@ -207,17 +262,13 @@ class RenderSpeedupPolicy:
         rule = self.rule_for(path_id)
         if explicit_png_compression is not None:
             level = _validate_png_compression(explicit_png_compression)
-            return ResolvedRenderSpeedup(
-                path_id=path_id,
-                png_compression=level,
-                execution_mode=LEGACY_EXECUTION_MODE,
-                speedup_enabled=level != LEGACY_PNG_COMPRESSION,
-                source="explicit_request",
-                policy_status=rule.status,
-                rationale=f"调用方显式指定 png_compression={level}",
-                report_path=rule.report_path,
-            )
+            return self._resolve_explicit(path_id, rule, level)
         if rule.status == "verified_enabled":
+            if rule.path_id != path_id:
+                raise ValueError(
+                    f"Resolved rule path_id {rule.path_id!r} does not match classified "
+                    f"path {path_id!r}"
+                )
             return ResolvedRenderSpeedup(
                 path_id=path_id,
                 png_compression=rule.png_compression,

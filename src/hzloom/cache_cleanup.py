@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from hzloom.asset_leases import normalize_relpath
 from hzloom.media_assets import MediaValidationError
-from hzloom.project_errors import ProjectInUseError
+from hzloom.project_errors import InvalidProjectPathError, ProjectNotFoundError
 from hzloom.project_models import PublishedPreviewRecord, SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
 from hzloom.render_artifacts import is_valid_png_frame
@@ -83,15 +83,45 @@ def _safe_file_size(path: Path) -> int:
         return 0
 
 
+def _safe_preview_relpath(
+    store: ProjectStore, project_id: str, record: PublishedPreviewRecord
+) -> str | None:
+    """Validate a persisted preview record targets a direct regular file under previews/."""
+    try:
+        norm = normalize_relpath(record.relpath)
+    except InvalidProjectPathError:
+        return None
+    if not norm.startswith("previews/") or norm != f"previews/{record.filename}":
+        return None
+    try:
+        previews_dir = store.resolve_asset_path(project_id, "previews")
+        target = store.resolve_asset_path(project_id, norm)
+    except (InvalidProjectPathError, ProjectNotFoundError):
+        return None
+    if target.parent != previews_dir or target.is_symlink():
+        return None
+    return norm
+
+
 def _iter_render_frame_dirs(store: ProjectStore, project_id: str) -> list[Path]:
-    render_root = store.resolve_asset_path(project_id, "render")
-    if not render_root.is_dir():
+    try:
+        render_root = store.resolve_asset_path(project_id, "render")
+    except (InvalidProjectPathError, ProjectNotFoundError):
         return []
-    return sorted(
-        child
-        for child in render_root.iterdir()
-        if child.is_dir() and child.name.startswith("frames_")
-    )
+    if render_root.is_symlink() or not render_root.is_dir():
+        return []
+    resolved_render = render_root.resolve()
+    frame_dirs: list[Path] = []
+    for child in sorted(render_root.iterdir()):
+        if child.is_symlink() or not child.is_dir() or not child.name.startswith("frames_"):
+            continue
+        try:
+            if child.resolve().parent != resolved_render:
+                continue
+        except OSError:
+            continue
+        frame_dirs.append(child)
+    return frame_dirs
 
 
 def _scan_resumable_frames(store: ProjectStore, project_id: str) -> tuple[int, int]:
@@ -99,6 +129,13 @@ def _scan_resumable_frames(store: ProjectStore, project_id: str) -> tuple[int, i
     total_bytes = 0
     for frame_dir in _iter_render_frame_dirs(store, project_id):
         for frame_path in frame_dir.glob("frame_*.png"):
+            if frame_path.is_symlink():
+                continue
+            try:
+                if frame_path.resolve().parent != frame_dir.resolve():
+                    continue
+            except OSError:
+                continue
             if is_valid_png_frame(frame_path):
                 count += 1
                 total_bytes += _safe_file_size(frame_path)
@@ -119,6 +156,7 @@ def cleanup_expired_previews(
     cutoff = now - timedelta(days=retention_days)
     removed: list[str] = []
     freed_bytes = 0
+    protected_relpaths = {f"previews/{name}" for name in protected}
 
     for record in project.published_previews:
         if record.filename in protected:
@@ -127,7 +165,9 @@ def cleanup_expired_previews(
             record, cutoff=cutoff, include_unexpired=include_unexpired_unused
         ):
             continue
-        norm_rel = normalize_relpath(record.relpath)
+        norm_rel = _safe_preview_relpath(store, project_id, record)
+        if norm_rel is None or norm_rel in protected_relpaths:
+            continue
         if store.is_file_leased(project_id, norm_rel):
             continue
         path = store.resolve_asset_path(project_id, norm_rel)
@@ -156,7 +196,7 @@ def cleanup_expired_previews(
 
 
 def _unlink_frame_entry(entry: Path) -> tuple[int, int]:
-    if not entry.is_file():
+    if entry.is_symlink() or not entry.is_file():
         return 0, 0
     is_frame = entry.name.startswith("frame_") and entry.suffix.lower() == ".png"
     is_meta = (
@@ -179,6 +219,13 @@ def _clear_resumable_frame_dirs(store: ProjectStore, project_id: str) -> tuple[i
     freed_bytes = 0
     for frame_dir in _iter_render_frame_dirs(store, project_id):
         for entry in list(frame_dir.iterdir()):
+            if entry.is_symlink():
+                continue
+            try:
+                if entry.resolve().parent != frame_dir.resolve():
+                    continue
+            except OSError:
+                continue
             f_count, f_bytes = _unlink_frame_entry(entry)
             removed_frames += f_count
             freed_bytes += f_bytes
@@ -187,7 +234,7 @@ def _clear_resumable_frame_dirs(store: ProjectStore, project_id: str) -> tuple[i
                 frame_dir.rmdir()
         except OSError:
             pass
-    if removed_frames > 0:
+    if removed_frames > 0 or freed_bytes > 0:
         store.update(
             project_id,
             lambda latest: (
@@ -196,7 +243,20 @@ def _clear_resumable_frame_dirs(store: ProjectStore, project_id: str) -> tuple[i
                 else latest.model_copy(
                     update={
                         "render_state": latest.render_state.model_copy(
-                            update={"completed_frames": 0, "skipped_frames": 0, "resumed": False}
+                            update={
+                                "completed_frames": 0,
+                                "skipped_frames": 0,
+                                "resumed": False,
+                                "recovery_status": "none",
+                                "can_resume": False,
+                                "can_encode_only": False,
+                                "valid_frames": 0,
+                                "missing_frames": 0,
+                                "invalid_frames": 0,
+                                "resume_reason": None,
+                                "frames_dir_relpath": None,
+                                "recoverable_jobs": [],
+                            }
                         )
                     }
                 )
@@ -227,7 +287,10 @@ class CacheCleanupService:
         expired_count = 0
         preview_bytes = 0
         for rec in project.published_previews:
-            path = self._store.resolve_asset_path(project_id, rec.relpath)
+            norm_rel = _safe_preview_relpath(self._store, project_id, rec)
+            if norm_rel is None:
+                continue
+            path = self._store.resolve_asset_path(project_id, norm_rel)
             preview_bytes += _safe_file_size(path)
             if rec.filename not in protected and _is_preview_expired(
                 rec, cutoff=cutoff, include_unexpired=False
@@ -256,11 +319,12 @@ class CacheCleanupService:
         self, project_id: str, req: ProjectCacheCleanupRequest | None = None
     ) -> ProjectCacheCleanupResponse:
         request = req or ProjectCacheCleanupRequest()
-        blockers = self._store.active_project_occupancies(project_id, exclude_kinds=("media_read",))
-        if blockers:
-            raise ProjectInUseError(project_id, blockers)
-        with self._store.acquire_project_occupancy(
-            project_id, kind="cache_cleanup", holder="缓存清理"
+        with self._store.acquire_guarded_project_occupancy(
+            project_id,
+            kind="cache_cleanup",
+            holder="缓存清理",
+            blocking_kinds=None,
+            include_blocking_leases=True,
         ):
             return self._execute_cleanup(project_id, request)
 

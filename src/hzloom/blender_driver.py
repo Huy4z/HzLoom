@@ -1439,6 +1439,7 @@ def _validate_driver_scene_contract(scene: Any, job: dict[str, Any]) -> None:
         job["components"],
         object_types=object_types,
         compositor_node_names=node_names,
+        has_foreground_overlay=bool(job.get("has_foreground_overlay", False)),
     )
 
 

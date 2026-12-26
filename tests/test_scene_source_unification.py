@@ -19,6 +19,7 @@ from PIL import Image
 from hzloom.api import create_app
 from hzloom.project_store import FilesystemProjectStore
 from hzloom.render_manifest import load_render_manifest
+from hzloom.scene_source import resolve_project_scene_binding
 from hzloom.visual_components import VisualComponents
 
 _MINIMAL_PNG = (
@@ -58,9 +59,33 @@ class _RecordingEscapeRunner:
         del project_id, audio_path, audio_features_path, cover_path, background_path
         del preview_time_sec
         hud_dir.mkdir(parents=True, exist_ok=True)
-        (hud_dir / "hud_backplate.png").write_bytes(_MINIMAL_PNG)
+        for name in (
+            "hud_backplate.png",
+            "hud_foreground.png",
+            "cover_resolved.png",
+            "background_resolved.png",
+            "timecode_0000.png",
+        ):
+            (hud_dir / name).write_bytes(_MINIMAL_PNG)
         output_blend.parent.mkdir(parents=True, exist_ok=True)
         output_blend.write_bytes(f"EXPORTED:{template_id}:{components.spectrum.style}".encode())
+
+
+def _seed_legacy_hud(project_dir: Path) -> None:
+    hud_dir = project_dir / "escape_hatch" / "hud"
+    hud_dir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "hud_backplate.png",
+        "hud_foreground.png",
+        "cover_resolved.png",
+        "background_resolved.png",
+        "timecode_0000.png",
+    ):
+        (hud_dir / name).write_bytes(
+            (project_dir / "legacy-art" / name).read_bytes()
+            if (project_dir / "legacy-art" / name).is_file()
+            else _MINIMAL_PNG
+        )
 
 
 class _RecordingPreviewRunner:
@@ -304,7 +329,9 @@ def test_custom_scene_cache_and_manifest_ignore_later_workbench_edits(tmp_path: 
 
 def test_scene_source_validation_and_legacy_manual_fixture_binding(tmp_path: Path) -> None:
     root = tmp_path / "projects"
-    shutil.copytree(_LEGACY_MANUAL, root / "legacy-manual-scene")
+    legacy_dir = root / "legacy-manual-scene"
+    shutil.copytree(_LEGACY_MANUAL, legacy_dir)
+    _seed_legacy_hud(legacy_dir)
     p_runner = _RecordingPreviewRunner()
     client = TestClient(create_app(store=FilesystemProjectStore(root), preview_runner=p_runner))
 
@@ -345,6 +372,18 @@ def test_scene_source_validation_and_legacy_manual_fixture_binding(tmp_path: Pat
     )
     missing = client.post(f"/api/projects/{pid}/render", json={"scene_source": "custom_scene"})
     assert missing.status_code == 400
+
+
+def test_scene_source_accepts_complete_legacy_art_hud_without_hud_copy(tmp_path: Path) -> None:
+    root = tmp_path / "projects"
+    legacy_dir = root / "legacy-manual-scene"
+    shutil.copytree(_LEGACY_MANUAL, legacy_dir)
+    store = FilesystemProjectStore(root)
+    _, binding = resolve_project_scene_binding(
+        store, "legacy-manual-scene", scene_source="custom_scene"
+    )
+    assert binding.use_custom_scene
+    assert binding.bound_assets_dir == store.resolve_asset_path("legacy-manual-scene", "legacy-art")
 
 
 def test_queued_full_render_fails_resubmit_if_custom_scene_changes_before_start(
@@ -449,8 +488,8 @@ def test_queued_custom_scene_fails_when_bound_hud_asset_disappears(tmp_path: Pat
     assert queued.status_code == 202
 
     # Remove required bound HUD asset while queued
-    hud_asset = store.resolve_asset_path(pid_b, "escape_hatch/hud/hud_backplate.png")
-    hud_asset.unlink()
+    hud_dir = store.resolve_asset_path(pid_b, "escape_hatch/hud")
+    shutil.rmtree(hud_dir)
     p_runner.release_first.set()
 
     final_b = _wait_render(client, pid_b)

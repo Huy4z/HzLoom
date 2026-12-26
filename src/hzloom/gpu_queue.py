@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
@@ -23,6 +24,7 @@ GpuTaskKind = Literal[
 GpuTaskStatus = Literal["queued", "running", "cancelling", "completed", "failed", "cancelled"]
 TerminalTaskStatuses = frozenset({"completed", "failed", "cancelled"})
 DEFAULT_SYNC_QUEUE_TIMEOUT_SEC = 30.0
+logger = logging.getLogger(__name__)
 
 
 class GpuQueueTimeoutError(TimeoutError):
@@ -274,7 +276,7 @@ class SharedGpuQueue:
                 self._cond.notify_all()
             snap = self._snapshot_locked(entry)
         if release_cb is not None:
-            release_cb()
+            self._invoke_release_safely(release_cb)
         return snap
 
     def begin_commit(self, task_id: str) -> bool:
@@ -331,7 +333,7 @@ class SharedGpuQueue:
                     self._cond.wait()
                 return self._snapshot_locked(entry)
         if release_cb is not None:
-            release_cb()
+            self._invoke_release_safely(release_cb)
         raise GpuQueueTimeoutError(task_id, queue_timeout_sec, task_kind=task_kind)
 
     def _pop_next_locked(self) -> _GpuTaskEntry | None:
@@ -364,7 +366,14 @@ class SharedGpuQueue:
             release_cb = self._claim_release_locked(entry)
             self._cond.notify_all()
         if release_cb is not None:
-            release_cb()
+            self._invoke_release_safely(release_cb)
+
+    @staticmethod
+    def _invoke_release_safely(callback: Callable[[], None]) -> None:
+        try:
+            callback()
+        except Exception:
+            logger.exception("GPU queue release callback failed")
 
     def _worker_loop(self) -> None:
         while True:
@@ -378,7 +387,10 @@ class SharedGpuQueue:
                 result = entry.run_fn(entry.cancel_event)
             except Exception as exc:
                 error = exc
-            self._complete_entry(entry, result, error)
+            try:
+                self._complete_entry(entry, result, error)
+            except Exception:
+                logger.exception("GPU queue failed to complete task %s", entry.task_id)
 
     def shutdown(self, *, wait: bool = False) -> None:
         """Stop accepting new tasks, cancel remaining queued tasks, and stop the worker."""
@@ -396,6 +408,6 @@ class SharedGpuQueue:
                     callbacks.append(cb)
             self._cond.notify_all()
         for cb in callbacks:
-            cb()
+            self._invoke_release_safely(cb)
         if wait and self._worker.is_alive():
             self._worker.join(timeout=5.0)

@@ -192,6 +192,20 @@ def _sample_mixed_tune_reply() -> str:
     )
 
 
+def _sample_visual_tune_reply() -> str:
+    return json.dumps(
+        {
+            "visual_components": {
+                "spectrum": {"style": "particles"},
+                "effects": {"bloom_intensity": 1.1},
+            },
+            "track": {"title": "AI Suggested Title"},
+            "explanation": "只调整视觉参数。",
+        },
+        ensure_ascii=False,
+    )
+
+
 def test_ai_tune_propose_returns_diffs_without_writing_or_leaking_secrets(tmp_path: Path) -> None:
     client, _store, gateway = _make_env(tmp_path, responses=[_sample_mixed_tune_reply()])
     pid = client.post("/api/projects", json={"name": "Night Run"}).json()["project_id"]
@@ -218,7 +232,7 @@ def test_ai_tune_propose_returns_diffs_without_writing_or_leaking_secrets(tmp_pa
     assert diffs["visual_components.spectrum.style"]["before"] == "waveform"
     assert diffs["visual_components.spectrum.style"]["after"] == "particles"
     assert diffs["visual_components.spectrum.style"]["sensitive"] is False
-    assert diffs["visual_components.spectrum.style"]["default_selected"] is True
+    assert diffs["visual_components.spectrum.style"]["default_selected"] is False
     assert diffs["template_id"]["sensitive"] is True
     assert diffs["template_id"]["default_selected"] is False
     assert diffs["track.title"]["sensitive"] is True
@@ -227,7 +241,9 @@ def test_ai_tune_propose_returns_diffs_without_writing_or_leaking_secrets(tmp_pa
 
 
 def test_ai_tune_apply_enforces_opt_in_and_records_field_changes(tmp_path: Path) -> None:
-    client, store, _gateway = _make_env(tmp_path, responses=[_sample_mixed_tune_reply()])
+    client, store, _gateway = _make_env(
+        tmp_path, responses=[_sample_mixed_tune_reply(), _sample_visual_tune_reply()]
+    )
     pid = client.post("/api/projects", json={"name": "Night Run"}).json()["project_id"]
     edited = client.patch(f"/api/projects/{pid}", json={"track": {"title": "我的手写标题"}}).json()
     base_ver = edited["edit_version"]
@@ -249,12 +265,15 @@ def test_ai_tune_apply_enforces_opt_in_and_records_field_changes(tmp_path: Path)
     assert unauth.json()["code"] == "ai_proposal_invalid"
     assert client.get(f"/api/projects/{pid}").json()["edit_version"] == base_ver
 
+    visual_prop = client.post(
+        f"/api/projects/{pid}/ai-tune/propose", json={"instruction": "换粒子"}
+    ).json()
     applied = client.post(
         f"/api/projects/{pid}/ai-tune/apply",
         json={
             "expected_edit_version": base_ver,
-            "instruction": prop["instruction"],
-            "patch": prop["patch"],
+            "instruction": visual_prop["instruction"],
+            "patch": visual_prop["patch"],
             "selected_fields": [
                 "visual_components.spectrum.style",
                 "visual_components.effects.bloom_intensity",

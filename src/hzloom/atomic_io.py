@@ -22,9 +22,10 @@ def _fsync_directory(directory: Path) -> None:
         os.close(dir_fd)
 
 
-def atomic_write_bytes(path: Path, content: bytes) -> None:
+def atomic_write_bytes(path: Path, content: bytes, *, create_parents: bool = True) -> None:
     """Write bytes to a sibling temp file, fsync, and atomically replace path."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if create_parents:
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -39,6 +40,6 @@ def atomic_write_bytes(path: Path, content: bytes) -> None:
         raise
 
 
-def atomic_write_text(path: Path, content: str) -> None:
+def atomic_write_text(path: Path, content: str, *, create_parents: bool = True) -> None:
     """Write UTF-8 text atomically via sibling temp file and os.replace."""
-    atomic_write_bytes(path, content.encode("utf-8"))
+    atomic_write_bytes(path, content.encode("utf-8"), create_parents=create_parents)

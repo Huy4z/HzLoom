@@ -6,6 +6,7 @@ import io
 import math
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from hzloom.api import create_app
 from hzloom.project_store import FilesystemProjectStore
+from hzloom.visual_components import VisualComponents
 
 
 def _synth_wav_bytes(duration_sec: float = 12.0, sr: int = 44100) -> bytes:
@@ -74,7 +76,7 @@ class _GatedPreviewRunner:
         *,
         project_id: str,
         template_id: str,
-        components: Any,
+        components: VisualComponents,
         audio_path: Path,
         audio_features_path: Path,
         cover_path: Path | None,
@@ -84,8 +86,12 @@ class _GatedPreviewRunner:
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del audio_path, audio_features_path, cover_path, background_path
+        del cancel_event, stall_timeout_sec, on_process_started
         self._enter(
             "frame",
             {
@@ -107,7 +113,7 @@ class _GatedPreviewRunner:
         *,
         project_id: str,
         template_id: str,
-        components: Any,
+        components: VisualComponents,
         audio_path: Path,
         audio_features_path: Path,
         cover_path: Path | None,
@@ -119,8 +125,12 @@ class _GatedPreviewRunner:
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del audio_path, audio_features_path, cover_path, background_path, width, height, fps
+        del cancel_event, stall_timeout_sec, on_process_started
         self._enter(
             "clip",
             {

@@ -11,9 +11,8 @@ from typing import Any
 from hzloom.asset_leases import ResolvedProjectInputs
 from hzloom.project_models import RenderPresetId, utc_now
 from hzloom.project_store_contract import ProjectStore
-from hzloom.render_artifacts import RENDER_PRESETS
+from hzloom.render_artifacts import RENDER_PRESETS, read_legacy_render_fingerprint
 from hzloom.render_manifest import (
-    FrameAuditResult,
     RenderEnvironmentSignature,
     RenderInputSignature,
     RenderJobManifest,
@@ -22,8 +21,11 @@ from hzloom.render_manifest import (
     compute_manifest_fingerprint,
     describe_input_mismatch,
     ensure_bound_audio_snapshot,
+    find_matching_render_manifest,
+    find_render_manifest_by_job_id,
     iter_project_render_manifests,
     purge_invalid_and_partial_frames,
+    resolve_manifest_compression_levels,
     resolve_verified_bound_audio,
     save_render_manifest,
 )
@@ -71,41 +73,13 @@ def _job_frames_relpath(preset: RenderPresetId, job_id: str) -> str:
     return f"render/frames_{preset}__{job_id}"
 
 
-def _find_matching_manifest(
-    store: ProjectStore,
-    project_id: str,
-    fingerprint: str,
-    expected_size: tuple[int, int],
-) -> tuple[Path, RenderJobManifest, FrameAuditResult] | None:
-    best: tuple[int, Path, RenderJobManifest, FrameAuditResult] | None = None
-    for frames_dir, manifest in iter_project_render_manifests(store, project_id):
-        if manifest.render_fingerprint != fingerprint:
-            continue
-        audit = audit_frame_sequence(
-            frames_dir, manifest.inputs.total_frames, expected_size=expected_size
-        )
-        if best is None or audit.valid_frames > best[0]:
-            best = (audit.valid_frames, frames_dir, manifest, audit)
-    if best is None:
-        return None
-    return best[1], best[2], best[3]
-
-
-def _find_manifest_by_job_id(
-    store: ProjectStore, project_id: str, source_job_id: str
-) -> tuple[Path, RenderJobManifest] | None:
-    for frames_dir, manifest in iter_project_render_manifests(store, project_id):
-        if manifest.job_id == source_job_id or source_job_id in manifest.previous_job_ids:
-            return frames_dir, manifest
-    return None
-
-
 def _try_adopt_unmanifested_legacy_dir(
     store: ProjectStore,
     project_id: str,
     preset: RenderPresetId,
     total_frames: int,
     expected_size: tuple[int, int],
+    legacy_fingerprint: str | None,
 ) -> tuple[str, Path] | None:
     legacy_relpath = f"render/frames_{preset}"
     legacy_dir = store.resolve_asset_path(project_id, legacy_relpath)
@@ -113,7 +87,8 @@ def _try_adopt_unmanifested_legacy_dir(
         return None
     if (legacy_dir / "render_manifest.json").is_file():
         return None
-    if (legacy_dir / ".render_fingerprint").is_file():
+    token = read_legacy_render_fingerprint(legacy_dir)
+    if token is None or legacy_fingerprint is None or token != legacy_fingerprint:
         return None
     audit = audit_frame_sequence(legacy_dir, total_frames, expected_size=expected_size)
     if audit.valid_frames == 0:
@@ -128,10 +103,13 @@ def _select_render_frames_dir(
     inputs: RenderInputSignature,
     fingerprint: str,
     resume: bool,
+    legacy_fingerprint: str | None,
 ) -> tuple[str, Path, list[str], bool]:
     expected_size = (inputs.width, inputs.height)
     matched = (
-        _find_matching_manifest(store, project_id, fingerprint, expected_size) if resume else None
+        find_matching_render_manifest(store, project_id, fingerprint, expected_size=expected_size)
+        if resume
+        else None
     )
     if matched is not None:
         frames_dir, old_manifest, _audit = matched
@@ -139,7 +117,12 @@ def _select_render_frames_dir(
         return old_manifest.frames_dir_relpath, frames_dir, prev, True
     adopted = (
         _try_adopt_unmanifested_legacy_dir(
-            store, project_id, inputs.preset, inputs.total_frames, expected_size
+            store,
+            project_id,
+            inputs.preset,
+            inputs.total_frames,
+            expected_size,
+            legacy_fingerprint,
         )
         if resume
         else None
@@ -160,16 +143,24 @@ def resolve_render_frames_plan(
     resume: bool,
     png_compression: int = 15,
     now_fn: Callable[[], datetime] = utc_now,
+    legacy_fingerprint: str | None = None,
 ) -> ResolvedFramePlan:
     """Resolve frames directory and write/update its pinned RenderJobManifest for a full render."""
     fingerprint = compute_manifest_fingerprint(inputs)
     now = now_fn()
     frames_relpath, frames_dir, previous_ids, reused = _select_render_frames_dir(
-        store, project_id, job_id, inputs, fingerprint, resume
+        store, project_id, job_id, inputs, fingerprint, resume, legacy_fingerprint
     )
     frames_dir.mkdir(parents=True, exist_ok=True)
     purge_invalid_and_partial_frames(
         frames_dir, inputs.total_frames, expected_size=(inputs.width, inputs.height)
+    )
+    compression_levels = resolve_manifest_compression_levels(
+        frames_dir,
+        reuse_existing=reused,
+        total_frames=inputs.total_frames,
+        expected_size=(inputs.width, inputs.height),
+        png_compression=png_compression,
     )
     bound_audio_name = ensure_bound_audio_snapshot(frames_dir, audio_path)
     manifest = RenderJobManifest(
@@ -179,7 +170,8 @@ def resolve_render_frames_plan(
         frames_dir_relpath=frames_relpath,
         render_fingerprint=fingerprint,
         inputs=inputs,
-        png_compression=png_compression,
+        png_compression=None,
+        png_compression_levels=compression_levels,
         bound_audio_filename=bound_audio_name,
         status="in_progress",
         created_at=now,
@@ -196,7 +188,7 @@ def resolve_render_frames_plan(
         frames_relpath=frames_relpath,
         frames_dir=frames_dir,
         render_fingerprint=fingerprint,
-        audio_path=audio_path,
+        audio_path=frames_dir / bound_audio_name,
         manifest=manifest,
         reused_existing=reused,
     )
@@ -320,7 +312,7 @@ def _resolve_explicit_source_job_encode(
     requested_fps: int | None,
     requested_use_custom_scene: bool | None = None,
 ) -> ResolvedFramePlan:
-    found = _find_manifest_by_job_id(store, project_id, source_job_id)
+    found = find_render_manifest_by_job_id(store, project_id, source_job_id)
     if found is None:
         raise RenderResumeError(
             f"找不到可验证的历史渲染任务 {source_job_id}，无法仅重编码",
@@ -407,6 +399,7 @@ def _resolve_unmatched_encode(
     inputs: RenderInputSignature,
     fingerprint: str,
     audio_path: Path,
+    legacy_fingerprint: str | None,
 ) -> ResolvedFramePlan:
     manifests = iter_project_render_manifests(store, project_id)
     if manifests:
@@ -431,13 +424,15 @@ def _resolve_unmatched_encode(
     _assert_complete_frames(
         legacy_dir, legacy_relpath, inputs.total_frames, (inputs.width, inputs.height)
     )
-    if (legacy_dir / ".render_fingerprint").is_file():
+    token = read_legacy_render_fingerprint(legacy_dir)
+    if token is None or legacy_fingerprint is None or token != legacy_fingerprint:
         raise RenderResumeError(
-            "旧版帧目录缺少输入清单且无法验证绑定音频，请重新渲染后再编码",
+            "旧版帧目录缺少输入清单且输入指纹缺失或不匹配，请重新渲染后再编码",
             status_code=409,
             code="encode_legacy_unverified",
             details={"frames_dir_relpath": legacy_relpath},
         )
+    bound_name = ensure_bound_audio_snapshot(legacy_dir, audio_path)
     return ResolvedFramePlan(
         preset=inputs.preset,
         width=inputs.width,
@@ -448,7 +443,7 @@ def _resolve_unmatched_encode(
         frames_relpath=legacy_relpath,
         frames_dir=legacy_dir,
         render_fingerprint=fingerprint,
-        audio_path=audio_path,
+        audio_path=legacy_dir / bound_name,
         manifest=None,
         reused_existing=True,
     )
@@ -467,6 +462,7 @@ def resolve_encode_only_plan(
     requested_height: int | None,
     requested_fps: int | None,
     requested_use_custom_scene: bool | None = None,
+    legacy_fingerprint: str | None = None,
 ) -> ResolvedFramePlan:
     """Strictly validate frame completeness and audio binding for encode-only jobs."""
     if source_job_id:
@@ -482,12 +478,16 @@ def resolve_encode_only_plan(
             requested_use_custom_scene=requested_use_custom_scene,
         )
     fingerprint = compute_manifest_fingerprint(inputs)
-    matched = _find_matching_manifest(store, project_id, fingerprint, (inputs.width, inputs.height))
+    matched = find_matching_render_manifest(
+        store, project_id, fingerprint, expected_size=(inputs.width, inputs.height)
+    )
     if matched is not None:
         return _resolve_matching_current_encode(
             store, project_id, inputs, fingerprint, matched[0], matched[1]
         )
-    return _resolve_unmatched_encode(store, project_id, inputs, fingerprint, audio_path)
+    return _resolve_unmatched_encode(
+        store, project_id, inputs, fingerprint, audio_path, legacy_fingerprint
+    )
 
 
 def _build_request_signature(
@@ -536,6 +536,7 @@ def resolve_request_frame_plan(
     png_compression: int,
     templates_root: str | Path | None = None,
     now_fn: Callable[[], datetime] = utc_now,
+    legacy_fingerprint: str | None = None,
 ) -> ResolvedFramePlan:
     """Resolve dimensions, pinned signature, and frame/encode plan for a render request."""
     sig = _build_request_signature(
@@ -564,6 +565,7 @@ def resolve_request_frame_plan(
             requested_height=request.height,
             requested_fps=request.fps,
             requested_use_custom_scene=requested_custom,
+            legacy_fingerprint=legacy_fingerprint,
         )
     return resolve_render_frames_plan(
         store=store,
@@ -574,4 +576,5 @@ def resolve_request_frame_plan(
         resume=request.resume,
         png_compression=png_compression,
         now_fn=now_fn,
+        legacy_fingerprint=legacy_fingerprint,
     )

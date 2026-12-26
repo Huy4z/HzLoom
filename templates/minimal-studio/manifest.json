@@ -76,8 +76,6 @@
     "compositor_hud_node": "HZ_Comp_HudForeground",
     "compositor_timecode_node": "HZ_Comp_Timecode",
     "compositor_bloom_node": "HZ_Comp_Bloom",
-    "compositor_streaks_node": "HZ_Comp_Streaks",
-    "compositor_post_glow_node": "HZ_Comp_PostGlow",
     "compositor_shake_node": "HZ_Comp_CameraShake",
     "compositor_lens_node": "HZ_Comp_LensDist"
   }

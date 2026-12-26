@@ -170,8 +170,6 @@ def _render_styled_text_layer(
     secondary_rgb: tuple[int, int, int],
     custom_fonts: Mapping[str, Path] | None,
 ) -> tuple[Image.Image, Image.Image, tuple[int, int], ImageFont.FreeTypeFont | ImageFont.ImageFont]:
-    time_pos = (int(round(progress_rect.x * w)), int(round(progress_rect.y * h)))
-    f_time = load_overlay_font("mono", max(10, int(24 * scale)), custom_fonts=custom_fonts)
     if components.text_overlay.style == "hud":
         back, time_pos, f_time = render_hud_text_layer(
             back=back,
@@ -204,6 +202,9 @@ def _render_styled_text_layer(
             secondary_rgb=secondary_rgb,
             custom_fonts=custom_fonts,
         )
+    else:
+        time_pos = (int(round(progress_rect.x * w)), int(round(progress_rect.y * h)))
+        f_time = load_overlay_font("mono", max(10, int(24 * scale)), custom_fonts=custom_fonts)
     return back, fg, time_pos, f_time
 
 

@@ -20,6 +20,30 @@ from hzloom.project_models import (
 from hzloom.visual_components import VisualComponents
 
 
+def freeze_custom_scene_bindings(
+    project: SongProject,
+    updates: dict[str, object],
+    *,
+    changed: bool,
+) -> None:
+    """Freeze pre-change workbench settings when a custom-edited scene is affected."""
+    if not changed or not project.escape_hatch.is_custom_edited:
+        return
+    eh = project.escape_hatch
+    if eh.bound_template_id is not None and eh.bound_visual_components is not None:
+        return
+    updates["escape_hatch"] = eh.model_copy(
+        update={
+            "bound_template_id": eh.bound_template_id or project.template_id,
+            "bound_visual_components": (
+                eh.bound_visual_components
+                if eh.bound_visual_components is not None
+                else project.visual_components.model_copy(deep=True)
+            ),
+        }
+    )
+
+
 def apply_project_patch(
     project: SongProject,
     patch: UpdateProjectRequest,
@@ -35,25 +59,11 @@ def apply_project_patch(
         updates["visual_components"] = patch.visual_components
     elif patch.reset_components_to_template:
         updates["visual_components"] = default_components(patch.template_id or project.template_id)
-    if (
-        ("template_id" in updates or "visual_components" in updates)
-        and project.escape_hatch.is_custom_edited
-        and (
-            project.escape_hatch.bound_template_id is None
-            or project.escape_hatch.bound_visual_components is None
-        )
-    ):
-        eh = project.escape_hatch
-        updates["escape_hatch"] = eh.model_copy(
-            update={
-                "bound_template_id": eh.bound_template_id or project.template_id,
-                "bound_visual_components": (
-                    eh.bound_visual_components
-                    if eh.bound_visual_components is not None
-                    else project.visual_components.model_copy(deep=True)
-                ),
-            }
-        )
+    freeze_custom_scene_bindings(
+        project,
+        updates,
+        changed="template_id" in updates or "visual_components" in updates,
+    )
     if patch.track is not None:
         track_updates = _build_manual_track_updates(project.track, patch)
         if track_updates:
@@ -132,21 +142,42 @@ def _merge_track_with_protection(
     *,
     has_embedded_cover: bool,
 ) -> ProjectTrackInfo:
+    return _apply_track_protection(
+        current,
+        _track_info_from_metadata(meta, has_embedded_cover=has_embedded_cover),
+    )
+
+
+def _apply_track_protection(
+    current: ProjectTrackInfo,
+    candidate: ProjectTrackInfo,
+) -> ProjectTrackInfo:
+    """Overlay user-protected track metadata onto a freshly constructed candidate track."""
     protected = current.protected_fields()
     if not protected:
-        return _track_info_from_metadata(meta, has_embedded_cover=has_embedded_cover)
-    return ProjectTrackInfo(
-        title=current.title if "title" in protected else meta.title,
-        artist=current.artist if "artist" in protected else meta.artist,
-        genre=current.genre if "genre" in protected else meta.genre,
-        duration_sec=meta.duration_sec,
-        sample_rate=meta.sample_rate,
-        channels=meta.channels,
-        has_embedded_cover=has_embedded_cover,
-        source_filename=meta.source_filename,
-        metadata_source="manual",
-        manual_fields=_ordered_manual_fields(protected),
+        return candidate
+    return candidate.model_copy(
+        update={
+            "title": current.title if "title" in protected else candidate.title,
+            "artist": current.artist if "artist" in protected else candidate.artist,
+            "genre": current.genre if "genre" in protected else candidate.genre,
+            "metadata_source": "manual",
+            "manual_fields": _ordered_manual_fields(protected),
+        }
     )
+
+
+def _supersede_embedded_cover(
+    staged: StagedUploadRefs,
+    next_assets: ProjectAssets,
+    superseded: list[str],
+) -> None:
+    if (
+        staged.cover_mode == "embedded"
+        and next_assets.cover_source == "uploaded"
+        and staged.cover_relpath
+    ):
+        superseded.append(staged.cover_relpath)
 
 
 def merge_analysis_result(
@@ -254,9 +285,7 @@ def build_analyzed_upload_commit(
     superseded.extend(asset_superseded)
     if cur.audio_features_relpath and cur.audio_features_relpath != features_relpath:
         superseded.append(cur.audio_features_relpath)
-    if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
-        if staged.cover_relpath:
-            superseded.append(staged.cover_relpath)
+    _supersede_embedded_cover(staged, next_assets, superseded)
     merged_track = _merge_track_with_protection(
         cur.track,
         features.metadata,
@@ -309,9 +338,7 @@ def build_assets_only_commit(
     """Commit staged asset replacements without inline audio analysis."""
     next_assets, asset_superseded = merge_staged_assets(cur.assets, staged)
     superseded.extend(asset_superseded)
-    if staged.cover_mode == "embedded" and next_assets.cover_source == "uploaded":
-        if staged.cover_relpath:
-            superseded.append(staged.cover_relpath)
+    _supersede_embedded_cover(staged, next_assets, superseded)
     updates: dict[str, object] = {"archived": False, "assets": next_assets}
 
     if staged.audio_relpath is not None:
@@ -320,22 +347,11 @@ def build_assets_only_commit(
         updates["status"] = "assets_uploaded"
         updates["audio_overview"] = None
         updates["audio_features_relpath"] = None
-        protected = cur.track.protected_fields() if cur.assets.audio_relpath is None else set()
-        if protected:
-            updates["track"] = ProjectTrackInfo(
-                title=cur.track.title if "title" in protected else "",
-                artist=cur.track.artist if "artist" in protected else "",
-                genre=cur.track.genre if "genre" in protected else "Electronic",
-                source_filename=staged.audio_filename,
-                has_embedded_cover=next_assets.cover_source == "embedded",
-                metadata_source="manual",
-                manual_fields=_ordered_manual_fields(protected),
-            )
-        else:
-            updates["track"] = ProjectTrackInfo(
-                source_filename=staged.audio_filename,
-                has_embedded_cover=next_assets.cover_source == "embedded",
-            )
+        base_track = ProjectTrackInfo(
+            source_filename=staged.audio_filename,
+            has_embedded_cover=next_assets.cover_source == "embedded",
+        )
+        updates["track"] = _apply_track_protection(cur.track, base_track)
         updates["steps"] = cur.steps.model_copy(
             update={
                 "upload": "completed",

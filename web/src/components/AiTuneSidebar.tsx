@@ -127,7 +127,7 @@ export function AiTuneSidebar({
           setSelectedFields(
             new Set(
               res.diffs
-                .filter((item) => item.default_selected)
+                .filter((item) => item.default_selected && !item.sensitive)
                 .map((item) => item.field),
             ),
           );
@@ -167,6 +167,7 @@ export function AiTuneSidebar({
   async function handleConfirmApply() {
     if (
       !proposal ||
+      !proposal.can_apply ||
       !onApplyTune ||
       submitting ||
       busy ||
@@ -464,6 +465,7 @@ export function AiTuneSidebar({
                     busy ||
                     submitting ||
                     isProposalStale ||
+                    !proposal.can_apply ||
                     selectedFields.size === 0
                   }
                 >

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -50,6 +51,7 @@ from hzloom.preview_models import (
 from hzloom.preview_models import (
     PreviewRunner as PreviewRunner,
 )
+from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC
 from hzloom.project_store_contract import ProjectStore
 from hzloom.published_artifacts import open_published_preview
 from hzloom.renderer import (
@@ -123,6 +125,9 @@ class BlenderPreviewRunner:
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del project_id, audio_path
         features = AudioFeatures.model_validate_json(
@@ -157,6 +162,9 @@ class BlenderPreviewRunner:
                 frame_time_sec=frame_time_sec,
                 custom_scene_blend=custom_scene_blend,
                 templates_root=self._templates_root,
+                cancel_event=cancel_event,
+                stall_timeout_sec=stall_timeout_sec,
+                on_process_started=on_process_started,
             )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -178,6 +186,9 @@ class BlenderPreviewRunner:
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del project_id
         cfg = PreviewRenderConfig(
@@ -192,34 +203,73 @@ class BlenderPreviewRunner:
         )
         work_dir = Path(tempfile.mkdtemp(prefix="hzloom_clip_", dir=str(output_mp4.parent)))
         try:
-            features, hud_assets = self._prepare_preview_overlay(
+            self._render_clip_in_workdir(
                 work_dir=work_dir,
                 template_id=template_id,
+                components=components,
+                audio_path=audio_path,
                 audio_features_path=audio_features_path,
                 cfg=cfg,
-                components=components,
-            )
-            frames_dir = work_dir / "frames"
-            render_frame_sequence(
-                features=features,
-                audio_features_json=audio_features_path,
-                hud_assets=hud_assets,
-                frames_dir=frames_dir,
-                config=cfg,
-                components=components,
-                custom_scene_blend=custom_scene_blend,
-                templates_root=self._templates_root,
-            )
-            encode_frames_nvenc(
-                frames_dir=frames_dir,
-                audio_path=audio_path,
                 output_mp4=output_mp4,
-                fps=fps,
                 start_sec=start_sec,
                 duration_sec=duration_sec,
+                custom_scene_blend=custom_scene_blend,
+                cancel_event=cancel_event,
+                stall_timeout_sec=stall_timeout_sec,
+                on_process_started=on_process_started,
             )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
+
+    def _render_clip_in_workdir(
+        self,
+        *,
+        work_dir: Path,
+        template_id: str,
+        components: VisualComponents,
+        audio_path: Path,
+        audio_features_path: Path,
+        cfg: PreviewRenderConfig,
+        output_mp4: Path,
+        start_sec: float,
+        duration_sec: float,
+        custom_scene_blend: Path | None,
+        cancel_event: threading.Event | None,
+        stall_timeout_sec: float | None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None,
+    ) -> None:
+        features, hud_assets = self._prepare_preview_overlay(
+            work_dir=work_dir,
+            template_id=template_id,
+            audio_features_path=audio_features_path,
+            cfg=cfg,
+            components=components,
+        )
+        frames_dir = work_dir / "frames"
+        render_frame_sequence(
+            features=features,
+            audio_features_json=audio_features_path,
+            hud_assets=hud_assets,
+            frames_dir=frames_dir,
+            config=cfg,
+            components=components,
+            custom_scene_blend=custom_scene_blend,
+            templates_root=self._templates_root,
+            cancel_event=cancel_event,
+            stall_timeout_sec=stall_timeout_sec,
+            on_process_started=on_process_started,
+        )
+        encode_frames_nvenc(
+            frames_dir=frames_dir,
+            audio_path=audio_path,
+            output_mp4=output_mp4,
+            fps=cfg.fps,
+            start_sec=start_sec,
+            duration_sec=duration_sec,
+            cancel_event=cancel_event,
+            stall_timeout_sec=stall_timeout_sec,
+            on_process_started=on_process_started,
+        )
 
 
 class PreviewService:
@@ -235,6 +285,7 @@ class PreviewService:
         retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
         sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
         templates_root: str | Path | None = None,
+        stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
     ) -> None:
         self._store = store
         self._runner: PreviewRunner = runner or BlenderPreviewRunner(templates_root=templates_root)
@@ -245,6 +296,7 @@ class PreviewService:
             now_fn=now_fn,
             retention_days=retention_days,
             sync_queue_timeout_sec=sync_queue_timeout_sec,
+            stall_timeout_sec=stall_timeout_sec,
         )
 
     @property

@@ -33,6 +33,7 @@ from hzloom.render_manifest import (
 )
 from hzloom.render_models import FullRenderRequest
 from hzloom.render_service import RenderService, is_valid_png_frame
+from hzloom.render_speedup_policy import RenderSpeedupPolicy
 from hzloom.timeline_mapping import DEFAULT_PNG_COMPRESSION, resolve_png_compression
 from hzloom.visual_components import VisualComponents
 
@@ -193,7 +194,11 @@ def test_render_service_records_png_compression_and_preserves_resume_across_leve
 ) -> None:
     store, project_id = _create_analyzed_project(tmp_path)
     runner = _RecordingRenderRunner(cancel_after_frame=4)
-    service = RenderService(store=store, runner=runner)
+    service = RenderService(
+        store=store,
+        runner=runner,
+        speedup_policy=RenderSpeedupPolicy(allow_benchmark_overrides=True),
+    )
 
     service.start_render(
         project_id,
@@ -210,6 +215,7 @@ def test_render_service_records_png_compression_and_preserves_resume_across_leve
     manifest = load_render_manifest(frames_dir)
     assert manifest is not None
     assert manifest.png_compression == 5
+    assert manifest.png_compression_levels == [5]
 
     # Resume with default compression (15): fingerprint matches so only missing frames render.
     runner._cancel_after_frame = None
@@ -226,7 +232,8 @@ def test_render_service_records_png_compression_and_preserves_resume_across_leve
     assert all(idx > 4 for idx in runner.rendered_indices)
     resumed_manifest = load_render_manifest(frames_dir)
     assert resumed_manifest is not None
-    assert resumed_manifest.png_compression == 15
+    assert resumed_manifest.png_compression is None
+    assert resumed_manifest.png_compression_levels == [5, 15]
 
     # Strict encode-only succeeds on the complete frame sequence.
     service.start_render(
@@ -238,6 +245,9 @@ def test_render_service_records_png_compression_and_preserves_resume_across_leve
     encoded = _wait_terminal(service, project_id)
     assert encoded.status == "completed"
     assert runner.encode_calls == 2
+    encode_manifest = load_render_manifest(frames_dir)
+    assert encode_manifest is not None
+    assert encode_manifest.png_compression_levels == [5, 15]
 
 
 def test_manifest_fingerprint_is_invariant_to_lossless_png_compression(tmp_path: Path) -> None:
@@ -301,6 +311,8 @@ def _make_run_metrics(
     peak_bytes: int,
     ffmpeg_sec: float = 5.5,
     png_compression: int = 15,
+    mp4_valid: bool | None = True,
+    audio_max_offset_ms: float | None = 0.0,
 ) -> object:
     return mod.ExportRunMetrics(
         run_name=f"{condition}-p{pair_index}",
@@ -314,6 +326,76 @@ def _make_run_metrics(
         png_bytes=peak_bytes - 10_000_000,
         peak_frames_and_temp_bytes=peak_bytes,
         frames_rendered=1198,
+        audio_max_offset_ms=audio_max_offset_ms,
+        mp4_valid=mp4_valid,
+    )
+
+
+def _make_run_set(
+    mod: ModuleType,
+    *,
+    condition: str,
+    totals: tuple[float, ...],
+    png_compression: int,
+    peak_bytes: int = 1_000,
+) -> list[object]:
+    return [
+        _make_run_metrics(
+            mod,
+            condition=condition,
+            pair_index=index,
+            total_sec=total,
+            peak_bytes=peak_bytes,
+            png_compression=png_compression,
+        )
+        for index, total in enumerate(totals, start=1)
+    ]
+
+
+def _valid_lifecycle_evidence(candidate_compression: int = 5) -> dict[str, object]:
+    media = {"audio_max_offset_ms": 0.0}
+    return {
+        "png_compression": candidate_compression,
+        "total_frames": 180,
+        "previous_mp4_preserved_on_cancel": True,
+        "previous_mp4_preserved_on_failure": True,
+        "cancel_stage": {
+            "status": "cancelled",
+            "completed_frames": 41,
+            "png_compression": candidate_compression,
+        },
+        "resume_stage": {
+            "status": "completed",
+            "completed_frames": 180,
+            "skipped_frames": 41,
+            "png_compression": candidate_compression,
+            "media_check": media,
+        },
+        "encode_only_stage": {"status": "completed", "media_check": media},
+        "rollback_resume_to_15": {
+            "status": "completed",
+            "skipped_frames": 41,
+            "png_compression": 15,
+        },
+    }
+
+
+def _passing_evidence(mod: ModuleType, candidate_compression: int = 5) -> object:
+    parity = [
+        mod.PixelParityResult(
+            frame_index=index,
+            exact_match=True,
+            mean_channel_diff_255=0.0,
+            max_channel_diff_255=0.0,
+            outlier_pixel_ratio=0.0,
+        )
+        for index in (1, 61, 300)
+    ]
+    return mod.AdoptionEvidence(
+        warmup_runs_by_condition={"png15": 1, f"png{candidate_compression}": 1},
+        pixel_parity=parity,
+        visual_mode="lossless_png",
+        lifecycle=_valid_lifecycle_evidence(candidate_compression),
     )
 
 
@@ -336,7 +418,7 @@ def test_adoption_gate_passes_when_all_criteria_met() -> None:
         )
         for i, t in enumerate((474.0, 476.0, 478.0), start=1)
     ]
-    decision = gate.evaluate_adoption_gate(base, cand)
+    decision = gate.evaluate_adoption_gate(base, cand, evidence=_passing_evidence(gate))
     assert decision.passed is True
     assert decision.verdict == "adopt"
     assert decision.failed_gates == []
@@ -344,61 +426,79 @@ def test_adoption_gate_passes_when_all_criteria_met() -> None:
     assert decision.peak_disk_ratio == pytest.approx(2_900_000_000 / 2_300_000_000, abs=1e-3)
 
 
-def test_adoption_gate_rejects_each_failure_condition() -> None:
+def test_adoption_gate_rejects_slow_and_bloated_candidates() -> None:
     gate = _load_tool_module("hzloom_test_adoption_gate", "adoption_gate.py")
-    base = [
-        _make_run_metrics(gate, condition="png15", pair_index=i, total_sec=t, peak_bytes=1_000)
-        for i, t in enumerate((100.0, 100.5, 101.0), start=1)
-    ]
+    base = _make_run_set(gate, condition="png15", totals=(100.0, 100.5, 101.0), png_compression=15)
 
     # 1) <10% median reduction
-    slow_cand = [
-        _make_run_metrics(
-            gate, condition="png10", pair_index=i, total_sec=t, peak_bytes=1_100, png_compression=10
-        )
-        for i, t in enumerate((91.0, 91.2, 91.5), start=1)
-    ]
-    assert (
-        "median_reduction_below_threshold"
-        in gate.evaluate_adoption_gate(base, slow_cand).failed_gates
+    slow_cand = _make_run_set(
+        gate,
+        condition="png10",
+        totals=(91.0, 91.2, 91.5),
+        png_compression=10,
+        peak_bytes=1_100,
     )
+    slow_result = gate.evaluate_adoption_gate(
+        base, slow_cand, evidence=_passing_evidence(gate, candidate_compression=10)
+    )
+    assert "median_reduction_below_threshold" in slow_result.failed_gates
 
     # 2) Peak disk > 1.5x (like png=0 at 3.15x)
-    bloated_cand = [
-        _make_run_metrics(
-            gate, condition="png0", pair_index=i, total_sec=t, peak_bytes=3_150, png_compression=0
-        )
-        for i, t in enumerate((82.0, 82.5, 83.0), start=1)
-    ]
-    assert "peak_disk_exceeds_limit" in gate.evaluate_adoption_gate(base, bloated_cand).failed_gates
+    bloated_cand = _make_run_set(
+        gate,
+        condition="png0",
+        totals=(82.0, 82.5, 83.0),
+        png_compression=0,
+        peak_bytes=3_150,
+    )
+    bloated_result = gate.evaluate_adoption_gate(
+        base, bloated_cand, evidence=_passing_evidence(gate, candidate_compression=0)
+    )
+    assert "peak_disk_exceeds_limit" in bloated_result.failed_gates
 
-    # 3) Inconsistent direction across pairs
-    mixed_cand = [
-        _make_run_metrics(
-            gate, condition="png5", pair_index=i, total_sec=t, peak_bytes=1_200, png_compression=5
-        )
-        for i, t in enumerate((80.0, 85.0, 105.0), start=1)
-    ]
-    assert (
-        "inconsistent_pair_direction" in gate.evaluate_adoption_gate(base, mixed_cand).failed_gates
+
+def test_adoption_gate_rejects_direction_noise_and_short_runs() -> None:
+    gate = _load_tool_module("hzloom_test_adoption_gate", "adoption_gate.py")
+    base = _make_run_set(gate, condition="png15", totals=(100.0, 100.5, 101.0), png_compression=15)
+    bloated_cand = _make_run_set(
+        gate,
+        condition="png0",
+        totals=(82.0, 82.5, 83.0),
+        png_compression=0,
+        peak_bytes=3_150,
     )
 
+    # 3) Inconsistent direction across pairs
+    mixed_cand = _make_run_set(
+        gate,
+        condition="png5",
+        totals=(80.0, 85.0, 105.0),
+        png_compression=5,
+        peak_bytes=1_200,
+    )
+    mixed_result = gate.evaluate_adoption_gate(base, mixed_cand, evidence=_passing_evidence(gate))
+    assert "inconsistent_pair_direction" in mixed_result.failed_gates
+
     # 4) Improvement within baseline natural spread/noise
-    noisy_base = [
-        _make_run_metrics(gate, condition="png15", pair_index=i, total_sec=t, peak_bytes=1_000)
-        for i, t in enumerate((90.0, 100.0, 120.0), start=1)
-    ]
-    noisy_cand = [
-        _make_run_metrics(
-            gate, condition="png5", pair_index=i, total_sec=t, peak_bytes=1_100, png_compression=5
-        )
-        for i, t in enumerate((85.0, 88.0, 100.0), start=1)
-    ]
-    res_noisy = gate.evaluate_adoption_gate(noisy_base, noisy_cand)
+    noisy_base = _make_run_set(
+        gate, condition="png15", totals=(90.0, 100.0, 120.0), png_compression=15
+    )
+    noisy_cand = _make_run_set(
+        gate,
+        condition="png5",
+        totals=(85.0, 88.0, 100.0),
+        png_compression=5,
+        peak_bytes=1_100,
+    )
+    res_noisy = gate.evaluate_adoption_gate(
+        noisy_base, noisy_cand, evidence=_passing_evidence(gate)
+    )
     assert "improvement_within_baseline_noise" in res_noisy.failed_gates
 
     # 5) Fewer than 3 pairs
-    res_short = gate.evaluate_adoption_gate(base[:2], bloated_cand[:2])
+    res_short = gate.evaluate_adoption_gate(
+        base[:2], bloated_cand[:2], evidence=_passing_evidence(gate, candidate_compression=0)
+    )
     assert "insufficient_paired_runs" in res_short.failed_gates
 
 

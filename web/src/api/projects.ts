@@ -909,6 +909,26 @@ export class NotesEditConflictError extends Error {
   }
 }
 
+export class ApiHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
+
+export function isHttpNotFoundError(err: unknown): boolean {
+  if (err instanceof ApiHttpError) {
+    return err.status === 404;
+  }
+  if (err && typeof err === "object" && "status" in err) {
+    return (err as { status?: unknown }).status === 404;
+  }
+  return false;
+}
+
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `请求失败 (${response.status})`;
@@ -976,7 +996,7 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
       }
       // ignore non-JSON error body
     }
-    throw new Error(message);
+    throw new ApiHttpError(response.status, message);
   }
   return (await response.json()) as T;
 }

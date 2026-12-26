@@ -20,6 +20,7 @@ if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
 
 from adoption_gate import (  # noqa: E402
+    AdoptionEvidence,
     ExportRunMetrics,
     check_exact_pixel_identity,
     evaluate_adoption_gate,
@@ -36,6 +37,7 @@ from instrument import install  # noqa: E402
 from png_lifecycle import check_git_commit, run_lifecycle_verification  # noqa: E402
 from png_window_runner import (  # noqa: E402
     clear_bench_env,
+    ensure_condition_warmups,
     run_batch_diagnostic,
     run_screen_experiment,
 )
@@ -46,8 +48,10 @@ from hzloom.project_models import RenderState  # noqa: E402
 from hzloom.project_store import FilesystemProjectStore  # noqa: E402
 from hzloom.render_models import FullRenderRequest  # noqa: E402
 from hzloom.render_service import RenderService  # noqa: E402
+from hzloom.render_speedup_policy import RenderSpeedupPolicy  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+BENCHMARK_SPEEDUP_POLICY = RenderSpeedupPolicy(allow_benchmark_overrides=True)
 
 
 def _wav_duration(wav: Path) -> float:
@@ -117,7 +121,10 @@ def _execute_timed_full_render(
         ffmpeg_spans.append((s, time.perf_counter_ns()))
         return res
 
-    service = RenderService(store=FilesystemProjectStore(run_dir / "projects"))
+    service = RenderService(
+        store=FilesystemProjectStore(run_dir / "projects"),
+        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+    )
     req = FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression)
     with (
         PeakDiskSampler([project_dir / "render", project_dir / "output"], interval_sec=0.2) as disk,
@@ -175,6 +182,7 @@ def _save_full_export_record(
         frame_period_p50_ms=round(float(steady["frame_period_p50_ms"]), 3),
         frame_period_p95_ms=round(float(steady["frame_period_p95_ms"]), 3),
         audio_max_offset_ms=mp4_check["audio_max_offset_ms"],
+        mp4_valid=bool(mp4_check.get("mp4_valid", True)),
     )
     detail = {
         "metrics": metrics.to_dict(),
@@ -248,18 +256,45 @@ def _run_full_export_once(
     )
 
 
+def run_full_condition_warmups(
+    root: Path,
+    full_root: Path,
+    *,
+    candidate: int,
+    enabled: bool,
+    runner: Callable[..., Any] | None = None,
+) -> dict[str, int]:
+    """Run one discarded full-export warmup per compression condition."""
+
+    def _run(run_dir: Path, condition: str) -> None:
+        level = int(condition.removeprefix("png"))
+        (runner or _run_full_export_once)(
+            root,
+            run_dir,
+            png_compression=level,
+            pair_index=0,
+            condition="warmup",
+        )
+
+    conditions = [f"png{level}" for level in dict.fromkeys((15, candidate))]
+    return ensure_condition_warmups(full_root, conditions, _run, enabled=enabled)
+
+
+def _load_lifecycle_evidence(root: Path, candidate: int) -> dict[str, Any] | None:
+    path = root / f"lifecycle_png{candidate}" / "lifecycle_results.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else None
+
+
 def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> None:
     full_root = root / f"full_png15_vs_png{candidate}"
     full_root.mkdir(exist_ok=True)
     out_json = full_root / "full_results.json"
-    if run_warmup and not (full_root / "warmup").exists():
-        _run_full_export_once(
-            root,
-            full_root / "warmup",
-            png_compression=15,
-            pair_index=0,
-            condition="warmup",
-        )
+    warmup_counts = run_full_condition_warmups(
+        root, full_root, candidate=candidate, enabled=run_warmup
+    )
     base_metrics: list[ExportRunMetrics] = []
     cand_metrics: list[ExportRunMetrics] = []
     details: list[dict[str, Any]] = []
@@ -288,9 +323,16 @@ def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> Non
     parity = [
         item.to_dict() for item in check_exact_pixel_identity(base_frames, cand_frames, key_indices)
     ]
-    decision = evaluate_adoption_gate(base_metrics, cand_metrics)
+    evidence = AdoptionEvidence(
+        warmup_runs_by_condition=warmup_counts,
+        pixel_parity=parity,
+        visual_mode="lossless_png",
+        lifecycle=_load_lifecycle_evidence(root, candidate),
+    )
+    decision = evaluate_adoption_gate(base_metrics, cand_metrics, evidence=evidence)
     summary = {
         "candidate_png_compression": candidate,
+        "warmup_runs_by_condition": warmup_counts,
         "decision": decision.to_dict(),
         "pixel_parity": parity,
         "runs": details,

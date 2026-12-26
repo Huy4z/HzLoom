@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -43,6 +44,7 @@ class OutputVerifier(Protocol):
         expected_fps: int,
         expected_duration_sec: float,
         cancel_event: threading.Event,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> OutputVerificationResult: ...
 
 
@@ -66,6 +68,7 @@ def _verify_decodable_sample_frames(
     cancel_event: threading.Event,
     stall_timeout_sec: float,
     terminate_grace_sec: float,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> None:
     safe_dur = max(0.05, duration_sec)
     sample_ts = (
@@ -97,6 +100,7 @@ def _verify_decodable_sample_frames(
                 stall_timeout_sec=stall_timeout_sec,
                 terminate_grace_sec=terminate_grace_sec,
                 merge_stderr=True,
+                on_process_started=on_process_started,
             )
             if proc.returncode != 0 or not out_png.is_file():
                 raise MediaValidationError(
@@ -130,11 +134,18 @@ class FfprobeOutputVerifier:
         expected_fps: int,
         expected_duration_sec: float,
         cancel_event: threading.Event,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> OutputVerificationResult:
         if cancel_event.is_set():
             raise ProcessCancelledError("Output verification cancelled before probe")
         _check_mp4_container_header(mp4_path)
-        probe = probe_media(mp4_path)
+        probe = probe_media(
+            mp4_path,
+            cancel_event=cancel_event,
+            stall_timeout_sec=self._stall_timeout_sec,
+            terminate_grace_sec=self._terminate_grace_sec,
+            on_process_started=on_process_started,
+        )
         if cancel_event.is_set():
             raise ProcessCancelledError("Output verification cancelled after probe")
         validate_mp4_spec(
@@ -151,6 +162,7 @@ class FfprobeOutputVerifier:
             cancel_event=cancel_event,
             stall_timeout_sec=self._stall_timeout_sec,
             terminate_grace_sec=self._terminate_grace_sec,
+            on_process_started=on_process_started,
         )
         summary = (
             f"校验通过：{probe.width}x{probe.height} @ {probe.fps:g}fps，"
@@ -179,7 +191,9 @@ class BasicContainerOutputVerifier:
         expected_fps: int,
         expected_duration_sec: float,
         cancel_event: threading.Event,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> OutputVerificationResult:
+        del on_process_started
         if cancel_event.is_set():
             raise ProcessCancelledError("Output verification cancelled")
         _check_mp4_container_header(mp4_path)

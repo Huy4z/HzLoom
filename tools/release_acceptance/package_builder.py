@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import tarfile
@@ -13,7 +12,7 @@ import tempfile
 import tomllib
 import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 REQUIRED_WHEEL_ENTRIES = (
@@ -21,6 +20,10 @@ REQUIRED_WHEEL_ENTRIES = (
     "hzloom/api.py",
     "hzloom/cli.py",
     "hzloom/blender_driver.py",
+    "hzloom/project_models.py",
+    "hzloom/project_store.py",
+    "hzloom/preview_service.py",
+    "hzloom/render_service.py",
 )
 REQUIRED_TEMPLATE_IDS = ("cyber-hud", "anime-ambient")
 MANIFEST_NAME = "release-manifest.json"
@@ -102,35 +105,17 @@ def _git_metadata(repo_root: Path, sha: str) -> dict[str, Any]:
     }
 
 
-def _copy_worktree(repo_root: Path, dest: Path) -> None:
-    raw = subprocess.check_output(
-        ["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=repo_root
-    )
-    names = [item for item in raw.decode("utf-8").split("\x00") if item]
-    for rel in names:
-        source = repo_root / rel
-        target = dest / rel
-        if source.is_symlink():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(os.readlink(source), target)
-        elif source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-
-
 def export_source_snapshot(
     repo_root: str | Path, revision: str, dest: str | Path
 ) -> dict[str, Any]:
-    """Export tracked files at a git revision (or WORKTREE) into a clean directory."""
+    """Export tracked files at a committed git revision into a clean directory."""
     repo = Path(repo_root).resolve()
     target = Path(dest)
     target.mkdir(parents=True, exist_ok=True)
     if revision == "WORKTREE":
-        head_sha = _git_output(repo, ["rev-parse", "HEAD"])
-        _copy_worktree(repo, target)
-        metadata = _git_metadata(repo, head_sha)
-        metadata["input"] = "WORKTREE"
-        return metadata
+        raise ReleasePackageError(
+            "WORKTREE revisions are not permitted for release packages; pass a committed revision"
+        )
     sha = _git_output(repo, ["rev-parse", "--verify", f"{revision}^{{commit}}"])
     archive = target.parent / f".snapshot-{sha[:12]}.tar"
     with archive.open("wb") as handle:
@@ -146,6 +131,16 @@ def export_source_snapshot(
     metadata = _git_metadata(repo, sha)
     metadata["input"] = revision
     return metadata
+
+
+def resolve_revision_sha(repo_root: str | Path, revision: str) -> str:
+    """Resolve a committed revision to a full SHA, rejecting WORKTREE."""
+    if revision == "WORKTREE":
+        raise ReleasePackageError(
+            "WORKTREE revisions are not permitted for release packages; pass a committed revision"
+        )
+    repo = Path(repo_root).resolve()
+    return _git_output(repo, ["rev-parse", "--verify", f"{revision}^{{commit}}"])
 
 
 def _build_wheel(snapshot_dir: Path, package_dir: Path, log_path: Path) -> Path:
@@ -171,7 +166,6 @@ def _build_frontend(
     *,
     logs_dir: Path,
     label: str,
-    run_frontend_tests: bool,
 ) -> dict[str, Any]:
     web_dir = snapshot_dir / "web"
     if not (web_dir / "package.json").is_file():
@@ -190,15 +184,13 @@ def _build_frontend(
         log_path=logs_dir / f"{label}-npm-build.log",
         timeout=300,
     )
-    frontend_tests: dict[str, Any] = {"ran": False}
-    if run_frontend_tests:
-        commands["npm_test"] = _run_logged(
-            ["npm", "test"],
-            cwd=web_dir,
-            log_path=logs_dir / f"{label}-npm-test.log",
-            timeout=600,
-        )
-        frontend_tests = {"ran": True, "passed": True, "log": commands["npm_test"]["log"]}
+    commands["npm_test"] = _run_logged(
+        ["npm", "test"],
+        cwd=web_dir,
+        log_path=logs_dir / f"{label}-npm-test.log",
+        timeout=600,
+    )
+    frontend_tests = {"ran": True, "passed": True, "log": commands["npm_test"]["log"]}
     dist_dir = web_dir / "dist"
     if not (dist_dir / "index.html").is_file():
         raise ReleasePackageError("Frontend build did not produce web/dist/index.html")
@@ -266,10 +258,37 @@ def _build_metadata() -> dict[str, str]:
     }
 
 
+def _validate_manifest_relpath(relpath: Any, where: str = "path") -> PurePosixPath:
+    """Reject absolute, traversal, and non-POSIX manifest paths."""
+    if not isinstance(relpath, str) or not relpath.strip():
+        raise ReleasePackageError(f"Manifest {where} must be a non-empty relative path")
+    if "\\" in relpath or "\x00" in relpath:
+        raise ReleasePackageError(f"Unsafe manifest path at {where}: {relpath!r}")
+    pure = PurePosixPath(relpath)
+    if pure.is_absolute() or ".." in pure.parts or str(pure) in {"", "."}:
+        raise ReleasePackageError(f"Unsafe manifest path at {where}: {relpath!r}")
+    return pure
+
+
+def resolve_package_path(package_dir: str | Path, relpath: Any) -> Path:
+    """Resolve a manifest path strictly inside package_dir, rejecting symlink escapes."""
+    root = Path(package_dir).resolve()
+    pure = _validate_manifest_relpath(relpath)
+    candidate = root.joinpath(*pure.parts)
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root):
+        raise ReleasePackageError(f"Manifest path escapes package directory: {relpath!r}")
+    return resolved
+
+
 def _iter_package_files(package_dir: Path) -> list[Path]:
-    return sorted(
-        path for path in package_dir.rglob("*") if path.is_file() and path.name != MANIFEST_NAME
-    )
+    files: list[Path] = []
+    for path in package_dir.rglob("*"):
+        if path.is_symlink():
+            raise ReleasePackageError(f"Release package must not contain symlinks: {path}")
+        if path.is_file() and path.name != MANIFEST_NAME:
+            files.append(path)
+    return sorted(files)
 
 
 def compute_package_files(package_dir: str | Path) -> dict[str, dict[str, Any]]:
@@ -280,6 +299,14 @@ def compute_package_files(package_dir: str | Path) -> dict[str, dict[str, Any]]:
         rel = path.relative_to(root).as_posix()
         entries[rel] = {"sha256": sha256_file(path), "size_bytes": path.stat().st_size}
     return entries
+
+
+def _manifest_wheel_entries(wheel_entries: list[str] | None) -> list[str]:
+    entries = list(REQUIRED_WHEEL_ENTRIES) if wheel_entries is None else list(wheel_entries)
+    missing = [entry for entry in REQUIRED_WHEEL_ENTRIES if entry not in entries]
+    if missing:
+        raise ReleasePackageError(f"Wheel entries missing required modules: {missing}")
+    return sorted(entries)
 
 
 def write_release_package_manifest(
@@ -308,7 +335,7 @@ def write_release_package_manifest(
             "relpath": wheel_rel,
             "sha256": files[wheel_rel]["sha256"],
             "size_bytes": files[wheel_rel]["size_bytes"],
-            "entries": wheel_entries or list(REQUIRED_WHEEL_ENTRIES),
+            "entries": _manifest_wheel_entries(wheel_entries),
         },
         "templates": {
             "required": list(REQUIRED_TEMPLATE_IDS),
@@ -333,36 +360,55 @@ def _verify_wheel(package_dir: Path, manifest: dict[str, Any]) -> None:
     wheel_info = manifest.get("wheel")
     if not isinstance(wheel_info, dict):
         raise ReleasePackageError("Manifest is missing wheel metadata")
-    wheel_path = package_dir / str(wheel_info.get("relpath", ""))
+    wheel_path = resolve_package_path(package_dir, wheel_info.get("relpath"))
+    if wheel_info.get("filename") != wheel_path.name:
+        raise ReleasePackageError("Manifest wheel filename does not match relpath")
     if not wheel_path.is_file():
         raise ReleasePackageError(f"Release package missing wheel: {wheel_path}")
     if sha256_file(wheel_path) != wheel_info.get("sha256"):
         raise ReleasePackageError(f"Release wheel checksum mismatch: {wheel_path}")
+    entries = wheel_info.get("entries")
+    if not isinstance(entries, list) or not all(isinstance(item, str) for item in entries):
+        raise ReleasePackageError("Manifest wheel entries must be a list of module paths")
+    missing_required = [item for item in REQUIRED_WHEEL_ENTRIES if item not in entries]
+    if missing_required:
+        raise ReleasePackageError(
+            f"Manifest wheel entries missing required modules: {missing_required}"
+        )
     with zipfile.ZipFile(wheel_path) as archive:
         names = set(archive.namelist())
-    required = wheel_info.get("entries") or list(REQUIRED_WHEEL_ENTRIES)
-    missing = [entry for entry in required if entry not in names]
+    missing = [entry for entry in REQUIRED_WHEEL_ENTRIES if entry not in names]
     if missing:
         raise ReleasePackageError(f"Wheel is missing required modules: {missing}")
+    actual_modules = sorted(
+        name for name in names if name.startswith("hzloom/") and name.endswith(".py")
+    )
+    if sorted(entries) != actual_modules:
+        raise ReleasePackageError("Manifest wheel entries do not match wheel module contents")
 
 
 def _verify_templates(package_dir: Path, manifest: dict[str, Any]) -> None:
     templates = manifest.get("templates")
     if not isinstance(templates, dict):
         raise ReleasePackageError("Manifest is missing templates metadata")
-    required = templates.get("required") or list(REQUIRED_TEMPLATE_IDS)
-    for template_id in required:
-        base = package_dir / "templates" / str(template_id)
-        if not (base / "manifest.json").is_file() or not (base / "master.blend").is_file():
-            raise ReleasePackageError(
-                f"Release package missing required template files: {template_id}"
-            )
+    declared = templates.get("required")
+    if declared != list(REQUIRED_TEMPLATE_IDS):
+        raise ReleasePackageError("Manifest templates.required does not match required templates")
+    for template_id in REQUIRED_TEMPLATE_IDS:
+        for filename in ("manifest.json", "master.blend"):
+            target = resolve_package_path(package_dir, f"templates/{template_id}/{filename}")
+            if not target.is_file():
+                raise ReleasePackageError(
+                    f"Release package missing required template files: {template_id}"
+                )
 
 
 def _verify_files(package_dir: Path, manifest: dict[str, Any]) -> None:
     expected = manifest.get("files")
     if not isinstance(expected, dict) or not expected:
         raise ReleasePackageError("Manifest is missing file checksums")
+    for rel in expected:
+        _validate_manifest_relpath(rel, "files")
     actual = compute_package_files(package_dir)
     missing = sorted(set(expected) - set(actual))
     unexpected = sorted(set(actual) - set(expected))
@@ -371,28 +417,46 @@ def _verify_files(package_dir: Path, manifest: dict[str, Any]) -> None:
     if unexpected:
         raise ReleasePackageError(f"Release package has unexpected files: {unexpected[:5]}")
     for rel, info in expected.items():
+        if not isinstance(info, dict):
+            raise ReleasePackageError(f"Release package checksum entry invalid: {rel}")
         if actual[rel]["sha256"] != info.get("sha256") or actual[rel]["size_bytes"] != info.get(
             "size_bytes"
         ):
             raise ReleasePackageError(f"Release package checksum mismatch: {rel}")
 
 
+def _verify_frontend_checks(manifest: dict[str, Any]) -> None:
+    frontend = manifest.get("frontend_checks")
+    if (
+        not isinstance(frontend, dict)
+        or frontend.get("ran") is not True
+        or frontend.get("passed") is not True
+    ):
+        raise ReleasePackageError("Release manifest lacks passing frontend test evidence")
+
+
 def validate_release_package(package_dir: str | Path) -> dict[str, Any]:
     """Fail-closed validation of release package layout, checksums, wheel, templates, and web."""
-    root = Path(package_dir)
+    root = Path(package_dir).resolve()
+    if not root.is_dir():
+        raise ReleasePackageError(f"Release package directory missing: {root}")
     manifest_path = root / MANIFEST_NAME
-    if not manifest_path.is_file():
+    if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ReleasePackageError(f"Release package missing {MANIFEST_NAME}: {root}")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ReleasePackageError(f"Invalid {MANIFEST_NAME}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise ReleasePackageError("Release manifest must be a JSON object")
     if manifest.get("schema_version") != 1 or manifest.get("package_name") != "hzloom-release":
         raise ReleasePackageError("Unsupported release package manifest schema")
+    _verify_frontend_checks(manifest)
     _verify_files(root, manifest)
     _verify_wheel(root, manifest)
     _verify_templates(root, manifest)
-    if not (root / "web-dist" / "index.html").is_file():
+    web_entry = root / "web-dist" / "index.html"
+    if web_entry.is_symlink() or not web_entry.is_file():
         raise ReleasePackageError("Release package missing web-dist/index.html")
     return manifest
 
@@ -404,7 +468,6 @@ def build_release_package(
     *,
     logs_dir: str | Path | None = None,
     label: str = "release",
-    run_frontend_tests: bool = False,
 ) -> dict[str, Any]:
     """Build a clean release package (wheel + web dist + templates + manifest) from a revision."""
     target = Path(output_dir)
@@ -417,13 +480,7 @@ def build_release_package(
         snapshot = Path(tmp) / "src"
         revision_info = export_source_snapshot(repo_root, revision, snapshot)
         wheel = _build_wheel(snapshot, target, logs / f"{label}-wheel.log")
-        frontend = _build_frontend(
-            snapshot,
-            target,
-            logs_dir=logs,
-            label=label,
-            run_frontend_tests=run_frontend_tests,
-        )
+        frontend = _build_frontend(snapshot, target, logs_dir=logs, label=label)
         template_ids = _copy_templates(snapshot, target)
         version = _package_version(snapshot)
         manifest = write_release_package_manifest(
@@ -443,7 +500,7 @@ def build_release_package(
             "wheel": str(logs / f"{label}-wheel.log"),
             "npm_ci": frontend["commands"]["npm_ci"]["log"],
             "npm_build": frontend["commands"]["npm_build"]["log"],
-            "npm_test": frontend["commands"].get("npm_test", {}).get("log"),
+            "npm_test": frontend["commands"]["npm_test"]["log"],
         },
         "frontend_checks": frontend["frontend_tests"],
     }

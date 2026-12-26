@@ -38,7 +38,17 @@ def _add_minimal_release_files(root: Path) -> None:
         '[tool.hatch.build.targets.wheel]\npackages = ["src/hzloom"]\n'
     )
     _write(root / "pyproject.toml", pyproject)
-    for name in ("__init__.py", "api.py", "cli.py", "blender_driver.py", "visual_diff.py"):
+    for name in (
+        "__init__.py",
+        "api.py",
+        "cli.py",
+        "blender_driver.py",
+        "project_models.py",
+        "project_store.py",
+        "preview_service.py",
+        "render_service.py",
+        "visual_diff.py",
+    ):
         _write(root / "src" / "hzloom" / name, '"""stub"""\n')
     for template in ("cyber-hud", "anime-ambient"):
         base = root / "templates" / template
@@ -47,9 +57,14 @@ def _add_minimal_release_files(root: Path) -> None:
     _write(
         root / "web" / "package.json",
         json.dumps(
-            {"name": "fixture-web", "version": "0.1.0", "scripts": {"build": "node build.mjs"}}
+            {
+                "name": "fixture-web",
+                "version": "0.1.0",
+                "scripts": {"build": "node build.mjs", "test": "node test.mjs"},
+            }
         ),
     )
+    _write(root / "web" / "test.mjs", "console.log('fixture web tests ok');\n")
     lock = {
         "name": "fixture-web",
         "version": "0.1.0",
@@ -162,13 +177,68 @@ def test_validate_release_package_requires_legacy_templates_and_wheel_modules(
     _init_repo(repo)
     result = build_release_package(repo, "HEAD", tmp_path / "package", logs_dir=tmp_path / "logs")
     package_dir = Path(result["package_dir"])
-    manifest_path = package_dir / "release-manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["templates"]["required"] = ["cyber-hud", "anime-ambient"]
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     (package_dir / "templates" / "anime-ambient" / "master.blend").unlink()
     with pytest.raises(ReleasePackageError, match="template"):
         validate_release_package(package_dir)
+
+
+def test_validate_release_package_rejects_tampered_manifest_paths_and_allowlists(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    result = build_release_package(repo, "HEAD", tmp_path / "package", logs_dir=tmp_path / "logs")
+    package_dir = Path(result["package_dir"])
+    manifest_path = package_dir / "release-manifest.json"
+    original = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    def _tampered(update: dict[str, object]) -> None:
+        manifest = json.loads(json.dumps(original))
+        for key, value in update.items():
+            target = manifest
+            parts = key.split(".")
+            for part in parts[:-1]:
+                target = target[part]
+            target[parts[-1]] = value
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    cases: list[tuple[dict[str, object], str]] = [
+        ({"wheel.entries": ["hzloom/__init__.py"]}, "missing required modules"),
+        (
+            {"wheel.entries": [*original["wheel"]["entries"], "hzloom/extra.py"]},
+            "do not match wheel module contents",
+        ),
+        ({"templates.required": ["cyber-hud"]}, "templates.required"),
+        ({"templates.required": []}, "templates.required"),
+        ({"wheel.relpath": "../escape.whl"}, "Unsafe manifest path"),
+        ({"wheel.relpath": "/tmp/escape.whl"}, "Unsafe manifest path"),
+        (
+            {"frontend_checks": {"ran": False, "passed": False}},
+            "frontend test evidence",
+        ),
+    ]
+    for update, message in cases:
+        _tampered(update)
+        with pytest.raises(ReleasePackageError, match=message):
+            validate_release_package(package_dir)
+    manifest_path.write_text(json.dumps(original), encoding="utf-8")
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"escape")
+    (package_dir / "linked.bin").symlink_to(outside)
+    with pytest.raises(ReleasePackageError, match="symlink"):
+        validate_release_package(package_dir)
+
+
+def test_export_source_snapshot_rejects_worktree_dirty_packaging(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "untracked.txt", "must not be released\n")
+    with pytest.raises(ReleasePackageError, match="WORKTREE"):
+        export_source_snapshot(repo, "WORKTREE", tmp_path / "snapshot")
+    with pytest.raises(ReleasePackageError, match="WORKTREE"):
+        build_release_package(repo, "WORKTREE", tmp_path / "package", logs_dir=tmp_path / "logs")
 
 
 def test_archive_release_package_is_reproducible_and_matches_package_manifest(

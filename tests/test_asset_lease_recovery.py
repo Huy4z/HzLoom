@@ -27,6 +27,22 @@ from hzloom.visual_components import VisualComponents
 LEGACY_PROJECTS = Path(__file__).parent / "fixtures" / "legacy" / "cases"
 
 
+def _seed_legacy_hud(project_dir: Path) -> None:
+    hud_dir = project_dir / "escape_hatch" / "hud"
+    hud_dir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "hud_backplate.png",
+        "hud_foreground.png",
+        "cover_resolved.png",
+        "background_resolved.png",
+        "timecode_0000.png",
+    ):
+        source = project_dir / "legacy-art" / name
+        target = hud_dir / name
+        if source.is_file():
+            target.write_bytes(source.read_bytes())
+
+
 class _FakeEscapeHatchRunner(EscapeHatchRunner):
     def export_scene(
         self,
@@ -113,7 +129,11 @@ class _BlockingPreviewRunner(PreviewRunner):
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         self.started.set()
         assert self.release.wait(timeout=5.0)
         output_png.parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +156,11 @@ class _BlockingPreviewRunner(PreviewRunner):
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         output_mp4.write_bytes(b"FAKE-CLIP")
 
 
@@ -187,6 +211,7 @@ def test_store_reopen_recovers_uncommitted_residue_without_removing_committed_or
 ) -> None:
     root = tmp_path / "projects"
     shutil.copytree(LEGACY_PROJECTS, root)
+    _seed_legacy_hud(root / "legacy-manual-scene")
     store = FilesystemProjectStore(root)
 
     committed_audio = "inputs/audio_112233445566.wav"
@@ -333,6 +358,7 @@ def test_active_preview_blocks_conflicting_asset_replacement_until_finished(tmp_
 def test_active_render_blocks_cover_only_upload_and_scene_blend_overwrite(tmp_path: Path) -> None:
     root = tmp_path / "projects"
     shutil.copytree(LEGACY_PROJECTS, root)
+    _seed_legacy_hud(root / "legacy-manual-scene")
     store = FilesystemProjectStore(root)
     runner = _BlockingRenderRunner()
     client = TestClient(

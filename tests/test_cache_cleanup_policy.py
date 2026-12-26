@@ -48,7 +48,11 @@ class _PreviewRunnerStub(PreviewRunner):
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         output_png.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (32, 18), color=(30, 90, 180)).save(output_png, format="PNG")
 
@@ -69,7 +73,11 @@ class _PreviewRunnerStub(PreviewRunner):
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
+        del cancel_event, stall_timeout_sec, on_process_started
         output_mp4.parent.mkdir(parents=True, exist_ok=True)
         output_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
 
@@ -139,7 +147,7 @@ def _wait_render_done(client: TestClient, pid: str) -> dict[str, Any]:
 def test_preview_retention_keeps_current_and_fresh_previews_and_cleans_7_day_unused(
     tmp_path: Path,
 ) -> None:
-    clock = _FakeClock(datetime(2026, 1, 1, 12, 0, tzinfo=UTC))
+    clock = _FakeClock(datetime.now(UTC))
     store = FilesystemProjectStore(tmp_path / "projects")
     client = TestClient(
         create_app(
@@ -226,6 +234,7 @@ def _setup_full_project_with_scene_and_render(
     preview = client.post(f"/api/projects/{pid}/preview/frame", json={}).json()
     scene_path = root / pid / "scene.blend"
     scene_path.write_bytes(b"HAND-EDITED-SCENE-V5")
+    _seed_required_hud(root / pid)
     eh_patch = {
         "scene_blend_relpath": "scene.blend",
         "exported_sha256": "different-original-sha",
@@ -255,6 +264,19 @@ def _setup_full_project_with_scene_and_render(
         {"up": up, "preview": preview},
         output_url,
     )
+
+
+def _seed_required_hud(project_dir: Path) -> None:
+    hud_dir = project_dir / "escape_hatch" / "hud"
+    hud_dir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "hud_backplate.png",
+        "hud_foreground.png",
+        "cover_resolved.png",
+        "background_resolved.png",
+        "timecode_0000.png",
+    ):
+        (hud_dir / name).write_bytes(_png_bytes((40, 60, 80)))
 
 
 def test_resumable_frames_kept_by_default_and_explicit_cleanup_warns_and_preserves_artifacts(

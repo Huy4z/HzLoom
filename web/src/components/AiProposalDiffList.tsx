@@ -98,7 +98,7 @@ export function AiProposalDiffList({
       {normalDiffs.length > 0 && (
         <div style={{ marginBottom: "10px" }}>
           <p className="card__subtitle" style={{ marginBottom: "6px" }}>
-            常规视觉参数建议（默认勾选）
+            常规参数建议（按建议默认勾选）
           </p>
           {normalDiffs.map(renderRow)}
         </div>

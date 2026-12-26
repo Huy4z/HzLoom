@@ -18,10 +18,30 @@ if _BENCH_DIR not in sys.path:
 from experiment_probe import verify_mp4_and_audio  # noqa: E402
 from fixture import SOURCE, build_fixture  # noqa: E402
 
+from hzloom.ffmpeg_encoder import MediaValidationError  # noqa: E402
+from hzloom.output_verification import FfprobeOutputVerifier  # noqa: E402
 from hzloom.project_models import RenderState  # noqa: E402
 from hzloom.project_store import FilesystemProjectStore  # noqa: E402
 from hzloom.render_models import FullRenderRequest  # noqa: E402
 from hzloom.render_service import RenderService  # noqa: E402
+from hzloom.render_speedup_policy import RenderSpeedupPolicy  # noqa: E402
+
+BENCHMARK_SPEEDUP_POLICY = RenderSpeedupPolicy(allow_benchmark_overrides=True)
+
+
+class _FailOnceOutputVerifier:
+    """Delegate real ffprobe verification, optionally failing one export on demand."""
+
+    def __init__(self) -> None:
+        self._inner = FfprobeOutputVerifier()
+        self.fail_next = False
+
+    def verify_mp4(self, **kwargs: Any) -> Any:
+        result = self._inner.verify_mp4(**kwargs)
+        if self.fail_next:
+            self.fail_next = False
+            raise MediaValidationError("Simulated output verification failure for protection check")
+        return result
 
 
 def _wait_terminal(
@@ -67,6 +87,30 @@ def _verify_positions(duration_sec: float) -> list[float]:
     return [round(duration_sec * 0.5, 2)]
 
 
+def validate_resume_skipped_frames(
+    *,
+    total_frames: int,
+    cancelled_completed_frames: int,
+    skipped_frames: int,
+    cancel_at_frames: int,
+) -> None:
+    """Assert resume skipped exactly the cancelled frames and rendered the remainder."""
+    if cancelled_completed_frames < cancel_at_frames:
+        raise RuntimeError(
+            f"Cancel stopped at {cancelled_completed_frames} frames, "
+            f"before target {cancel_at_frames}"
+        )
+    if skipped_frames != cancelled_completed_frames:
+        raise RuntimeError(
+            "Resume must skip exactly the cancelled valid frames: "
+            f"skipped={skipped_frames}, cancelled={cancelled_completed_frames}"
+        )
+    if not 0 < skipped_frames < total_frames:
+        raise RuntimeError(
+            f"Resume skipped invalid frame count: skipped={skipped_frames}/{total_frames}"
+        )
+
+
 def _run_v1_protection_step(
     out_dir: Path,
     *,
@@ -77,7 +121,12 @@ def _run_v1_protection_step(
 ) -> dict[str, Any]:
     fixture_dir = out_dir / "v1_protect_fixture"
     project_id = build_fixture(fixture_dir, duration_sec, source)
-    service = RenderService(store=FilesystemProjectStore(fixture_dir / "projects"))
+    verifier = _FailOnceOutputVerifier()
+    service = RenderService(
+        store=FilesystemProjectStore(fixture_dir / "projects"),
+        output_verifier=verifier,
+        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+    )
     output_mp4 = fixture_dir / "projects" / project_id / "output" / "final_1080p60.mp4"
     v1_sha = _render_baseline_v1(service, project_id, output_mp4)
     service.start_render(
@@ -90,9 +139,22 @@ def _run_v1_protection_step(
     preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
     if not preserved:
         raise RuntimeError("Previous published MP4 changed after cancelled export")
+    verifier.fail_next = True
+    service.start_render(
+        project_id,
+        FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression),
+    )
+    failed = _wait_terminal(service, project_id)
+    if failed.status != "failed":
+        raise RuntimeError(f"Expected failed export, got {failed.status}")
+    failure_preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
+    if not failure_preserved:
+        raise RuntimeError("Previous published MP4 changed after failed export")
     return {
         "previous_mp4_preserved_on_cancel": preserved,
+        "previous_mp4_preserved_on_failure": failure_preserved,
         "cancelled_frames_completed": cancelled.completed_frames,
+        "failed_status": failed.status,
     }
 
 
@@ -120,13 +182,14 @@ def _run_partial_cancel_and_resume(
         FullRenderRequest(preset="1080p60", resume=True, png_compression=resume_compression),
     )
     resumed = _wait_terminal(service, project_id)
-    if resumed.status != "completed" or not (
-        cancel_at_frames <= resumed.skipped_frames < resumed.total_frames
-    ):
-        raise RuntimeError(
-            f"Partial resume did not skip expected subset: status={resumed.status}, "
-            f"skipped={resumed.skipped_frames}/{resumed.total_frames}"
-        )
+    if resumed.status != "completed":
+        raise RuntimeError(f"Partial resume failed: status={resumed.status}")
+    validate_resume_skipped_frames(
+        total_frames=resumed.total_frames,
+        cancelled_completed_frames=cancelled.completed_frames,
+        skipped_frames=resumed.skipped_frames,
+        cancel_at_frames=cancel_at_frames,
+    )
     media = verify_mp4_and_audio(
         output_mp4,
         wav,
@@ -175,6 +238,7 @@ def _format_lifecycle_summary(
     png_compression: int,
     actual_dur: float,
     v1_preserved: bool,
+    v1_failure_preserved: bool,
     cancelled: RenderState,
     resumed: RenderState,
     resumed_media: dict[str, Any],
@@ -188,6 +252,7 @@ def _format_lifecycle_summary(
         "duration_sec": round(actual_dur, 4),
         "total_frames": resumed.total_frames,
         "previous_mp4_preserved_on_cancel": v1_preserved,
+        "previous_mp4_preserved_on_failure": v1_failure_preserved,
         "cancel_stage": {
             "status": cancelled.status,
             "completed_frames": cancelled.completed_frames,
@@ -235,7 +300,10 @@ def _run_rollback_fixture(
     p2_id = build_fixture(p2_dir, duration_sec, source)
     p2_wav = p2_dir / "signal.wav"
     actual_dur = _wav_duration(p2_wav)
-    p2_svc = RenderService(store=FilesystemProjectStore(p2_dir / "projects"))
+    p2_svc = RenderService(
+        store=FilesystemProjectStore(p2_dir / "projects"),
+        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+    )
     p2_mp4 = p2_dir / "projects" / p2_id / "output" / "final_1080p60.mp4"
     _, rb_completed, _ = _run_partial_cancel_and_resume(
         p2_svc,
@@ -264,7 +332,10 @@ def _run_partial_and_encode_fixture(
     p1_wav = p1_dir / "signal.wav"
     actual_dur = _wav_duration(p1_wav)
     positions = _verify_positions(actual_dur)
-    p1_svc = RenderService(store=FilesystemProjectStore(p1_dir / "projects"))
+    p1_svc = RenderService(
+        store=FilesystemProjectStore(p1_dir / "projects"),
+        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+    )
     p1_mp4 = p1_dir / "projects" / p1_id / "output" / "final_1080p60.mp4"
     cancelled, resumed, resumed_media = _run_partial_cancel_and_resume(
         p1_svc,
@@ -326,6 +397,7 @@ def run_lifecycle_verification(
         png_compression=png_compression,
         actual_dur=actual_dur,
         v1_preserved=bool(v1_info["previous_mp4_preserved_on_cancel"]),
+        v1_failure_preserved=bool(v1_info["previous_mp4_preserved_on_failure"]),
         cancelled=cancelled,
         resumed=resumed,
         resumed_media=resumed_media,

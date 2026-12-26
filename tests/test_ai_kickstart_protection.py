@@ -102,8 +102,9 @@ class _FakeVerifier:
         expected_fps: int,
         expected_duration_sec: float,
         cancel_event: threading.Event,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> OutputVerificationResult:
-        del mp4_path, cancel_event
+        del mp4_path, cancel_event, on_process_started
         return OutputVerificationResult(
             width=expected_width,
             height=expected_height,
@@ -188,10 +189,10 @@ def _make_env(
     return client, store, gateway
 
 
-def _sample_kickstart_reply() -> str:
+def _sample_kickstart_reply(*, template_id: str = "anime-ambient") -> str:
     return json.dumps(
         {
-            "template_id": "anime-ambient",
+            "template_id": template_id,
             "visual_components": {
                 "cover": {"shape": "circle", "glow_enabled": True},
                 "spectrum": {"style": "radial", "primary_color": "#1E88E5"},
@@ -251,7 +252,8 @@ def test_kickstart_propose_is_non_mutating_protects_hand_edits_and_returns_notes
     assert diff_fields["template_id"]["default_selected"] is False
     assert diff_fields["track.artist"]["sensitive"] is True
     assert diff_fields["track.artist"]["default_selected"] is False
-    assert diff_fields["visual_components.spectrum.style"]["default_selected"] is True
+    assert diff_fields["visual_components.spectrum.style"]["default_selected"] is False
+    assert diff_fields["visual_components.background.mode"]["default_selected"] is False
 
     assert client.get(f"/api/projects/{pid}").json()["edit_version"] == analyzed["edit_version"]
     assert client.get(f"/api/projects/{pid}/notes").json()["content"] == "我的手写笔记"
@@ -261,7 +263,9 @@ def test_kickstart_propose_is_non_mutating_protects_hand_edits_and_returns_notes
 
 
 def test_kickstart_apply_checks_notes_version_before_writing(tmp_path: Path) -> None:
-    client, _store, _gateway = _make_env(tmp_path, responses=[_sample_kickstart_reply()])
+    client, _store, _gateway = _make_env(
+        tmp_path, responses=[_sample_kickstart_reply(template_id="cyber-hud")]
+    )
     pid = client.post("/api/projects", json={"name": "Notes Guard"}).json()["project_id"]
     client.put(f"/api/projects/{pid}/notes", json={"content": "原有手写宣发笔记"})
     _upload_audio(client, pid)

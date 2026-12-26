@@ -11,7 +11,7 @@ from pathlib import Path
 
 from hzloom.asset_leases import FileLeaseHandle
 from hzloom.models import AudioFeatures
-from hzloom.project_errors import InvalidProjectPathError
+from hzloom.project_errors import InvalidProjectPathError, ProjectInUseError
 from hzloom.project_models import PROJECT_ID_PATTERN, ProjectStatus, SongProject
 from hzloom.project_occupancy import OccupancyHandle
 
@@ -138,7 +138,9 @@ class ProjectStore(ABC):
         *,
         holder: str,
         block_replace: bool = False,
+        is_alive: Callable[[], bool] | None = None,
     ) -> FileLeaseHandle:
+        del project_id, relpaths, holder, block_replace, is_alive
         return FileLeaseHandle()
 
     def snapshot_and_lease(
@@ -159,7 +161,12 @@ class ProjectStore(ABC):
         return False
 
     def blocking_lease_holder(self, project_id: str, relpaths: Iterable[str]) -> str | None:
-        return None
+        holders = self.blocking_lease_holders(project_id, relpaths)
+        return holders[0] if holders else None
+
+    def blocking_lease_holders(self, project_id: str, relpaths: Iterable[str]) -> list[str]:
+        del project_id, relpaths
+        return []
 
     def defer_asset_cleanup(self, project_id: str, relpath: str) -> None:
         self.remove_asset(project_id, relpath)
@@ -175,6 +182,39 @@ class ProjectStore(ABC):
     ) -> OccupancyHandle:
         return OccupancyHandle()
 
+    def acquire_guarded_project_occupancy(
+        self,
+        project_id: str,
+        *,
+        kind: str,
+        holder: str,
+        holder_fn: Callable[[], str] | None = None,
+        is_alive: Callable[[], bool] | None = None,
+        blocking_kinds: Iterable[str] | None = None,
+        include_blocking_leases: bool = False,
+    ) -> OccupancyHandle:
+        """Atomically check blockers and acquire a project occupancy.
+
+        Backends with a deletion gate must perform the blocker check and
+        occupancy acquisition under the same lock as deletion reservation.
+        The default fallback conservatively rejects any active occupancy or
+        file lease when kind filtering is requested, then delegates to
+        ``acquire_project_occupancy`` so deletion checks in that method still
+        apply.
+        """
+        if blocking_kinds is None or tuple(blocking_kinds):
+            blockers = self.active_project_occupancies(project_id)
+            if blockers:
+                raise ProjectInUseError(project_id, blockers)
+        del include_blocking_leases
+        return self.acquire_project_occupancy(
+            project_id,
+            kind=kind,
+            holder=holder,
+            holder_fn=holder_fn,
+            is_alive=is_alive,
+        )
+
     def register_tracked_process(
         self,
         project_id: str,
@@ -187,8 +227,14 @@ class ProjectStore(ABC):
         return OccupancyHandle()
 
     def active_project_occupancies(
-        self, project_id: str, *, exclude_kinds: Iterable[str] = ()
+        self,
+        project_id: str,
+        *,
+        exclude_kinds: Iterable[str] = (),
+        include_lease_holders: bool = True,
+        blocking_lease_holders_only: bool = False,
     ) -> list[str]:
+        del project_id, exclude_kinds, include_lease_holders, blocking_lease_holders_only
         return []
 
     @abstractmethod

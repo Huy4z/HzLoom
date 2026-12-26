@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import secrets
 import threading
@@ -10,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 from hzloom.cache_cleanup import DEFAULT_PREVIEW_RETENTION_DAYS, cleanup_expired_previews
 from hzloom.gpu_queue import (
@@ -35,6 +37,7 @@ from hzloom.preview_planning import (
     prepare_frame_plan,
     verify_pinned_inputs,
 )
+from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, ProcessCancelledError
 from hzloom.project_models import SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
 from hzloom.published_artifacts import record_published_preview, staged_preview_path
@@ -72,6 +75,7 @@ class PreviewJobService:
         now_fn: Callable[[], datetime] | None = None,
         retention_days: int = DEFAULT_PREVIEW_RETENTION_DAYS,
         sync_queue_timeout_sec: float = DEFAULT_SYNC_QUEUE_TIMEOUT_SEC,
+        stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
     ) -> None:
         self._store = store
         self._runner = runner
@@ -79,6 +83,7 @@ class PreviewJobService:
         self._queue = gpu_queue or SharedGpuQueue(now_fn=self._now_fn)
         self._retention_days = retention_days
         self._sync_queue_timeout_sec = sync_queue_timeout_sec
+        self._stall_timeout_sec = stall_timeout_sec
         self._meta_lock = threading.RLock()
         self._meta_by_id: dict[str, _PreviewJobMeta] = {}
 
@@ -139,44 +144,75 @@ class PreviewJobService:
             created_at=self._now_fn(),
         )
 
-    def _invoke_runner(self, plan: PreparedPreviewPlan, staged_path: Path) -> None:
+    def _process_started_callback(
+        self, plan: PreparedPreviewPlan, job_id: str
+    ) -> Callable[[int], Callable[[], None] | None]:
+        def _on_started(pid: int) -> Callable[[], None] | None:
+            handle = self._store.register_tracked_process(
+                plan.project_id,
+                pid=pid,
+                kind="preview_process",
+                holder=f"局部真渲染预览子进程 {job_id} (PID {pid})",
+            )
+            return handle.release
+
+        return _on_started
+
+    @staticmethod
+    def _filter_runner_kwargs(
+        method: Callable[..., object], kwargs: dict[str, object]
+    ) -> dict[str, object]:
+        params = inspect.signature(method).parameters
+        if any(param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()):
+            return kwargs
+        return {key: value for key, value in kwargs.items() if key in params}
+
+    def _invoke_runner(
+        self,
+        plan: PreparedPreviewPlan,
+        staged_path: Path,
+        *,
+        cancel_event: threading.Event,
+        job_id: str,
+    ) -> None:
         cover = None if plan.use_custom_scene else plan.inputs.cover_path
         background = None if plan.use_custom_scene else plan.inputs.background_path
+        common: dict[str, object] = {
+            "project_id": plan.project_id,
+            "template_id": plan.effective_template_id,
+            "components": plan.effective_components,
+            "audio_path": plan.inputs.audio_path,
+            "audio_features_path": plan.inputs.features_path,
+            "cover_path": cover,
+            "background_path": background,
+            "width": plan.width,
+            "height": plan.height,
+            "custom_scene_blend": plan.custom_scene_blend,
+            "cancel_event": cancel_event,
+            "stall_timeout_sec": self._stall_timeout_sec,
+            "on_process_started": self._process_started_callback(plan, job_id),
+        }
         if plan.kind == "frame":
             assert plan.frame_time_sec is not None
-            self._runner.render_frame(
-                project_id=plan.project_id,
-                template_id=plan.effective_template_id,
-                components=plan.effective_components,
-                audio_path=plan.inputs.audio_path,
-                audio_features_path=plan.inputs.features_path,
-                cover_path=cover,
-                background_path=background,
-                output_png=staged_path,
-                frame_time_sec=plan.frame_time_sec,
-                width=plan.width,
-                height=plan.height,
-                custom_scene_blend=plan.custom_scene_blend,
-            )
+            frame_kwargs = {
+                **common,
+                "output_png": staged_path,
+                "frame_time_sec": plan.frame_time_sec,
+            }
+            filtered = self._filter_runner_kwargs(self._runner.render_frame, frame_kwargs)
+            cast(Any, self._runner).render_frame(**filtered)
             return
         assert plan.start_sec is not None and plan.duration_sec is not None
         assert plan.fps is not None
-        self._runner.render_clip(
-            project_id=plan.project_id,
-            template_id=plan.effective_template_id,
-            components=plan.effective_components,
-            audio_path=plan.inputs.audio_path,
-            audio_features_path=plan.inputs.features_path,
-            cover_path=cover,
-            background_path=background,
-            output_mp4=staged_path,
-            start_sec=plan.start_sec,
-            duration_sec=plan.duration_sec,
-            width=plan.width,
-            height=plan.height,
-            fps=plan.fps,
-            custom_scene_blend=plan.custom_scene_blend,
-        )
+        clip_kwargs = {
+            **common,
+            "output_mp4": staged_path,
+            "start_sec": plan.start_sec,
+            "duration_sec": plan.duration_sec,
+            "fps": plan.fps,
+        }
+        filtered = self._filter_runner_kwargs(self._runner.render_clip, clip_kwargs)
+        cast(Any, self._runner).render_clip(**filtered)
 
     def _render_plan(
         self, plan: PreparedPreviewPlan, job_id: str, cancel_event: threading.Event
@@ -188,12 +224,12 @@ class PreviewJobService:
         staged_path = staged_preview_path(plan.output_path)
         try:
             plan.output_path.parent.mkdir(parents=True, exist_ok=True)
-            self._invoke_runner(plan, staged_path)
+            self._invoke_runner(plan, staged_path, cancel_event=cancel_event, job_id=job_id)
             if not self._queue.begin_commit(job_id):
                 staged_path.unlink(missing_ok=True)
                 return None
             os.replace(staged_path, plan.output_path)
-        except PreviewRenderError:
+        except (PreviewRenderError, ProcessCancelledError):
             staged_path.unlink(missing_ok=True)
             raise
         except Exception as exc:

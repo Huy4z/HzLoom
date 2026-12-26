@@ -16,6 +16,9 @@ interface TruePreviewPanelProps {
   selectedDurationSec: number;
   frameArtifact: PreviewArtifactResponse | null;
   clipArtifact: PreviewArtifactResponse | null;
+  frameArtifactVersion?: number | null;
+  clipArtifactVersion?: number | null;
+  currentEditVersion?: number;
   frameJob?: PreviewJobResponse | null;
   clipJob?: PreviewJobResponse | null;
   hasCustomScene?: boolean;
@@ -35,6 +38,18 @@ function isJobActive(job: PreviewJobResponse | null | undefined): boolean {
       (job.status === "queued" ||
         job.status === "running" ||
         job.status === "cancelling"),
+  );
+}
+
+function isArtifactStale(
+  version: number | null | undefined,
+  currentEditVersion: number | undefined,
+): boolean {
+  return (
+    version !== null &&
+    version !== undefined &&
+    currentEditVersion !== undefined &&
+    version < currentEditVersion
   );
 }
 
@@ -104,6 +119,9 @@ export function TruePreviewPanel({
   selectedDurationSec,
   frameArtifact,
   clipArtifact,
+  frameArtifactVersion = null,
+  clipArtifactVersion = null,
+  currentEditVersion,
   frameJob = null,
   clipJob = null,
   hasCustomScene = false,
@@ -119,6 +137,14 @@ export function TruePreviewPanel({
   const frameTime = selectedStartSec + selectedDurationSec * 0.45;
   const frameActive = renderingKind === "frame" || isJobActive(frameJob);
   const clipActive = renderingKind === "clip" || isJobActive(clipJob);
+  const frameArtifactStale = isArtifactStale(
+    frameArtifactVersion,
+    currentEditVersion,
+  );
+  const clipArtifactStale = isArtifactStale(
+    clipArtifactVersion,
+    currentEditVersion,
+  );
 
   return (
     <section className="card" data-testid="true-preview-panel">
@@ -245,13 +271,31 @@ export function TruePreviewPanel({
                 <strong>单帧静态快览</strong>
                 <div className="actions-row">
                   {frameArtifact && (
-                    <span
-                      className={`pill ${frameArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
-                    >
-                      {frameArtifact.cache_hit
-                        ? "缓存命中"
-                        : `Blender 实时渲染 · ${frameArtifact.elapsed_sec.toFixed(2)}s`}
-                    </span>
+                    <>
+                      <span
+                        className={`pill ${frameArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
+                      >
+                        {frameArtifact.cache_hit
+                          ? "缓存命中"
+                          : `Blender 实时渲染 · ${frameArtifact.elapsed_sec.toFixed(2)}s`}
+                      </span>
+                      {frameArtifactVersion !== null && (
+                        <span
+                          className="pill"
+                          data-testid="frame-artifact-version"
+                        >
+                          基于编辑版本 v{frameArtifactVersion}
+                        </span>
+                      )}
+                      {frameArtifactStale && (
+                        <span
+                          className="pill pill--accent"
+                          data-testid="stale-frame-artifact"
+                        >
+                          旧版本预览（当前 v{currentEditVersion}）
+                        </span>
+                      )}
+                    </>
                   )}
                   {onForceRefreshFrame && (
                     <button
@@ -269,12 +313,26 @@ export function TruePreviewPanel({
               {frameJob && (
                 <PreviewJobBanner job={frameJob} onCancelJob={onCancelJob} />
               )}
+              {frameArtifactStale && (
+                <div
+                  className="alert alert--reminder"
+                  role="status"
+                  data-testid="stale-frame-artifact-notice"
+                >
+                  <span>
+                    单帧预览基于旧版本 v{frameArtifactVersion}，当前已保存版本为
+                    v{currentEditVersion}，请重新预览以免误判当前效果。
+                  </span>
+                </div>
+              )}
               {frameArtifact ? (
                 <img
                   key={`${frameArtifact.filename}-${frameArtifact.created_at}`}
                   src={frameArtifact.url}
                   alt="Blender 单帧真渲染预览"
                   className="preview-media"
+                  data-stale={frameArtifactStale ? "true" : "false"}
+                  style={frameArtifactStale ? { opacity: 0.55 } : undefined}
                 />
               ) : (
                 <div className="empty-hint">
@@ -288,13 +346,31 @@ export function TruePreviewPanel({
                 <strong>局部动效短片（带原声）</strong>
                 <div className="actions-row">
                   {clipArtifact && (
-                    <span
-                      className={`pill ${clipArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
-                    >
-                      {clipArtifact.cache_hit
-                        ? "缓存命中"
-                        : `Blender 实时渲染 · ${clipArtifact.elapsed_sec.toFixed(2)}s`}
-                    </span>
+                    <>
+                      <span
+                        className={`pill ${clipArtifact.cache_hit ? "pill--ok" : "pill--accent"}`}
+                      >
+                        {clipArtifact.cache_hit
+                          ? "缓存命中"
+                          : `Blender 实时渲染 · ${clipArtifact.elapsed_sec.toFixed(2)}s`}
+                      </span>
+                      {clipArtifactVersion !== null && (
+                        <span
+                          className="pill"
+                          data-testid="clip-artifact-version"
+                        >
+                          基于编辑版本 v{clipArtifactVersion}
+                        </span>
+                      )}
+                      {clipArtifactStale && (
+                        <span
+                          className="pill pill--accent"
+                          data-testid="stale-clip-artifact"
+                        >
+                          旧版本预览（当前 v{currentEditVersion}）
+                        </span>
+                      )}
+                    </>
                   )}
                   {onForceRefreshClip && (
                     <button
@@ -312,14 +388,29 @@ export function TruePreviewPanel({
               {clipJob && (
                 <PreviewJobBanner job={clipJob} onCancelJob={onCancelJob} />
               )}
+              {clipArtifactStale && (
+                <div
+                  className="alert alert--reminder"
+                  role="status"
+                  data-testid="stale-clip-artifact-notice"
+                >
+                  <span>
+                    局部动效预览基于旧版本 v{clipArtifactVersion}
+                    ，当前已保存版本为 v{currentEditVersion}
+                    ，请重新预览以免误判当前效果。
+                  </span>
+                </div>
+              )}
               {clipArtifact ? (
                 <video
                   key={`${clipArtifact.filename}-${clipArtifact.created_at}`}
                   data-testid="true-preview-video"
+                  data-stale={clipArtifactStale ? "true" : "false"}
                   src={clipArtifact.url}
                   controls
                   playsInline
                   className="preview-media"
+                  style={clipArtifactStale ? { opacity: 0.55 } : undefined}
                 />
               ) : (
                 <div className="empty-hint">

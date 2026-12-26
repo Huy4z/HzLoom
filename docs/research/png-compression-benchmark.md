@@ -13,7 +13,7 @@
 1. **PNG 压缩档位（15 vs 10 / 5 / 0）未通过 `#32` 峰值磁盘门槛（`<= 1.5x`）**：
    - **根因发现**：Blender 5.1.2 的 PNG 写出器按整数截断 `zlib_level = int(compression * 9 / 100)` 映射 libpng/zlib 压缩级别（0–9）。因此**现行基线 `15` 已是最小非零压缩档 `zlib level 1`**（区间 `12..22`），而候选 **`10`**、**`5`** 与诊断档 **`0`**（整个 `0..11` 区间）在 Blender 内部完全等价地坍缩为 **`zlib level 0`（无压缩存储块 `deflate_btype=0`）**。
    - **标准整片 3 组交替对照（1080p60、20 秒、1,198 帧，`png15` vs `png5`）**：
-     - 端到端中位耗时从 **552.84 秒**降至 **473.89 秒**（减少 **78.96 秒 / 14.28%**，三组交替方向一致且像素完全 0 误差）。
+     - 端到端中位耗时从 **552.84 秒**降至 **473.89 秒**（减少 **78.96 秒 / 14.28%**，三组交替方向一致且像素完全 0 误差，但基线/候选极差均超过 `10%` 且耗时区间重叠，计时结果属于不确定噪声，未通过计时稳定性门槛）。
      - 但单次导出帧文件与任务临时文件峰值从 **2.365 GB** 暴增至 **7.519 GB**（**3.1788 倍**），远超 `#32` 规定的 **`<= 1.5x`** 上限，且 FFmpeg 编码中位耗时因读取 3.2 倍 PNG 数据而从 **5.11 秒**增至 **6.13 秒**（`+1.02 秒`）。
      - 由于 `10`、`5`、`0` 在 Blender 5.1.2 均输出逐字节等长的无压缩 IDAT 流（**3.18x 磁盘峰值**），在保留 Blender 内置 PNG 输出的前提下，不存在介于 `15`（zlib level 1）与无压缩（zlib level 0）之间的中间压缩档。
 2. **批次渲染诊断（`render(animation=True)` vs `write_still=True`，固定 `png_compression = 15`）未达标**：
@@ -67,7 +67,7 @@
 
 ## 3. Step A：短窗口交替筛选（15 / 10 / 5 / 0）
 
-在标准 `cyber-hud` `1080p60` 工程上先执行 60 帧预热（`25.93s`），再按 3 组镜像交替顺序（Pair 1: `15 -> 10 -> 5 -> 0`；Pair 2: `0 -> 5 -> 10 -> 15`；Pair 3: `15 -> 10 -> 5 -> 0`）运行 360 帧窗口（前 60 帧预热、第 61–360 帧稳态），每次均保存完整 PNG 并运行真实 FFmpeg NVENC 编码。
+在标准 `cyber-hud` `1080p60` 工程上先执行 60 帧预热（`25.93s`，历史数据仅预热基线 `15`；现行工具已对每个正式档位各执行一次不计成绩预跑），再按 3 组镜像交替顺序（Pair 1: `15 -> 10 -> 5 -> 0`；Pair 2: `0 -> 5 -> 10 -> 15`；Pair 3: `15 -> 10 -> 5 -> 0`）运行 360 帧窗口（前 60 帧预热、第 61–360 帧稳态），每次均保存完整 PNG 并运行真实 FFmpeg NVENC 编码。
 
 ### 3.1 逐轮原始数据
 
@@ -102,13 +102,13 @@
 
 ## 4. Step B：完整标准导出交替对照（1080p60、20 秒、1,198 帧）
 
-经由真实 `RenderService` + `SharedGpuQueue` + `BlenderFullRenderRunner` + `FfprobeOutputVerifier` 执行。先运行 1 趟不计成绩的完整基线预热（`warmup: 507.14s`），再按交替顺序（Pair 1: `15 -> 5`；Pair 2: `5 -> 15`；Pair 3: `15 -> 5`）运行 3 组完整导出，每次使用全新工程副本与全新帧目录（`resume = False`）。
+经由真实 `RenderService` + `SharedGpuQueue` + `BlenderFullRenderRunner` + `FfprobeOutputVerifier` 执行。历史采集先运行 1 趟不计成绩的完整基线预热（`warmup: 507.14s`），再按交替顺序（Pair 1: `15 -> 5`；Pair 2: `5 -> 15`；Pair 3: `15 -> 5`）运行 3 组完整导出，每次使用全新工程副本与全新帧目录（`resume = False`）。现行 `png_experiment.py` 已按决议 `#24` 为每个正式条件各运行 1 次不计成绩预跑（`warmup_png15` 与 `warmup_png5`），因此历史数据缺少候选 `png5` 预跑，采用门槛按 fail-closed 判为 `insufficient_warmup_runs`。
 
 ### 4.1 逐轮原始数据
 
 | 运行名 | Pair | PNG | 端到端总耗时 (s) | Blender (s) | FFmpeg (s) | 校验+收尾 (s) | 稳态 FPS | 帧周期 P50 / P95 (ms) | PNG 字节 (GB) | 峰值帧+临时 (GB) | 音画偏移 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `warmup` | 0 | 15 | 507.14 | 480.92 | 4.95 | 14.32 | 2.488 | 398.1 / 428.0 | 2.313 | 2.365 | 0.0 |
+| `warmup` | 0 | 15 | 507.14 | 480.92 | 4.95 | 14.177 | 2.488 | 401.66 / 434.835 | 2.313 | 2.365 | 0.0 |
 | `p1_png15` | 1 | 15 | 514.55 | 486.92 | 6.38 | 14.27 | 2.469 | 401.3 / 429.0 | 2.313 | 2.365 | 0.0 |
 | `p1_png5` | 1 | 5 | 473.89 | 438.66 | 5.97 | 17.97 | 2.738 | 363.1 / 391.8 | 7.466 | 7.519 | 0.0 |
 | `p2_png5` | 2 | 5 | 440.84 | 405.31 | 6.13 | 18.15 | 2.946 | 337.9 / 366.6 | 7.466 | 7.519 | 0.0 |
@@ -120,15 +120,17 @@
 
 | `#32` 采用门槛 | 要求 | `png15` 基线 | `png5` 候选 | 实测结果 | 判定 |
 | --- | --- | ---: | ---: | --- | --- |
-| 有效交替完整导出组数 | `>= 3` 组 | 3 趟 | 3 趟 | 3 组配对（含 1 趟预热） | **PASS** |
+| 有效交替完整导出组数 | `>= 3` 组 | 3 趟 | 3 趟 | 3 组正式配对（历史仅含 1 趟基线预热） | **PASS** |
+| 每个正式条件不计成绩预跑 | 每个正式条件 `>= 1` 次 | 1 趟 | 缺候选预跑 | 历史数据仅记录基线 `png15` 预跑，缺少 `png5` 预跑（现行工具已修复为每条件各预热 1 次） | **FAIL (`insufficient_warmup_runs`)** |
 | 整片端到端中位耗时下降 | `>= 10.0%` | `552.84s` | `473.89s` | **`-78.96s` (`-14.28%`)** | **PASS** |
 | 配对重复方向一致 | 全部配对变快 | — | — | Pair 1 `+40.66s`、Pair 2 `+112.00s`、Pair 3 `+55.56s` | **PASS** |
-| 改善超出基线自然波动 | 减少量 > 基线极差 | 极差 `67.47s` (`12.20%`) | 极差 `85.61s` (`18.07%`) | `78.96s > 67.47s`（注：连续 1 小时笔记本热漂移导致基线极差 > 10%，区间有重叠） | **PASS（带热漂移噪声警告）** |
+| 计时稳定性与改善超出波动 | 减少量 > 基线极差且 > 候选极差；两组极差 `<= 10%`；耗时区间不重叠 | 极差 `67.47s` (`12.20%`)，最小 `514.55s` | 极差 `85.61s` (`18.07%`)，最大 `526.46s` | `78.96s > 67.47s` 但 `< 85.61s`；两组极差均 `> 10%`；区间重叠（`514.55s < 526.46s`） | **FAIL / 不确定 (`baseline_spread_exceeds_limit`, `candidate_spread_exceeds_limit`, `improvement_within_candidate_spread`, `timing_ranges_overlap`)** |
 | 帧与任务临时文件峰值占用 | **`<= 1.50x`** | `2,365,476,763 B` (`2.365 GB`) | `7,519,365,651 B` (`7.519 GB`) | **`3.1788x`** | **FAIL (`peak_disk_exceeds_limit`)** |
 | FFmpeg 编码耗时观察 | 核查是否回归 | 中位 `5.11s` | 中位 `6.13s` | `+1.02s`（+20%，读盘量增至 3.2x） | 观察项 |
 | 关键帧像素一致性 | 解码 RGB `0/255` 一致 | — | — | 帧 `[1, 61, 300, 600, 900, 1198]` 全部 `mean=0.0, max=0.0` | **PASS** |
-| 成片媒体与音画同步 | 1080p60、BT.709、H.264/AAC | 全部通过 | 全部通过 | 6 趟全部 `1920x1080@60fps`, `bt709/tv`, `0.0ms` 音频偏移 | **PASS** |
-| **综合判定 (`adoption_gate.py`)** | 全部门槛通过 | — | — | `verdict = "retain_baseline"`, `failed_gates = ["peak_disk_exceeds_limit"]` | **NO-GO（保留基线 15）** |
+| 成片媒体与音画同步 | 1080p60、BT.709、H.264/AAC、`mp4_valid=true`、音画偏移 `<= 2.0ms` | 全部通过 | 全部通过 | 6 趟全部 `1920x1080@60fps`, `bt709/tv`, `mp4_valid=true`, `0.0ms` 音频偏移 | **PASS** |
+| 生命周期恢复与成片保护 | 真实取消仅补缺帧、只编码通过、取消/失败均保留上一成片 | — | — | Step C 记录取消保护与 41 帧续渲/只编码/回退续渲通过，但历史数据缺少失败保护字段 `previous_mp4_preserved_on_failure` | **FAIL (`missing_lifecycle_preservation_evidence`)** |
+| **综合判定 (`adoption_gate.py`)** | 全部门槛通过 | — | — | `verdict = "retain_baseline"`，`failed_gates = ["improvement_within_candidate_spread", "timing_ranges_overlap", "baseline_spread_exceeds_limit", "candidate_spread_exceeds_limit", "peak_disk_exceeds_limit", "insufficient_warmup_runs", "missing_lifecycle_preservation_evidence"]` | **NO-GO（保留基线 15）** |
 
 ---
 
@@ -139,10 +141,12 @@
 | 验收项 | 实测结果 | 判定 |
 | --- | --- | --- |
 | 新导出取消后保护上一份已发布 MP4 | 先完成基线 `v1` MP4；随后启动 `png=5` 导出并在第 40+ 帧真实取消，取消前后 `v1` MP4 SHA-256 完全一致 | **PASS** |
-| 真实取消 + 断点续渲只补缺帧 | 新建隔离工程以 `png=5` 渲染至第 **41** 帧真实取消（`status=cancelled`, `completed_frames=41`）；随后 `resume=True` 仅跳过已完好 **41 帧**、只补渲剩余 **139 帧**并发布完整 MP4 | **PASS** |
+| 真实取消 + 断点续渲只补缺帧 | 新建隔离工程以 `png=5` 渲染至第 **41** 帧真实取消（`status=cancelled`, `completed_frames=41`）；随后 `resume=True` 仅跳过已完好 **41 帧**、只补渲剩余 **139 帧**并发布完整 MP4；校验严格要求 `skipped_frames == cancel_stage.completed_frames` 且 `0 < skipped_frames < total_frames` | **PASS** |
 | 续渲成片媒体与音画同步 | `1920x1080`, `60.0 fps`, `h264/yuv420p`, `bt709/tv`, `aac 48kHz 2ch`, `nb_video_frames=179`, `av_sync_delta=0.0107s`, `audio_offset_ms=0.0ms` (`similarity=0.99993`) | **PASS** |
 | 完整帧严格只重编码 (`encode_only=True`) | `status=completed`, 耗时 `6.31s`，媒体规格与 `0.0ms` 音频对齐全部通过 | **PASS** |
 | 回退到基线 `15` 续渲复用有效帧 | 新建隔离工程以 `png=5` 渲染至第 **41** 帧取消，随后切回默认 `png=15` 执行 `resume=True`：`skipped_frames=41`，成功复用无损 PNG 帧并完成导出 | **PASS** |
+
+> 注：历史 Step C 数据仅记录取消保护字段 `previous_mp4_preserved_on_cancel=true`，未记录失败保护字段 `previous_mp4_preserved_on_failure`；现行 `png_lifecycle.py` 已新增失败导出保护验证并输出该字段，因此在缺少该证据时 `adoption_gate.py` fail-closed 判为 `missing_lifecycle_preservation_evidence`。
 
 ---
 

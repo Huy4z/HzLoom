@@ -267,3 +267,46 @@ def test_gpu_queue_wait_timeout_does_not_cancel_already_started_task() -> None:
         assert snap.result == "finished-after-start"
     finally:
         queue.shutdown()
+
+
+def test_gpu_queue_release_callback_exception_does_not_strand_following_jobs() -> None:
+    queue = SharedGpuQueue()
+
+    def _boom() -> None:
+        raise RuntimeError("callback failed")
+
+    try:
+        first = queue.submit("proj-a", "preview_frame", lambda _c: "first", on_release=_boom)
+        snap1 = queue.wait_for_result(first.task_id, timeout_sec=5.0)
+        assert snap1.status == "completed" and snap1.result == "first"
+        second = queue.submit("proj-b", "preview_frame", lambda _c: "second")
+        snap2 = queue.wait_for_result(second.task_id, timeout_sec=5.0)
+        assert snap2.status == "completed" and snap2.result == "second"
+    finally:
+        queue.shutdown()
+
+
+def test_gpu_queue_cancel_release_callback_exception_still_returns_cancelled() -> None:
+    queue = SharedGpuQueue()
+    running = threading.Event()
+    gate = threading.Event()
+
+    def _blocker(_cancel: threading.Event) -> str:
+        running.set()
+        assert gate.wait(timeout=5.0)
+        return "done"
+
+    def _boom() -> None:
+        raise RuntimeError("release failed")
+
+    try:
+        blocker = queue.submit("proj-a", "preview_frame", _blocker)
+        assert running.wait(timeout=5.0)
+        queued = queue.submit("proj-b", "preview_clip", lambda _c: "x", on_release=_boom)
+        cancelled = queue.cancel_task(queued.task_id)
+        assert cancelled is not None and cancelled.status == "cancelled"
+        gate.set()
+        assert queue.wait_for_result(blocker.task_id, timeout_sec=5.0).status == "completed"
+    finally:
+        gate.set()
+        queue.shutdown()

@@ -138,14 +138,22 @@ def _read_ram_gib() -> float:
     return 0.0
 
 
+def _read_storage_df(storage_path: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["df", "-T", str(storage_path)], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return "unknown"
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if len(lines) > 1:
+        return lines[1]
+    return lines[0] if lines else "unknown"
+
+
 def collect_environment_metadata(repo_root: Path, storage_path: Path) -> dict[str, Any]:
     """Capture git revision, hardware, driver, Blender, FFmpeg, and filesystem details."""
     blender_bin = find_blender_executable()
-    df_out = _run_cmd_line(["df", "-T", str(storage_path)])
-    df_lines = subprocess.run(
-        ["df", "-T", str(storage_path)], capture_output=True, text=True, check=False
-    ).stdout.splitlines()
-    fs_line = df_lines[1].strip() if len(df_lines) > 1 else df_out
     return {
         "git_commit": _run_cmd_line(["git", "rev-parse", "HEAD"], cwd=repo_root),
         "git_branch": _run_cmd_line(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo_root),
@@ -164,7 +172,7 @@ def collect_environment_metadata(repo_root: Path, storage_path: Path) -> dict[st
         "blender_version": _run_cmd_line([blender_bin, "--version"]),
         "ffmpeg_version": _run_cmd_line(["ffmpeg", "-version"]),
         "storage_path": str(storage_path.resolve()),
-        "storage_df": fs_line,
+        "storage_df": _read_storage_df(storage_path),
     }
 
 
@@ -197,4 +205,5 @@ def verify_mp4_and_audio(
         "quality": quality,
         "audio_alignment": audio_checks,
         "audio_max_offset_ms": round(max_offset, 4),
+        "mp4_valid": True,
     }

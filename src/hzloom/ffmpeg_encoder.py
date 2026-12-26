@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
@@ -34,7 +33,14 @@ def _parse_fps(rate_str: str | None) -> float:
         return 0.0
 
 
-def probe_media(media_path: str | Path) -> MediaProbeResult:
+def probe_media(
+    media_path: str | Path,
+    *,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
+) -> MediaProbeResult:
     """Inspect a rendered MP4 via ffprobe and return structured video/audio/color metadata."""
     path = Path(media_path)
     if not path.is_file():
@@ -51,11 +57,21 @@ def probe_media(media_path: str | Path) -> MediaProbeResult:
         "-count_frames",
         str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = run_monitored_subprocess(
+        cmd,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        merge_stderr=False,
+        on_process_started=on_process_started,
+    )
     if proc.returncode != 0:
-        raise RuntimeError(f"ffprobe failed for {path}: {proc.stderr}")
+        raise RuntimeError(f"ffprobe failed for {path}: {proc.stderr or proc.stdout}")
+    return _parse_probe_payload(path, proc.stdout)
 
-    data = json.loads(proc.stdout)
+
+def _parse_probe_payload(path: Path, raw_json: str) -> MediaProbeResult:
+    data = json.loads(raw_json)
     streams = data.get("streams", [])
     fmt = data.get("format", {})
 
@@ -165,6 +181,10 @@ def verify_mp4_decoded_frames(
     *,
     expected_size: tuple[int, int],
     duration_sec: float,
+    cancel_event: threading.Event | None = None,
+    stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
 ) -> dict[str, float]:
     """Decode start/mid/end frames from an MP4 and verify non-blank content and live motion."""
     path = Path(mp4_path)
@@ -179,41 +199,16 @@ def verify_mp4_decoded_frames(
     with tempfile.TemporaryDirectory(prefix="hzloom_mp4_check_") as tmpdir:
         for idx, ts in enumerate(sample_ts):
             check_png = Path(tmpdir) / f"decoded_{idx}.png"
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-v",
-                "error",
-                "-ss",
-                f"{ts:.4f}",
-                "-i",
-                str(path),
-                "-frames:v",
-                "1",
-                str(check_png),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0 or not check_png.is_file():
-                raise MediaValidationError(
-                    f"Failed to decode check frame at t={ts:.2f}s from {path}: "
-                    f"{proc.stderr or proc.stdout}"
-                )
-            with Image.open(check_png) as img:
-                if img.size != expected_size:
-                    raise MediaValidationError(
-                        f"Decoded MP4 frame size {img.size} != expected {expected_size}"
-                    )
-                rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
-            luma = float(
-                np.mean(0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2])
+            rgb, luma = _decode_and_check_frame(
+                path,
+                ts=ts,
+                check_png=check_png,
+                expected_size=expected_size,
+                cancel_event=cancel_event,
+                stall_timeout_sec=stall_timeout_sec,
+                terminate_grace_sec=terminate_grace_sec,
+                on_process_started=on_process_started,
             )
-            std_rgb = float(np.std(rgb))
-            max_rgb = float(np.max(rgb))
-            if luma < 8.0 or std_rgb < 14.0 or max_rgb < 120.0:
-                raise MediaValidationError(
-                    f"Decoded MP4 frame at t={ts:.2f}s looks blank/black: "
-                    f"luma={luma:.2f}, std={std_rgb:.2f}, max={max_rgb:.1f}"
-                )
             decoded_arrays.append(rgb)
             lumas.append(luma)
 
@@ -232,6 +227,59 @@ def verify_mp4_decoded_frames(
         "max_luma": round(max(lumas), 2),
         "min_frame_diff": round(min_motion, 2),
     }
+
+
+def _decode_and_check_frame(
+    path: Path,
+    *,
+    ts: float,
+    check_png: Path,
+    expected_size: tuple[int, int],
+    cancel_event: threading.Event | None,
+    stall_timeout_sec: float | None,
+    terminate_grace_sec: float,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None,
+) -> tuple[np.ndarray, float]:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        f"{ts:.4f}",
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        str(check_png),
+    ]
+    proc = run_monitored_subprocess(
+        cmd,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        merge_stderr=True,
+        on_process_started=on_process_started,
+    )
+    if proc.returncode != 0 or not check_png.is_file():
+        raise MediaValidationError(
+            f"Failed to decode check frame at t={ts:.2f}s from {path}: {proc.stderr or proc.stdout}"
+        )
+    with Image.open(check_png) as img:
+        if img.size != expected_size:
+            raise MediaValidationError(
+                f"Decoded MP4 frame size {img.size} != expected {expected_size}"
+            )
+        rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
+    luma = float(np.mean(0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]))
+    std_rgb = float(np.std(rgb))
+    max_rgb = float(np.max(rgb))
+    if luma < 8.0 or std_rgb < 14.0 or max_rgb < 120.0:
+        raise MediaValidationError(
+            f"Decoded MP4 frame at t={ts:.2f}s looks blank/black: "
+            f"luma={luma:.2f}, std={std_rgb:.2f}, max={max_rgb:.1f}"
+        )
+    return rgb, luma
 
 
 def make_ffmpeg_progress_parser(
@@ -431,4 +479,10 @@ def encode_frames_nvenc(
         )
 
     tmp_out.replace(out_file)
-    return probe_media(out_file)
+    return probe_media(
+        out_file,
+        cancel_event=cancel_event,
+        stall_timeout_sec=stall_timeout_sec,
+        terminate_grace_sec=terminate_grace_sec,
+        on_process_started=on_process_started,
+    )

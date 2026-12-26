@@ -23,6 +23,10 @@ class ProcessStallTimeoutError(TimeoutError):
     """Raised when a monitored subprocess makes no substantive progress before timeout."""
 
 
+class ProcessTimeoutError(TimeoutError):
+    """Raised when a monitored subprocess exceeds its overall wall-clock timeout."""
+
+
 @dataclass(frozen=True)
 class MonitoredProcessResult:
     """Captured return code and output streams from a completed subprocess."""
@@ -94,6 +98,8 @@ def _monitor_until_exit(
     *,
     cancel_event: threading.Event | None,
     stall_timeout_sec: float | None,
+    timeout_sec: float | None,
+    started_mono: float,
     terminate_grace_sec: float,
     poll_interval_sec: float,
     last_progress_fn: Callable[[], float],
@@ -108,6 +114,11 @@ def _monitor_until_exit(
                 on_cancelling()
             terminate_process_tree(proc, grace_sec=terminate_grace_sec)
             raise ProcessCancelledError("Subprocess cancelled and confirmed exited")
+        if timeout_sec is not None and time.monotonic() - started_mono >= timeout_sec:
+            if on_cancelling is not None:
+                on_cancelling()
+            terminate_process_tree(proc, grace_sec=terminate_grace_sec)
+            raise ProcessTimeoutError(f"子进程超过 {timeout_sec:g} 秒总时限，已强制停止")
         if stall_timeout_sec is not None:
             stalled_for = time.monotonic() - last_progress_fn()
             if stalled_for >= stall_timeout_sec:
@@ -137,9 +148,66 @@ def _cleanup_monitored_process(
             reader.join(timeout=2.0)
     for pipe in (proc.stdout, proc.stderr):
         if pipe is not None:
-            pipe.close()
+            try:
+                pipe.close()
+            except OSError:
+                pass
     if release_tracked is not None:
-        release_tracked()
+        try:
+            release_tracked()
+        except Exception:
+            pass
+
+
+def _spawn_tracked_process(
+    cmd: Sequence[str],
+    *,
+    env: Mapping[str, str] | None,
+    merge_stderr: bool,
+    on_process_started: Callable[[int], Callable[[], None] | None] | None,
+    terminate_grace_sec: float,
+) -> tuple[subprocess.Popen[str], Callable[[], None] | None]:
+    proc = subprocess.Popen(
+        list(cmd),
+        env=dict(env) if env is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+        text=True,
+        bufsize=1,
+        start_new_session=True,
+    )
+    try:
+        release_tracked = on_process_started(proc.pid) if on_process_started is not None else None
+    except BaseException:
+        terminate_process_tree(proc, grace_sec=terminate_grace_sec)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        raise
+    return proc, release_tracked
+
+
+def _start_readers(
+    proc: subprocess.Popen[str],
+    *,
+    merge_stderr: bool,
+    on_output_line: Callable[[str], bool] | None,
+    touch_progress: Callable[[], None],
+) -> tuple[threading.Thread | None, threading.Thread | None, list[str], list[str]]:
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    readers = (
+        _spawn_reader(
+            proc.stdout, stdout_lines, on_line=on_output_line, touch_progress=touch_progress
+        ),
+        _spawn_reader(
+            None if merge_stderr else proc.stderr,
+            stderr_lines,
+            on_line=None,
+            touch_progress=touch_progress,
+        ),
+    )
+    return readers[0], readers[1], stdout_lines, stderr_lines
 
 
 def run_monitored_subprocess(
@@ -148,6 +216,7 @@ def run_monitored_subprocess(
     env: Mapping[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
+    timeout_sec: float | None = None,
     terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
     poll_interval_sec: float = 0.05,
     merge_stderr: bool = True,
@@ -158,16 +227,14 @@ def run_monitored_subprocess(
     """Run a subprocess in its own process group with non-blocking cancel & stall monitoring."""
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelledError("Subprocess cancelled before start")
-    proc = subprocess.Popen(
-        list(cmd),
-        env=dict(env) if env is not None else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
-        text=True,
-        bufsize=1,
-        start_new_session=True,
+    started_mono = time.monotonic()
+    proc, release_tracked = _spawn_tracked_process(
+        cmd,
+        env=env,
+        merge_stderr=merge_stderr,
+        on_process_started=on_process_started,
+        terminate_grace_sec=terminate_grace_sec,
     )
-    release_tracked = on_process_started(proc.pid) if on_process_started is not None else None
     progress_lock = threading.Lock()
     last_progress = [time.monotonic()]
 
@@ -175,19 +242,20 @@ def run_monitored_subprocess(
         with progress_lock:
             last_progress[0] = time.monotonic()
 
-    stdout_lines: list[str] = []
-    stderr_lines: list[str] = []
-    readers = (
-        _spawn_reader(proc.stdout, stdout_lines, on_line=on_output_line, touch_progress=_touch),
-        _spawn_reader(
-            None if merge_stderr else proc.stderr, stderr_lines, on_line=None, touch_progress=_touch
-        ),
+    reader_out, reader_err, stdout_lines, stderr_lines = _start_readers(
+        proc,
+        merge_stderr=merge_stderr,
+        on_output_line=on_output_line,
+        touch_progress=_touch,
     )
+    readers = (reader_out, reader_err)
     try:
         rc = _monitor_until_exit(
             proc,
             cancel_event=cancel_event,
             stall_timeout_sec=stall_timeout_sec,
+            timeout_sec=timeout_sec,
+            started_mono=started_mono,
             terminate_grace_sec=terminate_grace_sec,
             poll_interval_sec=poll_interval_sec,
             last_progress_fn=lambda: last_progress[0],

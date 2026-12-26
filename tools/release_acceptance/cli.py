@@ -15,7 +15,10 @@ from tools.release_acceptance.acceptance import run_acceptance_phase
 from tools.release_acceptance.clean_env import (
     ensure_clean_directory,
     install_clean_package,
+    is_broad_system_path,
+    is_protected_repo_path,
     stage_probe_script,
+    validate_artifacts_root,
 )
 from tools.release_acceptance.errors import ReleaseAcceptanceError
 from tools.release_acceptance.gpu_rendering import wait_for_gpu_idle
@@ -23,6 +26,8 @@ from tools.release_acceptance.package_builder import (
     ReleasePackageError,
     archive_release_package,
     build_release_package,
+    resolve_revision_sha,
+    sha256_file,
     validate_release_package,
 )
 from tools.release_acceptance.release_inputs import verify_fixture_manifest
@@ -39,19 +44,26 @@ from tools.release_acceptance.workspace import ReleaseWorkspace
 
 
 def _tool_version(command: list[str]) -> str:
-    proc = subprocess.run(command, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError:
+        return "unavailable"
     lines = (proc.stdout or proc.stderr).strip().splitlines()
     return lines[0] if lines else "unknown"
 
 
 def collect_environment() -> dict[str, Any]:
     """Capture OS, Python, Blender, FFmpeg, Node, and GPU versions for the report."""
-    gpu = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        gpu = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        gpu_text = gpu.stdout.strip() if gpu.returncode == 0 else "unavailable"
+    except OSError:
+        gpu_text = "unavailable"
     return {
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -61,7 +73,7 @@ def collect_environment() -> dict[str, Any]:
         "npm": _tool_version(["npm", "--version"]),
         "blender": _tool_version(["blender", "--version"]),
         "ffmpeg": _tool_version(["ffmpeg", "-version"]),
-        "gpu": gpu.stdout.strip() if gpu.returncode == 0 else "unavailable",
+        "gpu": gpu_text,
     }
 
 
@@ -104,7 +116,6 @@ def _build_and_preserve(
     artifacts: Path,
     logs: Path,
     label: str,
-    run_frontend_tests: bool,
 ) -> dict[str, Any]:
     package_dir = artifacts / "packages" / label
     built = build_release_package(
@@ -113,12 +124,67 @@ def _build_and_preserve(
         package_dir,
         logs_dir=logs,
         label=label,
-        run_frontend_tests=run_frontend_tests,
     )
     short = built["manifest"]["revision"]["short_sha"]
     archive_path = artifacts / "archives" / f"hzloom-{label}-{short}.tar.gz"
     archive = archive_release_package(package_dir, archive_path)
     return {"built": built, "archive": archive, "package_dir": str(package_dir)}
+
+
+def _archive_metadata(
+    package_dir: Path, archive_path: Path, manifest: dict[str, Any]
+) -> dict[str, Any]:
+    if not archive_path.is_file():
+        return archive_release_package(package_dir, archive_path)
+    return {
+        "path": str(archive_path),
+        "package_dir": str(package_dir.resolve()),
+        "sha256": sha256_file(archive_path),
+        "size_bytes": archive_path.stat().st_size,
+        "file_count": len(manifest.get("files", {})) + 1,
+    }
+
+
+def _preserved_previous_package(
+    repo_root: Path,
+    *,
+    revision: str,
+    artifacts: Path,
+    logs: Path,
+) -> dict[str, Any]:
+    expected_sha = resolve_revision_sha(repo_root, revision)
+    package_dir = artifacts / "packages" / "previous"
+    if not package_dir.exists():
+        result = _build_and_preserve(
+            repo_root, revision=revision, artifacts=artifacts, logs=logs, label="previous"
+        )
+        result["reused"] = False
+        return result
+    if not package_dir.is_dir():
+        raise ReleaseAcceptanceError(
+            f"Preserved previous package is not a directory: {package_dir}"
+        )
+    try:
+        manifest = validate_release_package(package_dir)
+    except ReleasePackageError as exc:
+        raise ReleaseAcceptanceError(
+            f"Preserved previous package failed validation: {exc}"
+        ) from exc
+    actual_sha = str(manifest.get("revision", {}).get("sha", ""))
+    if actual_sha != expected_sha:
+        raise ReleaseAcceptanceError(
+            f"Preserved previous package {package_dir} is revision {actual_sha or 'unknown'}, "
+            f"expected {expected_sha} ({revision}); refusing to delete preserved release package"
+        )
+    short = str(manifest["revision"].get("short_sha") or expected_sha[:7])
+    archive_path = artifacts / "archives" / f"hzloom-previous-{short}.tar.gz"
+    archive = _archive_metadata(package_dir, archive_path, manifest)
+    return {
+        "built": {"package_dir": str(package_dir), "manifest": manifest},
+        "archive": archive,
+        "package_dir": str(package_dir),
+        "reused": True,
+    }
 
 
 def _workspace(
@@ -180,21 +246,25 @@ def _init_artifacts(args: argparse.Namespace, repo_root: Path) -> tuple[Path, Pa
     artifacts = Path(args.artifacts_dir)
     if not artifacts.is_absolute():
         artifacts = repo_root / artifacts
-    artifacts = artifacts.resolve()
-    ensure_clean_directory(artifacts, repo_root)
-    logs = artifacts / "logs"
+    artifacts = validate_artifacts_root(artifacts, repo_root)
+    artifacts.mkdir(parents=True, exist_ok=True)
     for name in (
         "logs",
         "probes",
         "keyframes",
         "media",
         "scripts",
-        "packages",
-        "archives",
+        "data",
+        "clean-env",
+        "staging",
+        "inputs",
         "reports",
+        "gpu",
     ):
-        (artifacts / name).mkdir(parents=True, exist_ok=True)
-    return artifacts, logs
+        ensure_clean_directory(artifacts / name, artifacts, repo_root=repo_root)
+    ensure_clean_directory(artifacts / "packages" / "new", artifacts, repo_root=repo_root)
+    (artifacts / "archives").mkdir(parents=True, exist_ok=True)
+    return artifacts, artifacts / "logs"
 
 
 def _execute_pipeline(
@@ -212,16 +282,13 @@ def _execute_pipeline(
         artifacts=artifacts,
         logs=logs,
         label="new",
-        run_frontend_tests=not args.skip_frontend_tests,
     )
     state["new_build"] = new_build
-    previous_build = _build_and_preserve(
+    previous_build = _preserved_previous_package(
         repo_root,
         revision=args.previous_revision,
         artifacts=artifacts,
         logs=logs,
-        label="previous",
-        run_frontend_tests=False,
     )
     state["previous_build"] = previous_build
     ws = _workspace(repo_root, artifacts, new_build, previous_build, python=args.python)
@@ -292,7 +359,16 @@ def _run_command(args: argparse.Namespace) -> int:
             }
         )
     )
-    return 0 if state["status"] in {"passed", "software_only"} else 1
+    return _exit_code(state["status"])
+
+
+def _exit_code(status: str) -> int:
+    """Return 0 only for a fully passed release; software_only is an incomplete gate."""
+    if status == "passed":
+        return 0
+    if status == "software_only":
+        return 2
+    return 1
 
 
 def _assemble_report(
@@ -313,6 +389,14 @@ def _assemble_report(
         "issue": 51,
         "spec": 34,
         "status": status,
+        "release_passed": status == "passed",
+        "release_gate": (
+            "passed"
+            if status == "passed"
+            else "incomplete"
+            if status == "software_only"
+            else "failed"
+        ),
         "generated_at": datetime.now(UTC).isoformat(),
         "environment": collect_environment(),
         "artifact_root": _relative(artifacts, repo_root),
@@ -346,6 +430,20 @@ def _assemble_report(
     return relativize_paths(report, repo_root)
 
 
+def _resolve_report_target(raw: str, repo_root: Path, *, allow_docs: bool) -> Path:
+    target = Path(raw)
+    if not target.is_absolute():
+        target = repo_root / target
+    resolved = target.resolve()
+    docs = (repo_root / "docs").resolve()
+    if not allow_docs and (resolved == docs or resolved.is_relative_to(docs)):
+        raise ReleaseAcceptanceError(
+            f"Refusing to write generated report under docs/ ({target}); target "
+            ".scratch/.../generated-report.md instead or pass --allow-docs-report"
+        )
+    return resolved
+
+
 def _write_reports(
     report: dict[str, Any],
     artifacts: Path,
@@ -355,29 +453,43 @@ def _write_reports(
     reports_dir.mkdir(parents=True, exist_ok=True)
     write_json_report(reports_dir / "report.json", report)
     write_markdown_summary(reports_dir / "report.md", report)
+    repo_root = Path(args.repo_root).resolve()
+    allow_docs = bool(getattr(args, "allow_docs_report", False))
     if args.report_json:
-        target = Path(args.report_json)
-        if not target.is_absolute():
-            target = Path(args.repo_root).resolve() / target
+        target = _resolve_report_target(args.report_json, repo_root, allow_docs=allow_docs)
         write_json_report(target, report)
     if args.report_markdown:
-        target = Path(args.report_markdown)
-        if not target.is_absolute():
-            target = Path(args.repo_root).resolve() / target
+        target = _resolve_report_target(args.report_markdown, repo_root, allow_docs=allow_docs)
         write_markdown_summary(target, report)
+
+
+def _safe_build_output(output: Path, repo_root: Path) -> tuple[Path, Path]:
+    resolved = output.resolve()
+    repo = repo_root.resolve()
+    if is_protected_repo_path(resolved, repo):
+        raise ReleaseAcceptanceError(f"Refusing unsafe release output directory: {output}")
+    if resolved.is_relative_to(repo):
+        allowed = repo / ".scratch"
+        if not resolved.is_relative_to(allowed) or resolved == allowed:
+            raise ReleaseAcceptanceError(
+                f"Release output inside repository must live under .scratch/: {output}"
+            )
+        return resolved, allowed
+    if is_broad_system_path(resolved):
+        raise ReleaseAcceptanceError(f"Refusing broad system path as release output: {output}")
+    return resolved, resolved.parent
 
 
 def _build_command(args: argparse.Namespace) -> int:
     repo_root = Path(args.repo_root).resolve()
-    output = Path(args.output_dir).resolve()
-    ensure_clean_directory(output, output.parent)
+    output, allowed_root = _safe_build_output(Path(args.output_dir), repo_root)
+    ensure_clean_directory(output, allowed_root, repo_root=repo_root)
     result = build_release_package(
         repo_root,
         args.revision,
         output,
         logs_dir=Path(args.logs_dir).resolve() if args.logs_dir else None,
         label=args.label,
-        run_frontend_tests=not args.skip_frontend_tests,
     )
     if args.archive_path:
         result["archive"] = archive_release_package(output, Path(args.archive_path).resolve())
@@ -404,22 +516,41 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="Build packages, run clean-env acceptance and rollback drill")
     run.add_argument("--repo-root", default=".")
-    run.add_argument("--new-revision", default="HEAD")
-    run.add_argument("--previous-revision", default="0aef9fe")
+    run.add_argument("--new-revision", default="HEAD", help="Release commit to verify")
+    run.add_argument(
+        "--previous-revision",
+        default="b11b9bb",
+        help="Previous runnable release (default b11b9bb: origin/main with #35-#38)",
+    )
     run.add_argument("--artifacts-dir", default=".scratch/release-acceptance-51")
-    run.add_argument("--report-json", default=None)
-    run.add_argument("--report-markdown", default=None)
+    run.add_argument(
+        "--report-json",
+        default=None,
+        help="Optional JSON report path; prefer .scratch/... (never defaults to committed docs)",
+    )
+    run.add_argument(
+        "--report-markdown",
+        default=None,
+        help="Optional Markdown report path; prefer .scratch/.../generated-report.md",
+    )
     run.add_argument("--python", default="python3.14")
-    run.add_argument("--skip-gpu", action="store_true")
-    run.add_argument("--skip-frontend-tests", action="store_true")
+    run.add_argument(
+        "--skip-gpu",
+        action="store_true",
+        help="Run software checks only; exits 2 and never passes the release gate",
+    )
+    run.add_argument("--allow-docs-report", action="store_true", help=argparse.SUPPRESS)
     build = sub.add_parser("build-package", help="Build one clean release package")
     build.add_argument("--repo-root", default=".")
-    build.add_argument("--revision", default="HEAD")
-    build.add_argument("--output-dir", required=True)
+    build.add_argument(
+        "--revision", default="HEAD", help="Committed git revision (WORKTREE rejected)"
+    )
+    build.add_argument(
+        "--output-dir", required=True, help="Empty output dir under .scratch/ or outside repo"
+    )
     build.add_argument("--logs-dir", default=None)
     build.add_argument("--label", default="release")
     build.add_argument("--archive-path", default=None)
-    build.add_argument("--skip-frontend-tests", action="store_true")
     validate = sub.add_parser("validate-package", help="Fail-closed validate a release package")
     validate.add_argument("--package-dir", required=True)
     return parser

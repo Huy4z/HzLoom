@@ -18,7 +18,7 @@ from PIL import Image
 
 from hzloom.api import create_app
 from hzloom.llm_settings import FilesystemLlmSettingsStore
-from hzloom.project_models import CreateProjectRequest, RenderState
+from hzloom.project_models import CreateProjectRequest, RenderPresetId, RenderState
 from hzloom.project_service import ProjectService, UploadedPayload
 from hzloom.project_store import FilesystemProjectStore
 from hzloom.render_manifest import load_render_manifest
@@ -32,6 +32,7 @@ from hzloom.render_speedup_policy import (
     RenderSpeedupPathRule,
     RenderSpeedupPolicy,
 )
+from hzloom.scene_source import SceneSource
 from hzloom.timeline_mapping import DEFAULT_PNG_COMPRESSION
 from hzloom.visual_components import VisualComponents
 
@@ -290,16 +291,17 @@ def test_default_render_service_keeps_legacy_15_across_all_paths(tmp_path: Path)
     service = RenderService(store=store, runner=runner)
     assert service.speedup_policy == DEFAULT_RENDER_SPEEDUP_POLICY
 
-    for preset, source in [
+    cases: list[tuple[RenderPresetId, SceneSource]] = [
         ("1080p60", "workbench"),
         ("4k60", "workbench"),
         ("1080p60", "custom_scene"),
-    ]:
+    ]
+    for preset, source in cases:
         service.start_render(
             project_id,
             FullRenderRequest(
-                preset=preset,  # type: ignore[arg-type]
-                scene_source=source,  # type: ignore[arg-type]
+                preset=preset,
+                scene_source=source,
                 resume=False,
             ),
         )
@@ -367,6 +369,7 @@ def test_rollback_resumes_interrupted_speedup_frames_with_legacy_default_and_enc
     frames_dir = store.resolve_asset_path(project_id, str(cancelled["frames_dir_relpath"]))
     manifest = load_render_manifest(frames_dir)
     assert manifest is not None and manifest.png_compression == 10
+    assert manifest.png_compression_levels == [10]
 
     # Roll back to DEFAULT_RENDER_SPEEDUP_POLICY (legacy png=15) and omit png_compression.
     legacy_runner = _SpyRenderRunner(mp4_payload=_MP4_V2)
@@ -386,6 +389,10 @@ def test_rollback_resumes_interrupted_speedup_frames_with_legacy_default_and_enc
     )
     assert legacy_runner.seen_compressions == [15]
     assert legacy_runner.rendered_indices[0] == 5
+    resumed_manifest = load_render_manifest(frames_dir)
+    assert resumed_manifest is not None
+    assert resumed_manifest.png_compression is None
+    assert resumed_manifest.png_compression_levels == [10, 15]
     dl_v2 = legacy_client.get(str(resumed["output_url"]))
     assert dl_v2.status_code == 200 and dl_v2.content == _MP4_V2
 

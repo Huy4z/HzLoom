@@ -3,7 +3,14 @@ import type {
   CoverSource,
   MetadataSource,
   ProjectStatus,
+  SongProject,
 } from "../api/projects";
+
+export function displayProjectLabel(project: SongProject): string {
+  return project.name && project.name !== "Untitled Track"
+    ? project.name
+    : project.track.title || project.name;
+}
 
 export function formatTimecode(seconds: number | null | undefined): string {
   if (seconds == null || Number.isNaN(seconds) || seconds < 0) {

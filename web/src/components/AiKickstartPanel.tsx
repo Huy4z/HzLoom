@@ -69,7 +69,7 @@ export function AiKickstartPanel({
         setSelectedFields(
           new Set(
             res.diffs
-              .filter((item) => item.default_selected)
+              .filter((item) => item.default_selected && !item.sensitive)
               .map((item) => item.field),
           ),
         );
@@ -106,7 +106,16 @@ export function AiKickstartPanel({
   }
 
   async function handleApply() {
-    if (!proposal || !onApplyKickstart || busy || submitting || isStale) return;
+    if (
+      !proposal ||
+      !proposal.can_apply ||
+      !onApplyKickstart ||
+      busy ||
+      submitting ||
+      isStale
+    ) {
+      return;
+    }
     const chosen = Array.from(selectedFields);
     if (chosen.length === 0 && notesAction === "none") return;
     const authorizedSensitive = proposal.diffs
@@ -148,6 +157,7 @@ export function AiKickstartPanel({
 
   const canConfirmApply =
     proposal !== null &&
+    proposal.can_apply &&
     !isStale &&
     !busy &&
     !submitting &&
@@ -244,6 +254,21 @@ export function AiKickstartPanel({
             <div className="alert alert--error" role="alert">
               <span>
                 当前建议已过期（工程或笔记在等待期间已更新），已阻止盲目覆盖，请重新获取建议。
+              </span>
+            </div>
+          )}
+
+          {!proposal.can_apply && (
+            <div
+              className="alert alert--error"
+              role="alert"
+              data-testid="ai-kickstart-cannot-apply"
+            >
+              <span>
+                当前起手建议不可直接应用：
+                {proposal.warning ||
+                  proposal.rationale ||
+                  "请重新生成建议或手动调整。"}
               </span>
             </div>
           )}

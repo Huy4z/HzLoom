@@ -412,7 +412,7 @@ def test_reanalyze_preserves_manual_metadata_and_replacing_audio_clears_stale_fe
     assert reanalyzed.json()["track"]["artist"] == "Hand Tuned Artist"
     assert reanalyzed.json()["track"]["metadata_source"] == "manual"
 
-    # Replacing audio without auto-analyze clears stale audio_features.json and old metadata
+    # Replacing audio without auto-analyze clears stale features but keeps hand-edited tags
     wav_two = _synth_audio_bytes(fmt="WAV", duration_sec=5.0)
     replaced = client.post(
         f"/api/projects/{pid}/assets",
@@ -424,7 +424,8 @@ def test_reanalyze_preserves_manual_metadata_and_replacing_audio_clears_stale_fe
     assert rep_json["status"] == "assets_uploaded"
     assert rep_json["audio_overview"] is None
     assert rep_json["audio_features_relpath"] is None
-    assert rep_json["track"]["title"] == ""
-    assert rep_json["track"]["artist"] == ""
+    assert rep_json["track"]["title"] == "Hand Tuned Title"
+    assert rep_json["track"]["artist"] == "Hand Tuned Artist"
+    assert rep_json["track"]["metadata_source"] == "manual"
     assert rep_json["track"]["source_filename"] == "Second Artist - Second Track.wav"
     assert client.get(f"/api/projects/{pid}/audio-features").status_code == 404

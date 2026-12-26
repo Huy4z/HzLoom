@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import ValidationError
 
 from hzloom.media_assets import MediaValidationError
+from hzloom.project_errors import InvalidProjectPathError
 from hzloom.project_models import SongProject
 
 if TYPE_CHECKING:
@@ -27,8 +28,19 @@ _TEMP_FILE_RE = re.compile(r"^(?:\..+\.tmp|\.tmp_.+)$")
 
 
 def normalize_relpath(relpath: str) -> str:
-    """Normalize a project-relative POSIX path for consistent lease lookup."""
-    return relpath.replace("\\", "/").lstrip("./")
+    """Validate a project-relative POSIX path for consistent lease lookup.
+
+    Invalid, absolute, traversal, backslash, empty, and dot-prefixed paths are
+    rejected instead of being silently rewritten.
+    """
+    if not isinstance(relpath, str) or not relpath.strip():
+        raise InvalidProjectPathError(f"Invalid project-relative path: {relpath!r}")
+    if relpath.startswith("/") or "\\" in relpath or "\x00" in relpath:
+        raise InvalidProjectPathError(f"Invalid project-relative path: {relpath!r}")
+    parts = relpath.split("/")
+    if any(not part or part in {".", ".."} or part.startswith(".") for part in parts):
+        raise InvalidProjectPathError(f"Invalid project-relative path: {relpath!r}")
+    return relpath
 
 
 def staged_asset_relpath(kind: AssetSlot, ext: str) -> str:
@@ -44,7 +56,10 @@ def staged_features_relpath() -> str:
 
 def is_managed_staged_relpath(relpath: str) -> bool:
     """True only for versioned staged asset/feature paths created by HzLoom."""
-    norm = normalize_relpath(relpath)
+    try:
+        norm = normalize_relpath(relpath)
+    except InvalidProjectPathError:
+        return False
     return bool(_STAGED_ASSET_RE.fullmatch(norm) or _STAGED_FEATURES_RE.fullmatch(norm))
 
 
@@ -56,7 +71,15 @@ def committed_asset_relpaths(project: SongProject) -> set[str]:
         project.assets.background_relpath,
         project.audio_features_relpath,
     )
-    return {normalize_relpath(ref) for ref in refs if ref}
+    normalized: set[str] = set()
+    for ref in refs:
+        if not ref:
+            continue
+        try:
+            normalized.add(normalize_relpath(ref))
+        except InvalidProjectPathError:
+            continue
+    return normalized
 
 
 def collect_project_input_relpaths(
@@ -161,6 +184,7 @@ class _LeaseEntry:
     relpaths: frozenset[str]
     holder: str
     block_replace: bool
+    is_alive: Callable[[], bool] | None = None
 
 
 class FileLeaseHandle:
@@ -208,6 +232,7 @@ class ProjectFileLeaseRegistry:
         *,
         holder: str,
         block_replace: bool = False,
+        is_alive: Callable[[], bool] | None = None,
     ) -> FileLeaseHandle:
         normalized = frozenset(normalize_relpath(p) for p in relpaths if p)
         if not normalized:
@@ -219,10 +244,15 @@ class ProjectFileLeaseRegistry:
             relpaths=normalized,
             holder=holder,
             block_replace=block_replace,
+            is_alive=is_alive,
         )
         with self._lock:
             self._leases[lease_id] = entry
         return FileLeaseHandle(lambda: self._release(lease_id))
+
+    @staticmethod
+    def _lease_active(lease: _LeaseEntry) -> bool:
+        return lease.is_alive is None or lease.is_alive()
 
     def _release(self, lease_id: str) -> None:
         callbacks: list[Callable[[], None]] = []
@@ -242,7 +272,7 @@ class ProjectFileLeaseRegistry:
     def _is_leased_locked(self, project_id: str, relpath: str) -> bool:
         norm = normalize_relpath(relpath)
         return any(
-            lease.project_id == project_id and norm in lease.relpaths
+            lease.project_id == project_id and norm in lease.relpaths and self._lease_active(lease)
             for lease in self._leases.values()
         )
 
@@ -254,23 +284,35 @@ class ProjectFileLeaseRegistry:
         norm = normalize_relpath(relpath)
         with self._lock:
             for lease in self._leases.values():
-                if lease.project_id == project_id and norm in lease.relpaths:
+                if (
+                    lease.project_id == project_id
+                    and norm in lease.relpaths
+                    and self._lease_active(lease)
+                ):
                     return lease.holder
         return None
 
     def blocking_holder(self, project_id: str, relpaths: Iterable[str]) -> str | None:
+        holders = self.blocking_holders(project_id, relpaths)
+        return holders[0] if holders else None
+
+    def blocking_holders(self, project_id: str, relpaths: Iterable[str]) -> list[str]:
         targets = {normalize_relpath(p) for p in relpaths if p}
         if not targets:
-            return None
+            return []
         with self._lock:
-            for lease in self._leases.values():
-                if (
-                    lease.project_id == project_id
-                    and lease.block_replace
-                    and bool(lease.relpaths & targets)
-                ):
-                    return lease.holder
-        return None
+            return list(
+                dict.fromkeys(
+                    lease.holder
+                    for lease in self._leases.values()
+                    if (
+                        lease.project_id == project_id
+                        and lease.block_replace
+                        and self._lease_active(lease)
+                        and bool(lease.relpaths & targets)
+                    )
+                )
+            )
 
     def project_holders(self, project_id: str) -> list[str]:
         with self._lock:
@@ -278,7 +320,7 @@ class ProjectFileLeaseRegistry:
                 dict.fromkeys(
                     lease.holder
                     for lease in self._leases.values()
-                    if lease.project_id == project_id
+                    if lease.project_id == project_id and self._lease_active(lease)
                 )
             )
 
@@ -288,7 +330,11 @@ class ProjectFileLeaseRegistry:
                 dict.fromkeys(
                     lease.holder
                     for lease in self._leases.values()
-                    if lease.project_id == project_id and lease.block_replace
+                    if (
+                        lease.project_id == project_id
+                        and lease.block_replace
+                        and self._lease_active(lease)
+                    )
                 )
             )
 
@@ -315,14 +361,28 @@ def _cleanup_directory_residue(
     committed: set[str],
     is_leased: Callable[[str], bool],
 ) -> list[str]:
-    if not directory.is_dir():
+    if directory.is_symlink() or not directory.is_dir():
+        return []
+    try:
+        directory.resolve().relative_to(project_dir.resolve())
+    except ValueError:
         return []
     removed: list[str] = []
     for entry in directory.iterdir():
-        if not entry.is_file():
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            if entry.resolve().parent != directory.resolve():
+                continue
+        except OSError:
             continue
         relpath = entry.relative_to(project_dir).as_posix()
-        if relpath in committed or is_leased(relpath):
+        leased = False
+        try:
+            leased = is_leased(relpath)
+        except InvalidProjectPathError:
+            leased = False
+        if relpath in committed or leased:
             continue
         if _TEMP_FILE_RE.fullmatch(entry.name) or is_managed_staged_relpath(relpath):
             try:
@@ -339,8 +399,10 @@ def recover_project_directory(
     is_leased: Callable[[str], bool] | None = None,
 ) -> list[str]:
     """Remove interrupted temp files and uncommitted staged assets without touching committed."""
+    if project_dir.is_symlink() or not project_dir.is_dir():
+        return []
     meta_path = project_dir / "project.json"
-    if not meta_path.is_file():
+    if meta_path.is_symlink() or not meta_path.is_file():
         return []
     try:
         project = SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
@@ -349,12 +411,12 @@ def recover_project_directory(
     committed = committed_asset_relpaths(project)
     lease_check = is_leased or (lambda _relpath: False)
     removed: list[str] = []
-    for directory in (
-        project_dir,
-        project_dir / "inputs",
-        project_dir / "previews",
-        project_dir / "output",
-    ):
+    directories = [project_dir]
+    for name in ("inputs", "previews", "output"):
+        subdir = project_dir / name
+        if not subdir.is_symlink() and subdir.is_dir():
+            directories.append(subdir)
+    for directory in directories:
         removed.extend(_cleanup_directory_residue(directory, project_dir, committed, lease_check))
     return removed
 
@@ -362,15 +424,26 @@ def recover_project_directory(
 def recover_store_root(
     root_dir: Path,
     leases: ProjectFileLeaseRegistry,
+    *,
+    skip_projects: Iterable[str] = (),
 ) -> dict[str, list[str]]:
     """Scan a project store root directory and remove uncommitted residue per project."""
-    if not root_dir.is_dir():
+    if root_dir.is_symlink() or not root_dir.is_dir():
         return {}
+    resolved_root = root_dir.resolve()
+    skipped = set(skip_projects)
     cleaned: dict[str, list[str]] = {}
-    for child in root_dir.iterdir():
-        if not child.is_dir() or child.name.startswith("."):
+    for child in sorted(root_dir.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
+            continue
+        try:
+            if child.resolve().parent != resolved_root:
+                continue
+        except OSError:
             continue
         project_id = child.name
+        if project_id in skipped:
+            continue
 
         def _check(relpath: str, pid: str = project_id) -> bool:
             return leases.is_leased(pid, relpath)

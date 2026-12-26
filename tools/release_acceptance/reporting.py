@@ -130,6 +130,7 @@ def write_json_report(path: str | Path, report: dict[str, Any]) -> Path:
 
 def _markdown_lines(report: dict[str, Any]) -> list[str]:
     status = report.get("status", "unknown")
+    gate = report.get("release_gate", "passed" if status == "passed" else "not_passed")
     revision = report.get("release", {}).get("new", {}).get("revision", {})
     checks = report.get("acceptance", {}).get("checks", [])
     rollback = report.get("rollback_drill", {})
@@ -137,16 +138,25 @@ def _markdown_lines(report: dict[str, Any]) -> list[str]:
         "# HzLoom Release Acceptance Report",
         "",
         f"Status: **{status}**",
+        f"Release gate: **{str(gate).upper()}**",
         "",
         f"- Verified revision: `{revision.get('sha', 'unknown')}`",
         f"- Acceptance checks: {len(checks)}",
         f"- Rollback drill verdict: `{rollback.get('verdict', 'unknown')}`",
-        "",
-        "## Acceptance checks",
-        "",
-        "| Check | Status | Duration (s) | Error |",
-        "| :--- | :---: | ---: | :--- |",
     ]
+    if report.get("software_only"):
+        lines.append(
+            "- Software-only run: GPU/rollback gates skipped; NOT a passed release gate (exit 2)."
+        )
+    lines.extend(
+        [
+            "",
+            "## Acceptance checks",
+            "",
+            "| Check | Status | Duration (s) | Error |",
+            "| :--- | :---: | ---: | :--- |",
+        ]
+    )
     for item in checks:
         error = (item.get("error") or "").replace("|", "\\|").replace("\n", " ")
         lines.append(

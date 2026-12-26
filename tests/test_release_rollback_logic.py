@@ -50,3 +50,37 @@ def test_verify_preserved_edits_accepts_intact_edits_and_reports_mismatches() ->
         verify_preserved_edits(expected, broken, actual_notes)
     with pytest.raises(ReleaseAcceptanceError, match="rollback notes"):
         verify_preserved_edits(expected, actual_detail, "notes lost")
+
+
+def test_verify_preserved_edits_checks_tracked_edit_and_notes_versions() -> None:
+    project = _snapshot()
+    project["edit_version"] = 4
+    expected = {
+        "project_id": "legacy-analyzed",
+        "edits": collect_edit_values(project, ["name", "track.title"]),
+        "notes": "# Rollback Notes\nKeep this.\n",
+        "edit_version": 4,
+        "notes_version": 3,
+    }
+    verify_preserved_edits(
+        expected,
+        project,
+        "# Rollback Notes\nKeep this.\n",
+        actual_notes_version=3,
+    )
+
+    reset_edit = {**project, "edit_version": 1}
+    with pytest.raises(ReleaseAcceptanceError, match="edit_version not preserved"):
+        verify_preserved_edits(
+            expected,
+            reset_edit,
+            "# Rollback Notes\nKeep this.\n",
+            actual_notes_version=3,
+        )
+    with pytest.raises(ReleaseAcceptanceError, match="notes_version not preserved"):
+        verify_preserved_edits(
+            expected,
+            project,
+            "# Rollback Notes\nKeep this.\n",
+            actual_notes_version=1,
+        )

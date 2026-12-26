@@ -66,7 +66,14 @@ class FakeEscapeHatchRunner:
             }
         )
         hud_dir.mkdir(parents=True, exist_ok=True)
-        (hud_dir / "backplate.png").write_bytes(_MINIMAL_VALID_PNG)
+        for name in (
+            "hud_backplate.png",
+            "hud_foreground.png",
+            "cover_resolved.png",
+            "background_resolved.png",
+            "timecode_0000.png",
+        ):
+            (hud_dir / name).write_bytes(_MINIMAL_VALID_PNG)
         output_blend.parent.mkdir(parents=True, exist_ok=True)
         output_blend.write_bytes(
             f"BLENDER-FAKE-V5:{template_id}:{components.spectrum.style}".encode()
@@ -102,9 +109,13 @@ class FakePreviewRunner:
         width: int,
         height: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del project_id, template_id, components, audio_path, audio_features_path
         del cover_path, background_path, frame_time_sec, width, height
+        del cancel_event, stall_timeout_sec, on_process_started
         self.frame_calls.append({"custom_scene_blend": custom_scene_blend})
         output_png.parent.mkdir(parents=True, exist_ok=True)
         output_png.write_bytes(_MINIMAL_VALID_PNG)
@@ -126,9 +137,13 @@ class FakePreviewRunner:
         height: int,
         fps: int,
         custom_scene_blend: Path | None = None,
+        cancel_event: threading.Event | None = None,
+        stall_timeout_sec: float | None = None,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> None:
         del project_id, template_id, components, audio_path, audio_features_path
         del cover_path, background_path, start_sec, duration_sec, width, height, fps
+        del cancel_event, stall_timeout_sec, on_process_started
         self.clip_calls.append({"custom_scene_blend": custom_scene_blend})
         output_mp4.parent.mkdir(parents=True, exist_ok=True)
         output_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")

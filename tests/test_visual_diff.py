@@ -88,3 +88,25 @@ def test_regions_for_visual_components_extracts_title_cover_and_spectrum() -> No
     assert regions["title"] == vc.text_overlay.rect
     assert regions["cover"] == vc.cover.rect
     assert regions["spectrum"] == vc.spectrum.rect
+
+
+def test_single_channel_shift_over_two_255_fails_even_when_aggregate_would_pass(
+    tmp_path: Path,
+) -> None:
+    base = np.full((40, 40, 3), 100, dtype=np.uint8)
+    red_shifted = base.copy()
+    red_shifted[:, :, 0] = 105  # +5/255 on red only; aggregate mean would be 1.67/255
+    equal_channels = base.copy()
+    equal_channels[:] = 101  # +1/255 on every channel -> 1/255 per channel passes
+
+    base_png = _save_rgb(tmp_path / "base.png", base)
+    red_png = _save_rgb(tmp_path / "red.png", red_shifted)
+    equal_png = _save_rgb(tmp_path / "equal.png", equal_channels)
+
+    failed = compare_frame_pngs(base_png, red_png)
+    assert failed.passed is False
+    assert failed.full_frame.mean_channel_diff_255 == pytest.approx(5.0, abs=1e-4)
+
+    passed = compare_frame_pngs(base_png, equal_png)
+    assert passed.passed is True
+    assert passed.full_frame.mean_channel_diff_255 == pytest.approx(1.0, abs=1e-4)

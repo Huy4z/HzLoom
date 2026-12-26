@@ -15,8 +15,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from hzloom.api import create_app
+from hzloom.project_models import RenderPresetId
 from hzloom.project_store import FilesystemProjectStore
-from hzloom.render_service import is_valid_png_frame
+from hzloom.render_service import compute_render_fingerprint, is_valid_png_frame
 from hzloom.visual_components import VisualComponents
 
 
@@ -147,6 +148,40 @@ def _create_analyzed_project(client: TestClient, duration_sec: float = 2.0) -> s
     return pid
 
 
+def _optional_asset(store: FilesystemProjectStore, pid: str, relpath: str | None) -> Path | None:
+    if not relpath:
+        return None
+    path = store.resolve_asset_path(pid, relpath)
+    return path if path.is_file() else None
+
+
+def _write_matching_legacy_fingerprint(
+    store: FilesystemProjectStore,
+    pid: str,
+    frames_dir: Path,
+    *,
+    preset: RenderPresetId,
+    width: int,
+    height: int,
+    fps: int,
+) -> None:
+    project = store.get(pid)
+    assert project.assets.audio_relpath is not None
+    token = compute_render_fingerprint(
+        preset=preset,
+        width=width,
+        height=height,
+        fps=fps,
+        project=project,
+        audio_path=store.resolve_asset_path(pid, project.assets.audio_relpath),
+        cover_path=_optional_asset(store, pid, project.assets.cover_relpath),
+        background_path=_optional_asset(store, pid, project.assets.effective_background_relpath),
+        custom_scene_blend=None,
+    )
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    (frames_dir / ".render_fingerprint").write_text(token, encoding="utf-8")
+
+
 def test_full_render_lifecycle_presets_and_output_serving(tmp_path: Path) -> None:
     store = FilesystemProjectStore(tmp_path / "projects")
     runner = _FakeFullRenderRunner()
@@ -200,6 +235,9 @@ def test_full_render_resume_skips_completed_frames(tmp_path: Path) -> None:
     for idx in range(1, 6):
         _write_valid_png(frames_dir / f"frame_{idx:05d}.png")
     (frames_dir / "frame_00006.png").write_bytes(b"\x89PNG\r\n\x1a\ncorrupt-partial")
+    _write_matching_legacy_fingerprint(
+        store, pid, frames_dir, preset="1080p30", width=1920, height=1080, fps=30
+    )
 
     start_resp = client.post(
         f"/api/projects/{pid}/render",
@@ -260,6 +298,9 @@ def test_single_step_rerun_analyze_and_encode_only(tmp_path: Path) -> None:
     frames_dir = store.resolve_asset_path(pid, "render/frames_1080p30")
     for idx in range(1, 61):
         _write_valid_png(frames_dir / f"frame_{idx:05d}.png")
+    _write_matching_legacy_fingerprint(
+        store, pid, frames_dir, preset="1080p30", width=1920, height=1080, fps=30
+    )
 
     rerun_encode = client.post(
         f"/api/projects/{pid}/steps/encode/rerun",

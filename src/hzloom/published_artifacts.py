@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from hzloom.media_assets import (
     SUPPORTED_IMAGE_EXTENSIONS,
     guess_media_type,
 )
-from hzloom.project_errors import AssetKind, AssetNotFoundError
+from hzloom.project_errors import AssetKind, AssetNotFoundError, InvalidProjectPathError
 from hzloom.project_models import (
     PublishedOutputRecord,
     PublishedPreviewRecord,
@@ -79,7 +80,10 @@ def _resolve_regular_file(
     *,
     required_subdir: str | None = None,
 ) -> Path:
-    norm = normalize_relpath(relpath)
+    try:
+        norm = normalize_relpath(relpath)
+    except InvalidProjectPathError as exc:
+        raise AssetNotFoundError(f"Private file access blocked: {relpath}") from exc
     if norm.startswith(".") or "/." in norm:
         raise AssetNotFoundError(f"Private file access blocked: {relpath}")
     target = store.resolve_asset_path(project_id, norm)
@@ -90,6 +94,13 @@ def _resolve_regular_file(
         if target.parent != expected_dir:
             raise AssetNotFoundError(f"File outside allowed directory: {relpath}")
     return target
+
+
+def _normalize_or_none(relpath: str) -> str | None:
+    try:
+        return normalize_relpath(relpath)
+    except InvalidProjectPathError:
+        return None
 
 
 def _select_asset_relpath(project: SongProject, asset_kind: AssetKind) -> str | None:
@@ -167,13 +178,14 @@ def open_published_preview(
             (
                 item
                 for item in project.published_previews
-                if item.filename == filename and normalize_relpath(item.relpath) == relpath
+                if item.filename == filename and _normalize_or_none(item.relpath) == relpath
             ),
             None,
         )
         if record is None or record.media_type != expected_media_type:
             raise AssetNotFoundError(f"Preview file not published: {filename}")
         path = _resolve_regular_file(store, project_id, relpath, required_subdir="previews")
+        _touch_published_preview_access(store, project_id, filename=filename, relpath=relpath)
         return LeasedMediaFile(
             path=path,
             media_type=expected_media_type,
@@ -183,6 +195,31 @@ def open_published_preview(
     except Exception:
         lease.release()
         raise
+
+
+def _touch_published_preview_access(
+    store: ProjectStore,
+    project_id: str,
+    *,
+    filename: str,
+    relpath: str,
+) -> None:
+    now = utc_now()
+
+    def _apply(latest: SongProject) -> SongProject | None:
+        matched = False
+        updated_records: list[PublishedPreviewRecord] = []
+        for rec in latest.published_previews:
+            if rec.filename == filename and _normalize_or_none(rec.relpath) == relpath:
+                matched = True
+                updated_records.append(rec.model_copy(update={"last_accessed_at": now}))
+            else:
+                updated_records.append(rec)
+        if not matched:
+            return None
+        return latest.model_copy(update={"published_previews": updated_records})
+
+    store.update(project_id, _apply, bump_edit_version=False)
 
 
 def open_published_output(
@@ -202,12 +239,12 @@ def open_published_output(
     )
     try:
         is_recorded = any(
-            item.filename == filename and normalize_relpath(item.relpath) == relpath
+            item.filename == filename and _normalize_or_none(item.relpath) == relpath
             for item in project.published_outputs
         )
         matches_render_state = (
             project.render_state.output_relpath is not None
-            and normalize_relpath(project.render_state.output_relpath) == relpath
+            and _normalize_or_none(project.render_state.output_relpath) == relpath
         )
         if not is_recorded and not matches_render_state:
             raise AssetNotFoundError(f"Output file not published: {filename}")
@@ -286,11 +323,17 @@ def record_published_output(
 
 def _scan_legacy_previews(project_dir: Path) -> list[PublishedPreviewRecord]:
     previews_dir = project_dir / "previews"
-    if not previews_dir.is_dir():
+    if previews_dir.is_symlink() or not previews_dir.is_dir():
         return []
+    resolved_previews = previews_dir.resolve()
     records: list[PublishedPreviewRecord] = []
     for entry in sorted(previews_dir.iterdir()):
         if entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            if entry.resolve().parent != resolved_previews:
+                continue
+        except OSError:
             continue
         name = entry.name
         if _FRAME_PREVIEW_RE.fullmatch(name) and _has_png_header(entry):
@@ -322,15 +365,25 @@ def _scan_legacy_output(project_dir: Path, project: SongProject) -> list[Publish
     rel = project.render_state.output_relpath
     if not rel:
         return []
-    norm = normalize_relpath(rel)
+    norm = _normalize_or_none(rel)
+    if norm is None:
+        return []
     if not norm.startswith("output/"):
         return []
     name = norm.removeprefix("output/")
     match = _OUTPUT_MP4_RE.fullmatch(name)
     if not match:
         return []
-    candidate = project_dir / "output" / name
+    output_dir = project_dir / "output"
+    if output_dir.is_symlink() or not output_dir.is_dir():
+        return []
+    candidate = output_dir / name
     if candidate.is_symlink() or not candidate.is_file() or not _has_mp4_header(candidate):
+        return []
+    try:
+        if candidate.resolve().parent != output_dir.resolve():
+            return []
+    except OSError:
         return []
     mtime = datetime.fromtimestamp(candidate.stat().st_mtime, tz=UTC)
     return [
@@ -345,16 +398,27 @@ def _scan_legacy_output(project_dir: Path, project: SongProject) -> list[Publish
     ]
 
 
-def adopt_legacy_published_artifacts(root_dir: Path) -> dict[str, int]:
+def adopt_legacy_published_artifacts(
+    root_dir: Path, *, skip_projects: Iterable[str] = ()
+) -> dict[str, int]:
     """Adopt verified pre-#40 previews/outputs on first open without bumping versions."""
-    if not root_dir.is_dir():
+    if root_dir.is_symlink() or not root_dir.is_dir():
         return {}
+    resolved_root = root_dir.resolve()
+    skipped = set(skip_projects)
     adopted: dict[str, int] = {}
-    for child in root_dir.iterdir():
-        if not child.is_dir() or child.name.startswith("."):
+    for child in sorted(root_dir.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
+            continue
+        if child.name in skipped:
+            continue
+        try:
+            if child.resolve().parent != resolved_root:
+                continue
+        except OSError:
             continue
         meta_path = child / "project.json"
-        if not meta_path.is_file():
+        if meta_path.is_symlink() or not meta_path.is_file():
             continue
         count = _adopt_single_legacy_project(child, meta_path)
         if count > 0:
@@ -386,5 +450,5 @@ def _adopt_single_legacy_project(project_dir: Path, meta_path: Path) -> int:
             "published_outputs": outputs,
         }
     )
-    atomic_write_text(meta_path, updated.model_dump_json(indent=2))
+    atomic_write_text(meta_path, updated.model_dump_json(indent=2), create_parents=False)
     return len(previews) + len(outputs)

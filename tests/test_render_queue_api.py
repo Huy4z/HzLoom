@@ -16,6 +16,7 @@ import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_render_api import _write_matching_legacy_fingerprint
 
 from hzloom.api import create_app
 from hzloom.ffmpeg_encoder import MediaValidationError
@@ -260,8 +261,9 @@ class _ControllableVerifier:
         expected_fps: int,
         expected_duration_sec: float,
         cancel_event: threading.Event,
+        on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
     ) -> OutputVerificationResult:
-        del mp4_path
+        del mp4_path, on_process_started
         self.calls += 1
         self.entered.set()
         if self.gate is not None:
@@ -299,6 +301,9 @@ def test_shared_gpu_queue_serializes_preview_full_render_and_encode_only_fifo(
     c_frames = store.resolve_asset_path(pid_c, "render/frames_1080p30")
     for idx in range(1, 31):
         _write_png(c_frames / f"frame_{idx:05d}.png")
+    _write_matching_legacy_fingerprint(
+        store, pid_c, c_frames, preset="1080p30", width=1920, height=1080, fps=30
+    )
 
     r_a = client.post(f"/api/projects/{pid_a}/render", json={"preset": "1080p30"})
     assert r_a.status_code == 202

@@ -37,6 +37,7 @@ import {
   type VisualComponents,
 } from "../api/projects";
 import {
+  displayProjectLabel,
   formatBackgroundSource,
   formatCoverSource,
   formatMetadataSource,
@@ -345,6 +346,19 @@ export function ProjectWorkspace({
 
   const currentProjectIdRef = useRef(project.project_id);
   currentProjectIdRef.current = project.project_id;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  function isCurrentProject(projectId: string): boolean {
+    return mountedRef.current && currentProjectIdRef.current === projectId;
+  }
+  const anyPreviewJobActive =
+    isPreviewJobActive(previewView.frameJob) ||
+    isPreviewJobActive(previewView.clipJob);
 
   // Detect stale restored project draft against freshly loaded server version
   const staleCheckDoneRef = useRef(false);
@@ -597,6 +611,7 @@ export function ProjectWorkspace({
     scope: "metadata" | "visual" | "all",
     expectedVersionOverride?: number,
   ): Promise<SongProject | null> {
+    const pid = project.project_id;
     const includeMetadata =
       scope === "metadata" || (scope === "all" && metadataDirty);
     const includeVisual =
@@ -625,7 +640,11 @@ export function ProjectWorkspace({
         : {}),
     };
 
-    const saved = await onUpdateProject(project.project_id, patch);
+    const saved = await onUpdateProject(pid, patch);
+    if (!isCurrentProject(pid)) {
+      pendingSyncScopeRef.current = null;
+      return saved;
+    }
     if (saved) {
       const nextMetaDirty = includeMetadata ? false : metadataDirty;
       const nextCompDirty = includeVisual ? false : componentsDirty;
@@ -644,7 +663,7 @@ export function ProjectWorkspace({
       setBaseEditVersion(saved.edit_version);
       saveProjectDraft(
         tabId,
-        project.project_id,
+        pid,
         {
           ...buildDraftRecord(),
           baseEditVersion: saved.edit_version,
@@ -655,7 +674,7 @@ export function ProjectWorkspace({
         storage,
       );
       onDraftDirtyChange?.(
-        project.project_id,
+        pid,
         Boolean(nextMetaDirty || nextCompDirty || notesDirty),
       );
       return saved;
@@ -679,13 +698,17 @@ export function ProjectWorkspace({
     expectedVer?: number,
   ): Promise<boolean> {
     if (!onSaveNotes) return false;
-    const ok = await onSaveNotes(project.project_id, content, expectedVer);
+    const pid = project.project_id;
+    const ok = await onSaveNotes(pid, content, expectedVer);
+    if (!isCurrentProject(pid)) {
+      return ok;
+    }
     if (ok) {
       setNotesDirty(false);
       setNotesSavedNotice(true);
       saveProjectDraft(
         tabId,
-        project.project_id,
+        pid,
         {
           ...buildDraftRecord(),
           notes: content,
@@ -693,10 +716,7 @@ export function ProjectWorkspace({
         },
         storage,
       );
-      onDraftDirtyChange?.(
-        project.project_id,
-        Boolean(metadataDirty || componentsDirty),
-      );
+      onDraftDirtyChange?.(pid, Boolean(metadataDirty || componentsDirty));
     } else {
       setNotesSavedNotice(false);
     }
@@ -740,19 +760,21 @@ export function ProjectWorkspace({
         );
       },
       saveAllDirty: async () => {
+        const pid = project.project_id;
         if (metadataDirty || componentsDirty) {
           const saved = await saveProjectSections("all");
-          if (!saved) return false;
+          if (!saved || !isCurrentProject(pid)) return false;
         }
         if (notesDirty && onSaveNotes) {
           const notesOk = await handleSaveNotesInternal(
             notesDraft,
             baseNotesVersion,
           );
-          if (!notesOk) return false;
+          if (!notesOk || !isCurrentProject(pid)) return false;
         }
-        clearProjectDraft(tabId, project.project_id, storage);
-        onDraftDirtyChange?.(project.project_id, false);
+        if (!isCurrentProject(pid)) return false;
+        clearProjectDraft(tabId, pid, storage);
+        onDraftDirtyChange?.(pid, false);
         return true;
       },
     };
@@ -767,12 +789,14 @@ export function ProjectWorkspace({
     ok: boolean;
     editVersion?: number;
   }> {
-    if (!metadataDirty && !componentsDirty) {
-      return { ok: true, editVersion: project.edit_version };
-    }
     const targetPid = project.project_id;
+    if (!metadataDirty && !componentsDirty) {
+      return isCurrentProject(targetPid)
+        ? { ok: true, editVersion: project.edit_version }
+        : { ok: false };
+    }
     const saved = await saveProjectSections("all");
-    if (!saved || currentProjectIdRef.current !== targetPid) {
+    if (!saved || !isCurrentProject(targetPid)) {
       return { ok: false };
     }
     return { ok: true, editVersion: saved.edit_version };
@@ -780,8 +804,10 @@ export function ProjectWorkspace({
 
   async function handleRenderFrame(force = false, useCustomScene?: boolean) {
     const pid = project.project_id;
+    if (anyPreviewJobActive) return;
     const prep = await ensureSavedForPreview();
-    if (!prep.ok || currentProjectIdRef.current !== pid) return;
+    if (!prep.ok || !isCurrentProject(pid)) return;
+    if (anyPreviewJobActive) return;
 
     const frameTime =
       Math.round(
@@ -815,8 +841,10 @@ export function ProjectWorkspace({
 
   async function handleRenderClip(force = false) {
     const pid = project.project_id;
+    if (anyPreviewJobActive) return;
     const prep = await ensureSavedForPreview();
-    if (!prep.ok || currentProjectIdRef.current !== pid) return;
+    if (!prep.ok || !isCurrentProject(pid)) return;
+    if (anyPreviewJobActive) return;
 
     const sourceFields = hasCustomScene
       ? {
@@ -848,6 +876,7 @@ export function ProjectWorkspace({
 
   async function handleReapplyDraftToLatest() {
     if (!projectConflict) return;
+    const pid = project.project_id;
     const latest = projectConflict.latestProject;
     const includeMetadata =
       metadataDirty || lastSaveScope === "metadata" || lastSaveScope === "all";
@@ -874,7 +903,11 @@ export function ProjectWorkspace({
         : includeVisual
           ? "visual"
           : "metadata";
-    const saved = await onUpdateProject(project.project_id, patch);
+    const saved = await onUpdateProject(pid, patch);
+    if (!isCurrentProject(pid)) {
+      pendingSyncScopeRef.current = null;
+      return;
+    }
     if (saved) {
       const nextMetaDirty = includeMetadata ? false : metadataDirty;
       const nextCompDirty = includeVisual ? false : componentsDirty;
@@ -894,7 +927,7 @@ export function ProjectWorkspace({
       setShowLatestComparison(false);
       saveProjectDraft(
         tabId,
-        project.project_id,
+        pid,
         {
           ...buildDraftRecord(),
           baseEditVersion: saved.edit_version,
@@ -905,7 +938,7 @@ export function ProjectWorkspace({
         storage,
       );
       onDraftDirtyChange?.(
-        project.project_id,
+        pid,
         Boolean(nextMetaDirty || nextCompDirty || notesDirty),
       );
     } else {
@@ -914,10 +947,7 @@ export function ProjectWorkspace({
   }
 
   const overview = project.audio_overview;
-  const headingName =
-    project.name && project.name !== "Untitled Track"
-      ? project.name
-      : project.track.title || project.name;
+  const headingName = displayProjectLabel(project);
   const hasUnsavedProjectDraft = metadataDirty || componentsDirty;
   const hasAnyUnsavedDraft = hasUnsavedProjectDraft || notesDirty;
 
@@ -1459,7 +1489,9 @@ export function ProjectWorkspace({
         busy={
           projectBusy.preview ||
           projectBusy.save ||
-          previewView.renderingKind !== null
+          previewView.renderingKind !== null ||
+          isPreviewJobActive(previewView.frameJob) ||
+          isPreviewJobActive(previewView.clipJob)
         }
         hasUnsavedDraft={hasUnsavedProjectDraft}
         staleNotice={previewView.staleNotice}
@@ -1469,6 +1501,9 @@ export function ProjectWorkspace({
         selectedDurationSec={previewWindow.durationSec}
         frameArtifact={previewView.frameArtifact}
         clipArtifact={previewView.clipArtifact}
+        frameArtifactVersion={previewView.frameArtifactVersion}
+        clipArtifactVersion={previewView.clipArtifactVersion}
+        currentEditVersion={project.edit_version}
         frameJob={previewView.frameJob}
         clipJob={previewView.clipJob}
         hasCustomScene={hasCustomScene}

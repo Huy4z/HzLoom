@@ -76,6 +76,7 @@ import {
 } from "./workbench/usePreviewJobs";
 import { startVisibilityPoller } from "./workbench/visibilityPoller";
 import { ProjectWriteQueue } from "./workbench/writeQueue";
+import { displayProjectLabel } from "./utils/format";
 
 const PAGE_SIZE = 50;
 
@@ -106,12 +107,6 @@ function errorMessage(err: unknown): string {
     return err.message;
   }
   return "操作失败，请稍后重试。";
-}
-
-function displayProjectLabel(project: SongProject): string {
-  return project.name && project.name !== "Untitled Track"
-    ? project.name
-    : project.track.title || project.name;
 }
 
 export function App({ api, tabId: explicitTabId, storage }: AppProps) {
@@ -170,6 +165,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
 
   const selectSeqRef = useRef(0);
   const activeProjectIdRef = useRef<string | null>(null);
+  const notesProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = isCreating
     ? null
     : (activeProject?.project_id ?? null);
@@ -401,9 +397,15 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
     let cancelled = false;
     const pid = activeProject?.project_id;
     if (!pid || !client.getNotes) {
+      notesProjectIdRef.current = null;
       setActiveNotes("");
       setActiveNotesVersion(undefined);
       return;
+    }
+    if (notesProjectIdRef.current !== pid) {
+      notesProjectIdRef.current = pid;
+      setActiveNotes("");
+      setActiveNotesVersion(undefined);
     }
     void client
       .getNotes(pid)
@@ -725,6 +727,8 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           await client.getProject(projectId),
         );
         if (seq !== selectSeqRef.current) return;
+        setActiveNotes("");
+        setActiveNotesVersion(undefined);
         setActiveProject(loaded);
         setProjectConflict(null);
         setNotesConflict(null);
@@ -767,6 +771,8 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
     setError(null);
     setProjectConflict(null);
     setNotesConflict(null);
+    setActiveNotes("");
+    setActiveNotesVersion(undefined);
     setIsCreating(true);
     saveActiveProjectId(tabId, null, storage);
   }, [storage, tabId]);
@@ -865,6 +871,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
       cover?: File | null;
       background?: File | null;
     }) => {
+      const opSeq = selectSeqRef.current;
       setCreatingBusy(true);
       setError(null);
       let created: SongProject | null = null;
@@ -878,16 +885,37 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
             autoAnalyze: true,
           }),
         );
+        if (selectSeqRef.current !== opSeq) {
+          await refreshProjects().catch(() => undefined);
+          return;
+        }
+        setActiveNotes("");
+        setActiveNotesVersion(undefined);
         setActiveProject(analyzed);
         setIsCreating(false);
         saveActiveProjectId(tabId, analyzed.project_id, storage);
         await refreshProjects();
       } catch (err) {
-        setError(errorMessage(err));
+        if (selectSeqRef.current === opSeq) {
+          setError(errorMessage(err));
+        }
         if (created) {
           try {
-            const latest = await client.getProject(created.project_id);
+            const latest = mergeLoadedProjectRenderState(
+              await client.getProject(created.project_id),
+            );
+            if (selectSeqRef.current !== opSeq) {
+              if (!latest.assets.audio_relpath) {
+                await client
+                  .deleteProject(created.project_id)
+                  .catch(() => undefined);
+              }
+              await refreshProjects().catch(() => undefined);
+              return;
+            }
             if (latest.assets.audio_relpath) {
+              setActiveNotes("");
+              setActiveNotesVersion(undefined);
               setActiveProject(latest);
               setIsCreating(false);
               saveActiveProjectId(tabId, latest.project_id, storage);
@@ -1268,8 +1296,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           if (res.project.project_id !== projectId) {
             return null;
           }
+          const mergedProject = mergeLoadedProjectRenderState(res.project);
           if (activeProjectIdRef.current === projectId) {
-            setActiveProject(res.project);
+            setActiveProject(mergedProject);
             if (res.notes) {
               setActiveNotes(res.notes.content);
               setActiveNotesVersion(res.notes.notes_version);
@@ -1278,7 +1307,9 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           }
           setProjects((prev) =>
             prev.map((item) =>
-              item.project_id === res.project.project_id ? res.project : item,
+              item.project_id === mergedProject.project_id
+                ? mergedProject
+                : item,
             ),
           );
           await refreshProjects().catch(() => undefined);
@@ -1316,7 +1347,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           endOp(projectId, "ai");
         }
       }),
-    [beginOp, client, endOp, refreshProjects],
+    [beginOp, client, endOp, mergeLoadedProjectRenderState, refreshProjects],
   );
 
   const handleProposeTuneProject = useCallback(
@@ -1360,12 +1391,15 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
             return null;
           }
           if (res.applied) {
+            const mergedProject = mergeLoadedProjectRenderState(res.project);
             if (activeProjectIdRef.current === projectId) {
-              setActiveProject(res.project);
+              setActiveProject(mergedProject);
             }
             setProjects((prev) =>
               prev.map((item) =>
-                item.project_id === res.project.project_id ? res.project : item,
+                item.project_id === mergedProject.project_id
+                  ? mergedProject
+                  : item,
               ),
             );
             await refreshProjects().catch(() => undefined);
@@ -1392,7 +1426,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           endOp(projectId, "ai");
         }
       }),
-    [beginOp, client, endOp, refreshProjects],
+    [beginOp, client, endOp, mergeLoadedProjectRenderState, refreshProjects],
   );
 
   const handleTuneProject = useCallback(
@@ -1407,12 +1441,15 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
             return null;
           }
           if (res.applied) {
+            const mergedProject = mergeLoadedProjectRenderState(res.project);
             if (activeProjectIdRef.current === projectId) {
-              setActiveProject(res.project);
+              setActiveProject(mergedProject);
             }
             setProjects((prev) =>
               prev.map((item) =>
-                item.project_id === res.project.project_id ? res.project : item,
+                item.project_id === mergedProject.project_id
+                  ? mergedProject
+                  : item,
               ),
             );
             await refreshProjects().catch(() => undefined);
@@ -1427,7 +1464,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           endOp(projectId, "ai");
         }
       }),
-    [beginOp, client, endOp, refreshProjects],
+    [beginOp, client, endOp, mergeLoadedProjectRenderState, refreshProjects],
   );
 
   const handleUndoAiTune = useCallback(
@@ -1444,12 +1481,15 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           const shouldSyncProject =
             res.reverted || res.status === "nothing_to_undo";
           if (shouldSyncProject) {
+            const mergedProject = mergeLoadedProjectRenderState(res.project);
             if (activeProjectIdRef.current === projectId) {
-              setActiveProject(res.project);
+              setActiveProject(mergedProject);
             }
             setProjects((prev) =>
               prev.map((item) =>
-                item.project_id === res.project.project_id ? res.project : item,
+                item.project_id === mergedProject.project_id
+                  ? mergedProject
+                  : item,
               ),
             );
             if (res.reverted) {
@@ -1466,7 +1506,7 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
           endOp(projectId, "ai");
         }
       }),
-    [beginOp, client, endOp, refreshProjects],
+    [beginOp, client, endOp, mergeLoadedProjectRenderState, refreshProjects],
   );
 
   const handleSaveNotes = useCallback(
@@ -1663,6 +1703,8 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
 
   const handleDeleteProject = useCallback(
     async (projectId: string): Promise<boolean> => {
+      const opSeq = selectSeqRef.current;
+      const wasActive = activeProjectIdRef.current === projectId;
       beginOp(projectId, "delete");
       if (activeProjectIdRef.current === projectId) setError(null);
       try {
@@ -1671,14 +1713,22 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
         clearTrackedProjectJobs(tabId, projectId, storage);
         handleDraftDirtyChange(projectId, false);
         const remaining = await refreshProjects();
-        if (remaining.length > 0) {
-          setActiveProject(remaining[0]);
-          setIsCreating(false);
-          saveActiveProjectId(tabId, remaining[0].project_id, storage);
-        } else {
-          setActiveProject(null);
-          setIsCreating(true);
-          saveActiveProjectId(tabId, null, storage);
+        if (
+          opSeq === selectSeqRef.current &&
+          wasActive &&
+          activeProjectIdRef.current === projectId
+        ) {
+          setActiveNotes("");
+          setActiveNotesVersion(undefined);
+          if (remaining.length > 0) {
+            setActiveProject(remaining[0]);
+            setIsCreating(false);
+            saveActiveProjectId(tabId, remaining[0].project_id, storage);
+          } else {
+            setActiveProject(null);
+            setIsCreating(true);
+            saveActiveProjectId(tabId, null, storage);
+          }
         }
         return true;
       } catch (err) {

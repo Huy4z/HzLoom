@@ -49,6 +49,12 @@ from hzloom.project_errors import (
 )
 from hzloom.project_models import ProjectStatus, SongProject, utc_now
 from hzloom.project_occupancy import OccupancyHandle, ProjectOccupancyRegistry
+from hzloom.project_storage_paths import (
+    prepare_write_target,
+    resolve_project_dir,
+    resolve_project_json_path,
+    resolve_scoped_path,
+)
 from hzloom.project_store_contract import (
     ProjectStore as ProjectStore,
 )
@@ -77,14 +83,16 @@ class FilesystemProjectStore(ProjectStore):
         """Recover tombstones, verify persisted processes, and clean uncommitted files."""
         with self._lock:
             recover_pending_tombstones(self._root_dir)
-            self._occupancy.recover_persisted_processes(self._root_dir)
-            adopt_legacy_published_artifacts(self._root_dir)
-            return recover_store_root(self._root_dir, self._leases)
+            attached = self._occupancy.recover_persisted_processes(self._root_dir)
+            protected = set(attached) | self._occupancy.active_project_ids()
+            adopt_legacy_published_artifacts(self._root_dir, skip_projects=protected)
+            return recover_store_root(self._root_dir, self._leases, skip_projects=protected)
 
     def recover_uncommitted_files(self) -> dict[str, list[str]]:
         """Clean interrupted temp and uncommitted staged files across all projects."""
         with self._lock:
-            return recover_store_root(self._root_dir, self._leases)
+            protected = self._occupancy.active_project_ids()
+            return recover_store_root(self._root_dir, self._leases, skip_projects=protected)
 
     def _ensure_not_deleting(self, project_id: str) -> None:
         if self._occupancy.is_deleting(project_id):
@@ -107,19 +115,16 @@ class FilesystemProjectStore(ProjectStore):
         return self._root_dir
 
     def _project_dir(self, project_id: str) -> Path:
-        valid_id = validate_project_id(project_id)
-        candidate = (self._root_dir / valid_id).resolve()
-        if candidate.parent != self._root_dir:
-            raise InvalidProjectPathError(f"Project path escapes root: {project_id!r}")
-        return candidate
+        return resolve_project_dir(self._root_dir, project_id)
 
     def _project_json_path(self, project_id: str) -> Path:
-        return self._project_dir(project_id) / "project.json"
+        return resolve_project_json_path(self._root_dir, project_id)
 
     def create(self, project: SongProject) -> SongProject:
         with self._lock:
+            self._ensure_not_deleting(project.project_id)
             project_dir = self._project_dir(project.project_id)
-            meta_path = project_dir / "project.json"
+            meta_path = self._project_json_path(project.project_id)
             if meta_path.exists():
                 raise ProjectAlreadyExistsError(f"Project already exists: {project.project_id}")
 
@@ -144,7 +149,7 @@ class FilesystemProjectStore(ProjectStore):
                     "updated_at": ts,
                 },
             )
-            atomic_write_text(meta_path, stored.model_dump_json(indent=2))
+            atomic_write_text(meta_path, stored.model_dump_json(indent=2), create_parents=False)
             return stored.model_copy(deep=True)
 
     def get(self, project_id: str) -> SongProject:
@@ -197,6 +202,8 @@ class FilesystemProjectStore(ProjectStore):
                 )
             self._check_expected_notes_version(project_id, existing, expected_notes_version)
             candidate = mutator(existing.model_copy(deep=True))
+            if candidate is None and notes_mutator is not None:
+                return existing.model_copy(deep=True)
             resolved_notes = (
                 notes_mutator(self.load_notes(project_id))
                 if notes_mutator is not None
@@ -222,6 +229,7 @@ class FilesystemProjectStore(ProjectStore):
             atomic_write_text(
                 self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),
+                create_parents=False,
             )
             return updated.model_copy(deep=True)
 
@@ -276,6 +284,7 @@ class FilesystemProjectStore(ProjectStore):
             atomic_write_text(
                 self._project_json_path(project_id),
                 updated.model_dump_json(indent=2),
+                create_parents=False,
             )
             return StoredNotes(
                 content=content,
@@ -295,12 +304,17 @@ class FilesystemProjectStore(ProjectStore):
             return items
         effective_include_archived = include_archived or status == "archived"
         for child in self._root_dir.iterdir():
-            if not child.is_dir() or child.name.startswith("."):
+            if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
+                continue
+            try:
+                if child.resolve().parent != self._root_dir:
+                    continue
+            except OSError:
                 continue
             if self._occupancy.is_deleting(child.name):
                 continue
             meta_path = child / "project.json"
-            if not meta_path.is_file():
+            if meta_path.is_symlink() or not meta_path.is_file():
                 continue
             try:
                 project = SongProject.model_validate_json(meta_path.read_text(encoding="utf-8"))
@@ -354,10 +368,9 @@ class FilesystemProjectStore(ProjectStore):
             )
             if blockers:
                 raise ProjectInUseError(project_id, blockers)
-        try:
-            tombstone_dir = move_project_to_tombstone(self._root_dir, project_id, project_dir)
-        finally:
-            with self._lock:
+            try:
+                tombstone_dir = move_project_to_tombstone(self._root_dir, project_id, project_dir)
+            finally:
                 self._occupancy.end_delete(project_id)
         purge_tombstone(tombstone_dir)
 
@@ -377,6 +390,37 @@ class FilesystemProjectStore(ProjectStore):
             return self._occupancy.acquire(
                 project_id, kind=kind, holder=holder, holder_fn=holder_fn, is_alive=is_alive
             )
+
+    def acquire_guarded_project_occupancy(
+        self,
+        project_id: str,
+        *,
+        kind: str,
+        holder: str,
+        holder_fn: Callable[[], str] | None = None,
+        is_alive: Callable[[], bool] | None = None,
+        blocking_kinds: Iterable[str] | None = None,
+        include_blocking_leases: bool = False,
+    ) -> OccupancyHandle:
+        with self._lock:
+            project_dir = self._project_dir(project_id)
+            if not (project_dir / "project.json").is_file():
+                raise ProjectNotFoundError(f"Project not found: {project_id}")
+            extra_holders = (
+                self._leases.blocking_project_holders(project_id) if include_blocking_leases else ()
+            )
+            handle, reasons = self._occupancy.acquire_guarded(
+                project_id,
+                kind=kind,
+                holder=holder,
+                holder_fn=holder_fn,
+                is_alive=is_alive,
+                blocking_kinds=blocking_kinds,
+                extra_holders=extra_holders,
+            )
+            if handle is None:
+                raise ProjectInUseError(project_id, reasons)
+            return handle
 
     def register_tracked_process(
         self,
@@ -402,37 +446,36 @@ class FilesystemProjectStore(ProjectStore):
             )
 
     def active_project_occupancies(
-        self, project_id: str, *, exclude_kinds: Iterable[str] = ()
+        self,
+        project_id: str,
+        *,
+        exclude_kinds: Iterable[str] = (),
+        include_lease_holders: bool = True,
+        blocking_lease_holders_only: bool = False,
     ) -> list[str]:
         with self._lock:
-            extra = (
-                self._leases.blocking_project_holders(project_id)
-                if "media_read" in set(exclude_kinds)
-                else self._leases.project_holders(project_id)
-            )
+            extra: list[str] = []
+            if blocking_lease_holders_only:
+                extra = self._leases.blocking_project_holders(project_id)
+            elif include_lease_holders:
+                extra = self._leases.project_holders(project_id)
             return self._occupancy.active_reasons(
                 project_id, extra_holders=extra, exclude_kinds=exclude_kinds
             )
 
-    def _resolve_scoped_path(self, project_id: str, relpath: str) -> Path:
-        if not relpath or relpath.startswith("/") or "\\" in relpath:
-            raise InvalidProjectPathError(f"Invalid asset relpath: {relpath!r}")
-        rel = Path(relpath)
-        if rel.is_absolute() or ".." in rel.parts:
-            raise InvalidProjectPathError(f"Path traversal blocked: {relpath!r}")
-        project_dir = self._project_dir(project_id)
-        if not (project_dir / "project.json").is_file():
-            raise ProjectNotFoundError(f"Project not found: {project_id}")
-        target = (project_dir / rel).resolve()
-        try:
-            target.relative_to(project_dir)
-        except ValueError as exc:
-            raise InvalidProjectPathError(
-                f"Asset path escapes project directory: {relpath!r}"
-            ) from exc
-        if target == project_dir:
-            raise InvalidProjectPathError("Asset path must reference a file inside project")
+    def _write_asset_bytes_locked(self, project_id: str, relpath: str, data: bytes) -> Path:
+        target = prepare_write_target(self._root_dir, project_id, relpath)
+        atomic_write_bytes(target, data, create_parents=False)
         return target
+
+    def _write_asset_text_locked(self, project_id: str, relpath: str, content: str) -> Path:
+        target = prepare_write_target(self._root_dir, project_id, relpath)
+        atomic_write_text(target, content, create_parents=False)
+        return target
+
+    def _resolve_scoped_path(self, project_id: str, relpath: str) -> Path:
+        self._ensure_not_deleting(project_id)
+        return resolve_scoped_path(self._root_dir, project_id, relpath)
 
     def _ensure_not_leased(self, project_id: str, relpath: str) -> None:
         holder = self._leases.lease_holder(project_id, relpath)
@@ -446,9 +489,14 @@ class FilesystemProjectStore(ProjectStore):
         *,
         holder: str,
         block_replace: bool = False,
+        is_alive: Callable[[], bool] | None = None,
     ) -> FileLeaseHandle:
         return self._leases.acquire(
-            project_id, relpaths, holder=holder, block_replace=block_replace
+            project_id,
+            relpaths,
+            holder=holder,
+            block_replace=block_replace,
+            is_alive=is_alive,
         )
 
     def snapshot_and_lease(
@@ -473,6 +521,9 @@ class FilesystemProjectStore(ProjectStore):
     def blocking_lease_holder(self, project_id: str, relpaths: Iterable[str]) -> str | None:
         return self._leases.blocking_holder(project_id, relpaths)
 
+    def blocking_lease_holders(self, project_id: str, relpaths: Iterable[str]) -> list[str]:
+        return self._leases.blocking_holders(project_id, relpaths)
+
     def defer_asset_cleanup(self, project_id: str, relpath: str) -> None:
         norm = normalize_relpath(relpath)
 
@@ -491,51 +542,55 @@ class FilesystemProjectStore(ProjectStore):
         _run()
 
     def save_asset_bytes(self, project_id: str, relpath: str, data: bytes) -> Path:
-        self._ensure_not_deleting(project_id)
-        self._ensure_not_leased(project_id, relpath)
-        target = self._resolve_scoped_path(project_id, relpath)
-        atomic_write_bytes(target, data)
-        return target
+        with self._lock:
+            self._ensure_not_deleting(project_id)
+            self._ensure_not_leased(project_id, relpath)
+            return self._write_asset_bytes_locked(project_id, relpath, data)
 
     def resolve_asset_path(self, project_id: str, relpath: str) -> Path:
-        return self._resolve_scoped_path(project_id, relpath)
+        with self._lock:
+            return self._resolve_scoped_path(project_id, relpath)
 
     def remove_asset(self, project_id: str, relpath: str) -> None:
-        self._ensure_not_deleting(project_id)
-        self._ensure_not_leased(project_id, relpath)
-        target = self._resolve_scoped_path(project_id, relpath)
-        if target.is_file():
-            target.unlink()
+        with self._lock:
+            self._ensure_not_deleting(project_id)
+            self._ensure_not_leased(project_id, relpath)
+            target = self._resolve_scoped_path(project_id, relpath)
+            if target.is_file():
+                target.unlink()
 
     def save_audio_features(
         self, project_id: str, features: AudioFeatures, *, relpath: str | None = None
     ) -> str:
-        self._ensure_not_deleting(project_id)
-        target_relpath = relpath or "audio_features.json"
-        self._ensure_not_leased(project_id, target_relpath)
-        target = self._resolve_scoped_path(project_id, target_relpath)
-        atomic_write_text(target, features.model_dump_json())
-        return target_relpath
+        with self._lock:
+            self._ensure_not_deleting(project_id)
+            target_relpath = relpath or "audio_features.json"
+            self._ensure_not_leased(project_id, target_relpath)
+            self._write_asset_text_locked(project_id, target_relpath, features.model_dump_json())
+            return target_relpath
 
     def load_audio_features(
         self, project_id: str, *, relpath: str | None = None
     ) -> AudioFeatures | None:
-        target_relpath = (
-            relpath or self.get(project_id).audio_features_relpath or "audio_features.json"
-        )
-        target = self._resolve_scoped_path(project_id, target_relpath)
-        if not target.is_file():
-            return None
-        return AudioFeatures.model_validate_json(target.read_text(encoding="utf-8"))
+        with self._lock:
+            target_relpath = (
+                relpath or self.get(project_id).audio_features_relpath or "audio_features.json"
+            )
+            target = self._resolve_scoped_path(project_id, target_relpath)
+            if not target.is_file():
+                return None
+            return AudioFeatures.model_validate_json(target.read_text(encoding="utf-8"))
 
     def save_notes(self, project_id: str, content: str) -> str:
-        relpath = "notes.md"
-        target = self._resolve_scoped_path(project_id, relpath)
-        atomic_write_text(target, content)
-        return relpath
+        with self._lock:
+            self._ensure_not_deleting(project_id)
+            relpath = "notes.md"
+            self._write_asset_text_locked(project_id, relpath, content)
+            return relpath
 
     def load_notes(self, project_id: str) -> str:
-        target = self._resolve_scoped_path(project_id, "notes.md")
-        if not target.is_file():
-            return ""
-        return target.read_text(encoding="utf-8")
+        with self._lock:
+            target = self._resolve_scoped_path(project_id, "notes.md")
+            if not target.is_file():
+                return ""
+            return target.read_text(encoding="utf-8")

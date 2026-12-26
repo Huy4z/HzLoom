@@ -14,7 +14,11 @@ from hzloom.project_models import (
     SongProject,
 )
 from hzloom.project_store_contract import ProjectStore
-from hzloom.render_artifacts import RENDER_PRESETS
+from hzloom.render_artifacts import (
+    RENDER_PRESETS,
+    compute_render_fingerprint,
+    read_legacy_render_fingerprint,
+)
 from hzloom.render_manifest import (
     FrameAuditResult,
     RenderEnvironmentSignature,
@@ -22,6 +26,7 @@ from hzloom.render_manifest import (
     RenderJobManifest,
     audit_frame_sequence,
     build_render_input_signature,
+    compute_manifest_fingerprint,
     describe_input_mismatch,
     iter_project_render_manifests,
     resolve_verified_bound_audio,
@@ -148,6 +153,12 @@ def _summarize_manifest_job(
         if current_sig is not None
         else ["当前工程缺少可用音频素材"]
     )
+    if (
+        current_sig is not None
+        and not mismatches
+        and compute_manifest_fingerprint(current_sig) != manifest.render_fingerprint
+    ):
+        mismatches = ["帧清单输入指纹与当前输入不一致"]
     matches = current_sig is not None and not mismatches
     can_encode_only = audit.is_complete and bound_audio is not None
     return RecoverableRenderJob(
@@ -173,6 +184,45 @@ def _summarize_manifest_job(
     )
 
 
+def _build_legacy_fingerprint(
+    store: ProjectStore,
+    project: SongProject,
+    *,
+    preset: RenderPresetId,
+    width: int,
+    height: int,
+    fps: int,
+) -> str | None:
+    if not project.assets.audio_relpath:
+        return None
+    audio_path = resolve_optional_existing_asset(
+        store, project.project_id, project.assets.audio_relpath
+    )
+    if audio_path is None:
+        return None
+    eh = project.escape_hatch
+    custom_blend = (
+        resolve_optional_existing_asset(store, project.project_id, eh.scene_blend_relpath)
+        if eh.is_custom_edited and eh.use_custom_scene_for_render and eh.scene_blend_relpath
+        else None
+    )
+    return compute_render_fingerprint(
+        preset=preset,
+        width=width,
+        height=height,
+        fps=fps,
+        project=project,
+        audio_path=audio_path,
+        cover_path=resolve_optional_existing_asset(
+            store, project.project_id, project.assets.cover_relpath
+        ),
+        background_path=resolve_optional_existing_asset(
+            store, project.project_id, project.assets.effective_background_relpath
+        ),
+        custom_scene_blend=custom_blend,
+    )
+
+
 def _inspect_legacy_frames_fallback(
     store: ProjectStore, project: SongProject
 ) -> ResumabilityInspection:
@@ -187,6 +237,7 @@ def _inspect_legacy_frames_fallback(
         return ResumabilityInspection("none", False, False, 0, rs.total_frames, 0, None, [])
     total = rs.total_frames
     expected_size = (rs.width, rs.height)
+    fps = rs.fps
     if total <= 0:
         preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[rs.preset]
         dur = (
@@ -196,8 +247,17 @@ def _inspect_legacy_frames_fallback(
         )
         total = max(0, int(round(dur * preset_fps))) if dur > 0 else 0
         expected_size = (preset_w, preset_h)
+        fps = preset_fps
     audit = audit_frame_sequence(frames_dir, total, expected_size=expected_size)
-    if (frames_dir / ".render_fingerprint").is_file():
+    if not _legacy_frames_verified(
+        store,
+        project,
+        frames_dir,
+        preset=rs.preset,
+        width=expected_size[0],
+        height=expected_size[1],
+        fps=fps,
+    ):
         return ResumabilityInspection(
             "not_resumable",
             False,
@@ -205,7 +265,7 @@ def _inspect_legacy_frames_fallback(
             audit.valid_frames,
             audit.missing_frames,
             audit.invalid_frames,
-            "旧版帧目录缺少输入清单，输入变更风险不可验证，需重新渲染",
+            "旧版帧目录缺少可验证输入指纹或输入已变更，需重新渲染",
             [],
         )
     can_encode = audit.is_complete and project.assets.audio_relpath is not None
@@ -223,6 +283,25 @@ def _inspect_legacy_frames_fallback(
         None,
         [],
     )
+
+
+def _legacy_frames_verified(
+    store: ProjectStore,
+    project: SongProject,
+    frames_dir: Path,
+    *,
+    preset: RenderPresetId,
+    width: int,
+    height: int,
+    fps: int,
+) -> bool:
+    token = read_legacy_render_fingerprint(frames_dir)
+    if token is None:
+        return False
+    legacy_fp = _build_legacy_fingerprint(
+        store, project, preset=preset, width=width, height=height, fps=fps
+    )
+    return legacy_fp is not None and token == legacy_fp
 
 
 def inspect_project_resumability(

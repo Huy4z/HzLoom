@@ -1,5 +1,9 @@
 import type { SongProject } from "../api/projects";
-import { formatProjectStatus, formatTimecode } from "../utils/format";
+import {
+  displayProjectLabel,
+  formatProjectStatus,
+  formatTimecode,
+} from "../utils/format";
 import { DefaultMusicIcon } from "./DefaultMusicIcon";
 
 interface ProjectSidebarProps {
@@ -62,10 +66,7 @@ export function ProjectSidebar({
         <div className="project-list" role="list">
           {projects.map((item) => {
             const isActive = !isCreating && item.project_id === activeProjectId;
-            const displayName =
-              item.name && item.name !== "Untitled Track"
-                ? item.name
-                : item.track.title || item.name;
+            const displayName = displayProjectLabel(item);
             const subtitle = item.track.artist || "待识别歌手";
             const hasDraft = draftSet.has(item.project_id);
             return (

@@ -13,7 +13,6 @@ from hzloom.asset_leases import ResolvedProjectInputs, acquire_analyzed_project_
 from hzloom.blender_render_runner import BlenderFullRenderRunner as BlenderFullRenderRunner
 from hzloom.blender_render_runner import FullRenderRunner as FullRenderRunner
 from hzloom.blender_render_runner import resolve_output_verifier
-from hzloom.escape_hatch_service import SCENE_BLEND_RELPATH
 from hzloom.gpu_queue import GpuTaskKind, SharedGpuQueue
 from hzloom.output_verification import OutputVerifier
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
@@ -72,8 +71,43 @@ from hzloom.scene_source import (
     ResolvedSceneBinding,
     SceneSource,
     collect_pinned_input_hashes,
+    custom_scene_relpath_for_binding,
     resolve_project_scene_binding,
 )
+
+
+def acquire_render_occupancy(
+    store: ProjectStore,
+    project_id: str,
+    *,
+    kind: str,
+    holder: str,
+    holder_fn: Callable[[], str],
+) -> OccupancyHandle:
+    """Acquire render occupancy while excluding concurrent cache cleanup."""
+    guarded = getattr(store, "acquire_guarded_project_occupancy", None)
+    if callable(guarded):
+        result: OccupancyHandle = guarded(
+            project_id,
+            kind=kind,
+            holder=holder,
+            holder_fn=holder_fn,
+            blocking_kinds=("cache_cleanup",),
+        )
+        return result
+    return store.acquire_project_occupancy(
+        project_id, kind=kind, holder=holder, holder_fn=holder_fn
+    )
+
+
+def _was_inflight(state: RenderState) -> bool:
+    return state.status in {"rendering_frames", "encoding"} or state.phase in {
+        "preparing",
+        "rendering_frames",
+        "encoding",
+        "verifying",
+        "cancelling",
+    }
 
 
 class RenderService:
@@ -158,7 +192,14 @@ class RenderService:
 
     def enrich_project(self, project: SongProject) -> SongProject:
         """Return project with live queue position or resumability metadata attached."""
-        return project.model_copy(update={"render_state": self._enrich_state(project)})
+        enriched_state = self._enrich_state(project)
+        updated = project.model_copy(update={"render_state": enriched_state})
+        if _was_inflight(project.render_state) and enriched_state.phase == "interrupted":
+            latest = self._store.get(project.project_id)
+            updated = updated.model_copy(
+                update={"steps": latest.steps, "pipeline_logs": latest.pipeline_logs}
+            )
+        return updated
 
     def _enrich_state(self, project: SongProject) -> RenderState:
         job_id = project.render_state.job_id
@@ -173,6 +214,7 @@ class RenderService:
             project.model_copy(update={"render_state": enriched}),
             render_env=self._current_env_signature(),
             templates_root=self._templates_root,
+            now_fn=self._now_fn,
         )
 
     @property
@@ -187,10 +229,11 @@ class RenderService:
         self,
         project_id: str,
         job_id: str,
-        custom_scene_blend: Path | None,
+        custom_scene_relpath: str | None,
         stop_event: threading.Event,
     ) -> tuple[ResolvedProjectInputs, float, OccupancyHandle]:
-        occupancy = self._store.acquire_project_occupancy(
+        occupancy = acquire_render_occupancy(
+            self._store,
             project_id,
             kind="render",
             holder=f"全片渲染任务 {job_id}",
@@ -208,7 +251,7 @@ class RenderService:
                 audio_missing_msg="Upload an audio file before starting full render",
                 features_missing_msg="Run audio analysis before starting full render",
                 files_missing_msg="Required audio or analysis file is missing on disk",
-                custom_scene_relpath=SCENE_BLEND_RELPATH if custom_scene_blend else None,
+                custom_scene_relpath=custom_scene_relpath,
             )
         except Exception:
             occupancy.release()
@@ -222,11 +265,18 @@ class RenderService:
         return inputs, float(duration_sec), occupancy
 
     def _build_response(self, project: SongProject) -> RenderJobResponse:
+        state = self._enrich_state(project)
+        steps = project.steps
+        logs = project.pipeline_logs
+        if _was_inflight(project.render_state) and state.phase == "interrupted":
+            latest = self._store.get(project.project_id)
+            steps = latest.steps
+            logs = latest.pipeline_logs
         return RenderJobResponse(
             project_id=project.project_id,
-            render_state=self._enrich_state(project),
-            steps=project.steps,
-            pipeline_logs=project.pipeline_logs,
+            render_state=state,
+            steps=steps,
+            pipeline_logs=logs,
         )
 
     def _resolve_scene_binding(
@@ -242,40 +292,49 @@ class RenderService:
         return binding
 
     def _release_plan(self, plan: RenderJobPlan) -> None:
-        if not plan.started_execution.is_set():
-            if not plan.encode_only:
-                update_manifest_status(plan.frames_dir, "cancelled", now_fn=self._now_fn)
-            now = self._now_fn()
-            queued_at = plan.initial_state.queued_at or now
-            wait_sec = round(max(0.0, (now - queued_at).total_seconds()), 3)
-            cancelled_state = plan.initial_state.model_copy(
-                update={
-                    "status": "cancelled",
-                    "phase": "cancelled",
-                    "queue_position": None,
-                    "ahead_count": 0,
-                    "queue_wait_sec": wait_sec,
-                    "execution_elapsed_sec": 0.0,
-                    "stage_message": "排队中的渲染任务已取消",
-                    "finished_at": now,
-                }
-            )
-            update_render_project(
-                self._store,
-                self._lock,
-                plan.project_id,
-                expected_job_id=plan.job_id,
-                render_state=cancelled_state,
-                render_step="pending",
-                log_level="warning",
-                log_message="排队中的渲染任务已取消，未占用显卡执行",
-            )
-        with self._lock:
-            active = self._active_jobs.get(plan.project_id)
-            if active is not None and active.job_id == plan.job_id:
-                self._active_jobs.pop(plan.project_id, None)
-        plan.lease.release()
-        plan.occupancy.release()
+        try:
+            if not plan.started_execution.is_set():
+                self._cancel_queued_plan(plan)
+        finally:
+            try:
+                with self._lock:
+                    active = self._active_jobs.get(plan.project_id)
+                    if active is not None and active.job_id == plan.job_id:
+                        self._active_jobs.pop(plan.project_id, None)
+            finally:
+                try:
+                    plan.lease.release()
+                finally:
+                    plan.occupancy.release()
+
+    def _cancel_queued_plan(self, plan: RenderJobPlan) -> None:
+        if not plan.encode_only:
+            update_manifest_status(plan.frames_dir, "cancelled", now_fn=self._now_fn)
+        now = self._now_fn()
+        queued_at = plan.initial_state.queued_at or now
+        wait_sec = round(max(0.0, (now - queued_at).total_seconds()), 3)
+        cancelled_state = plan.initial_state.model_copy(
+            update={
+                "status": "cancelled",
+                "phase": "cancelled",
+                "queue_position": None,
+                "ahead_count": 0,
+                "queue_wait_sec": wait_sec,
+                "execution_elapsed_sec": 0.0,
+                "stage_message": "排队中的渲染任务已取消",
+                "finished_at": now,
+            }
+        )
+        update_render_project(
+            self._store,
+            self._lock,
+            plan.project_id,
+            expected_job_id=plan.job_id,
+            render_state=cancelled_state,
+            render_step="pending",
+            log_level="warning",
+            log_message="排队中的渲染任务已取消，未占用显卡执行",
+        )
 
     def _build_initial_state(
         self,
@@ -325,12 +384,26 @@ class RenderService:
         binding: ResolvedSceneBinding,
     ) -> tuple[ResolvedFramePlan, int]:
         preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
+        width = request.width or preset_w
+        height = request.height or preset_h
+        fps = request.fps or preset_fps
         speedup = self._speedup_policy.resolve_for_request(
             request,
-            width=request.width or preset_w,
-            height=request.height or preset_h,
-            fps=request.fps or preset_fps,
+            width=width,
+            height=height,
+            fps=fps,
             scene_source=binding.scene_source,
+        )
+        legacy_fingerprint = compute_render_fingerprint(
+            preset=request.preset,
+            width=width,
+            height=height,
+            fps=fps,
+            project=inputs.project,
+            audio_path=inputs.audio_path,
+            cover_path=inputs.cover_path,
+            background_path=inputs.background_path,
+            custom_scene_blend=binding.custom_scene_blend,
         )
         plan = resolve_request_frame_plan(
             store=self._store,
@@ -344,6 +417,7 @@ class RenderService:
             png_compression=speedup.png_compression,
             templates_root=self._templates_root,
             now_fn=self._now_fn,
+            legacy_fingerprint=legacy_fingerprint,
         )
         return plan, speedup.png_compression
 
@@ -499,8 +573,10 @@ class RenderService:
         stop_event = threading.Event()
         binding = self._resolve_scene_binding(project_id, request)
         inputs, duration_sec, occupancy = self._acquire_render_inputs(
-            project_id, job_id, binding.custom_scene_blend, stop_event
+            project_id, job_id, custom_scene_relpath_for_binding(binding), stop_event
         )
+        enqueued = False
+        saved: SongProject | None = None
         try:
             plan = self._build_plan(
                 project_id,
@@ -513,10 +589,14 @@ class RenderService:
                 stop_event,
             )
             saved = self._enqueue_plan(project_id, request, plan, binding.custom_scene_blend)
-        except Exception:
-            inputs.lease.release()
-            occupancy.release()
-            raise
+            enqueued = True
+        finally:
+            if not enqueued:
+                try:
+                    inputs.lease.release()
+                finally:
+                    occupancy.release()
+        assert saved is not None
         return self._build_response(saved)
 
     def get_render_status(self, project_id: str) -> RenderJobResponse:

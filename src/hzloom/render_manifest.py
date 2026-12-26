@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from hzloom.atomic_io import atomic_write_text
 from hzloom.blender_env import BlenderGpuError, find_blender_executable
@@ -79,11 +79,24 @@ class RenderJobManifest(BaseModel):
     frames_dir_relpath: str
     render_fingerprint: str
     inputs: RenderInputSignature
-    png_compression: int = Field(default=15, ge=0, le=100)
+    png_compression: int | None = Field(default=15, ge=0, le=100)
+    png_compression_levels: list[int] = Field(default_factory=list)
     bound_audio_filename: str | None = None
     status: str = "in_progress"
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def _sync_png_compression_provenance(self) -> RenderJobManifest:
+        levels = sorted(set(self.png_compression_levels))
+        if not levels and self.png_compression is not None:
+            levels = [self.png_compression]
+        if len(levels) == 1:
+            self.png_compression = levels[0]
+        elif len(levels) > 1:
+            self.png_compression = None
+        self.png_compression_levels = levels
+        return self
 
 
 @dataclass(frozen=True)
@@ -275,6 +288,7 @@ def describe_input_mismatch(
     reasons: list[str] = []
     if (
         stored.audio_sha256 != current.audio_sha256
+        or stored.audio_size != current.audio_size
         or stored.features_sha256 != current.features_sha256
     ):
         reasons.append("音频文件或音频分析结果已变更")
@@ -290,14 +304,22 @@ def describe_input_mismatch(
         or stored.bound_assets_sha256 != current.bound_assets_sha256
     ):
         reasons.append("画面来源或手改 Blender 场景已变更")
-    if (stored.preset, stored.width, stored.height, stored.fps, stored.total_frames) != (
+    if (
+        stored.preset,
+        stored.width,
+        stored.height,
+        stored.fps,
+        stored.total_frames,
+        stored.duration_sec,
+    ) != (
         current.preset,
         current.width,
         current.height,
         current.fps,
         current.total_frames,
+        current.duration_sec,
     ):
-        reasons.append("输出档位、分辨率或帧率已变更")
+        reasons.append("输出档位、分辨率、帧率或时长已变更")
     if (
         stored.cover_sha256 != current.cover_sha256
         or stored.background_sha256 != current.background_sha256
@@ -366,7 +388,7 @@ def purge_invalid_and_partial_frames(
 
 
 def ensure_bound_audio_snapshot(frames_dir: Path, audio_path: Path) -> str:
-    """Bind an immutable hardlinked/copied audio snapshot inside frames_dir for encode-only."""
+    """Bind an immutable copied audio snapshot inside frames_dir for render and encode."""
     frames_dir.mkdir(parents=True, exist_ok=True)
     suffix = audio_path.suffix.lower() or ".wav"
     filename = f"{BOUND_AUDIO_STEM}{suffix}"
@@ -375,14 +397,13 @@ def ensure_bound_audio_snapshot(frames_dir: Path, audio_path: Path) -> str:
     if dest.is_file() and sha256_file(dest) == expected_sha:
         return filename
     dest.unlink(missing_ok=True)
+    tmp_dest = frames_dir / f".tmp_{filename}"
     try:
-        os.link(audio_path, dest)
-        return filename
-    except OSError:
-        tmp_dest = frames_dir / f".tmp_{filename}"
         shutil.copy2(audio_path, tmp_dest)
         os.replace(tmp_dest, dest)
         return filename
+    finally:
+        tmp_dest.unlink(missing_ok=True)
 
 
 def resolve_verified_bound_audio(
@@ -441,6 +462,31 @@ def update_manifest_status(
     save_render_manifest(frames_dir, updated)
 
 
+def resolve_manifest_compression_levels(
+    frames_dir: Path,
+    *,
+    reuse_existing: bool,
+    total_frames: int,
+    expected_size: tuple[int, int],
+    png_compression: int,
+) -> list[int]:
+    """Compute truthful distinct PNG compression levels for reused and newly rendered frames."""
+    if not reuse_existing:
+        return [png_compression]
+    audit = audit_frame_sequence(frames_dir, total_frames, expected_size=expected_size)
+    old_manifest = load_render_manifest(frames_dir)
+    if old_manifest is None:
+        old_levels = [15]
+    else:
+        old_levels = list(old_manifest.png_compression_levels)
+        if not old_levels and old_manifest.png_compression is not None:
+            old_levels = [old_manifest.png_compression]
+    levels = set(old_levels)
+    if audit.valid_frames < total_frames:
+        levels.add(png_compression)
+    return sorted(levels) or [png_compression]
+
+
 def iter_project_render_manifests(
     store: ProjectStore, project_id: str
 ) -> list[tuple[Path, RenderJobManifest]]:
@@ -457,3 +503,35 @@ def iter_project_render_manifests(
             found.append((child, manifest))
     found.sort(key=lambda item: item[1].updated_at, reverse=True)
     return found
+
+
+def find_matching_render_manifest(
+    store: ProjectStore,
+    project_id: str,
+    fingerprint: str,
+    *,
+    expected_size: tuple[int, int],
+) -> tuple[Path, RenderJobManifest, FrameAuditResult] | None:
+    """Find the best matching persisted manifest for fingerprint with most valid frames."""
+    best: tuple[int, Path, RenderJobManifest, FrameAuditResult] | None = None
+    for frames_dir, manifest in iter_project_render_manifests(store, project_id):
+        if manifest.render_fingerprint != fingerprint:
+            continue
+        audit = audit_frame_sequence(
+            frames_dir, manifest.inputs.total_frames, expected_size=expected_size
+        )
+        if best is None or audit.valid_frames > best[0]:
+            best = (audit.valid_frames, frames_dir, manifest, audit)
+    if best is None:
+        return None
+    return best[1], best[2], best[3]
+
+
+def find_render_manifest_by_job_id(
+    store: ProjectStore, project_id: str, source_job_id: str
+) -> tuple[Path, RenderJobManifest] | None:
+    """Find a persisted manifest by current or previous job id."""
+    for frames_dir, manifest in iter_project_render_manifests(store, project_id):
+        if manifest.job_id == source_job_id or source_job_id in manifest.previous_job_ids:
+            return frames_dir, manifest
+    return None

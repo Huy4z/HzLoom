@@ -750,4 +750,200 @@ describe("AI Preview-Before-Apply, Sensitive Opt-In, Notes Protection & Manual I
       );
     });
   });
+
+  it("never preselects sensitive diffs even when server marks default_selected, and respects default_selected=false for template-coupled visual diffs", async () => {
+    const user = userEvent.setup();
+    const initial = buildProject({ edit_version: 2, notes_version: 3 });
+    const tuneDiffs = [
+      {
+        field: "visual_components.spectrum.style",
+        category: "visual_component" as const,
+        label: "频谱形态",
+        before: "waveform",
+        after: "particles",
+        sensitive: false,
+        protected_hand_edit: false,
+        default_selected: true,
+      },
+      {
+        field: "template_id",
+        category: "template" as const,
+        label: "母版模板",
+        before: "cyber-hud",
+        after: "anime-ambient",
+        sensitive: true,
+        protected_hand_edit: false,
+        default_selected: true,
+      },
+      {
+        field: "visual_components.cover.shape",
+        category: "visual_component" as const,
+        label: "封面形态",
+        before: "square",
+        after: "circle",
+        sensitive: false,
+        protected_hand_edit: false,
+        default_selected: false,
+      },
+    ];
+    const tuneProposal: AiTuneProposalResponse = {
+      status: "ready",
+      can_apply: true,
+      message: "建议切换模板及配套视觉参数。",
+      project_id: initial.project_id,
+      base_edit_version: 2,
+      instruction: "切模板",
+      patch: {
+        template_id: "anime-ambient",
+        visual_components: {
+          spectrum: { style: "particles" },
+          cover: { shape: "circle" },
+        },
+      },
+      diffs: tuneDiffs,
+      sensitive_fields: ["template_id"],
+      protected_fields: [],
+    };
+    const kickstartProposal: AiKickstartProposalResponse = {
+      status: "ready",
+      source: "llm",
+      can_apply: true,
+      model: "deepseek-chat",
+      rationale: "推荐切换模板与配套视觉参数。",
+      warning: null,
+      project_id: initial.project_id,
+      base_edit_version: 2,
+      base_notes_version: 3,
+      patch: {
+        template_id: "anime-ambient",
+        visual_components: {
+          spectrum: { style: "particles" },
+          cover: { shape: "circle" },
+        },
+      },
+      diffs: tuneDiffs,
+      sensitive_fields: ["template_id"],
+      protected_fields: [],
+      notes_draft: "",
+      existing_notes_non_empty: false,
+    };
+
+    const api: ProjectApiClient = {
+      listTemplates: vi.fn(async () => ({ items: TEMPLATES })),
+      listProjects: vi.fn(async () => ({ items: [initial], total: 1 })),
+      createProject: vi.fn(async () => initial),
+      getProject: vi.fn(async () => initial),
+      updateProject: vi.fn(async () => initial),
+      uploadAssets: vi.fn(async () => initial),
+      analyzeProject: vi.fn(async () => initial),
+      deleteProject: vi.fn(async () => undefined),
+      getLlmConfig: vi.fn(async () => makeLlmConfig(true)),
+      proposeAiTune: vi.fn(async () => tuneProposal),
+      applyAiTune: vi.fn(),
+      proposeAiKickstart: vi.fn(async () => kickstartProposal),
+      applyAiKickstart: vi.fn(),
+      getNotes: vi.fn(async () => ({
+        content: "旧手写笔记",
+        notes_relpath: "notes.md",
+        notes_version: 3,
+        updated_at: "2026-12-23T09:05:00Z",
+      })),
+    };
+
+    render(<App api={api} />);
+
+    await user.type(await screen.findByLabelText("自然语言调参指令"), "切模板");
+    await user.click(screen.getByRole("button", { name: "获取调参建议" }));
+    const tuneCard = await screen.findByTestId("ai-tune-proposal-card");
+    expect(
+      within(tuneCard).getByRole("checkbox", { name: /频谱形态/ }),
+    ).toBeChecked();
+    expect(
+      within(tuneCard).getByRole("checkbox", { name: /母版模板/ }),
+    ).not.toBeChecked();
+    expect(
+      within(tuneCard).getByRole("checkbox", { name: /封面形态/ }),
+    ).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "获取 AI 起手建议" }));
+    const kickCard = await screen.findByTestId("ai-kickstart-proposal-card");
+    expect(
+      within(kickCard).getByRole("checkbox", { name: /频谱形态/ }),
+    ).toBeChecked();
+    expect(
+      within(kickCard).getByRole("checkbox", { name: /母版模板/ }),
+    ).not.toBeChecked();
+    expect(
+      within(kickCard).getByRole("checkbox", { name: /封面形态/ }),
+    ).not.toBeChecked();
+  });
+
+  it("honors can_apply=false on AI kickstart proposals and shows the reason with apply disabled", async () => {
+    const user = userEvent.setup();
+    const initial = buildProject({ edit_version: 2, notes_version: 3 });
+    const proposal: AiKickstartProposalResponse = {
+      status: "rejected",
+      source: "llm",
+      can_apply: false,
+      model: "deepseek-chat",
+      rationale: "当前模板缺少手改场景所需资源，无法安全应用。",
+      warning: "当前模板缺少手改场景所需资源，请先补齐资源或手动调整。",
+      project_id: initial.project_id,
+      base_edit_version: 2,
+      base_notes_version: 3,
+      patch: { visual_components: { spectrum: { style: "particles" } } },
+      diffs: [
+        {
+          field: "visual_components.spectrum.style",
+          category: "visual_component",
+          label: "频谱形态",
+          before: "waveform",
+          after: "particles",
+          sensitive: false,
+          protected_hand_edit: false,
+          default_selected: true,
+        },
+      ],
+      sensitive_fields: [],
+      protected_fields: [],
+      notes_draft: "# 草稿",
+      existing_notes_non_empty: true,
+    };
+    const applyAiKickstart = vi.fn();
+
+    const api: ProjectApiClient = {
+      listTemplates: vi.fn(async () => ({ items: TEMPLATES })),
+      listProjects: vi.fn(async () => ({ items: [initial], total: 1 })),
+      createProject: vi.fn(async () => initial),
+      getProject: vi.fn(async () => initial),
+      updateProject: vi.fn(async () => initial),
+      uploadAssets: vi.fn(async () => initial),
+      analyzeProject: vi.fn(async () => initial),
+      deleteProject: vi.fn(async () => undefined),
+      getLlmConfig: vi.fn(async () => makeLlmConfig(true)),
+      proposeAiKickstart: vi.fn(async () => proposal),
+      applyAiKickstart,
+      getNotes: vi.fn(async () => ({
+        content: "旧手写笔记",
+        notes_relpath: "notes.md",
+        notes_version: 3,
+        updated_at: "2026-12-23T09:05:00Z",
+      })),
+    };
+
+    render(<App api={api} />);
+    await user.click(
+      await screen.findByRole("button", { name: "获取 AI 起手建议" }),
+    );
+    const card = await screen.findByTestId("ai-kickstart-proposal-card");
+    expect(
+      within(card).getByTestId("ai-kickstart-cannot-apply"),
+    ).toHaveTextContent(/当前模板缺少手改场景所需资源/);
+    const applyBtn = within(card).getByRole("button", {
+      name: "确认应用起手建议",
+    });
+    expect(applyBtn).toBeDisabled();
+    await user.click(applyBtn);
+    expect(applyAiKickstart).not.toHaveBeenCalled();
+  });
 });

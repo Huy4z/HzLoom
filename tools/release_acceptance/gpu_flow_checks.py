@@ -141,6 +141,78 @@ def _cancel_active_render(ws: ReleaseWorkspace, project_id: str) -> dict[str, An
     }
 
 
+def _start_followup_render(
+    ws: ReleaseWorkspace, project_id: str, *, timeout_sec: float = 20.0
+) -> None:
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        response = ws.http(
+            "POST", f"/api/projects/{project_id}/render", payload=render_payload(resume=False)
+        )
+        if response.status == 202:
+            return
+        if response.status != 409 or time.monotonic() >= deadline:
+            raise ReleaseAcceptanceError(
+                f"Could not start follow-up render: {response.status} {response.json()}"
+            )
+        time.sleep(0.25)
+
+
+def _verify_cancel_preserves_published_output(
+    ws: ReleaseWorkspace, project_id: str, state: dict[str, Any], mp4_path: Path
+) -> dict[str, Any]:
+    output_url = str(state.get("output_url") or "")
+    output_relpath = str(state.get("output_relpath") or "")
+    if not output_url or not output_relpath:
+        raise ReleaseAcceptanceError(f"Completed render missing published output metadata: {state}")
+    before_sha = sha256_file(mp4_path)
+    _wait_occupancy_released(ws.project_path(project_id))
+    _start_followup_render(ws, project_id)
+    progress = wait_for_render_progress(
+        ws.base_url(), project_id, min_frames=2, timeout_sec=120.0, poll_sec=0.1
+    )
+    if progress["status"] in {"completed", "failed", "cancelled"}:
+        raise ReleaseAcceptanceError(f"Follow-up render ended before cancel: {progress}")
+    job_id = str(progress.get("job_id") or "")
+    query = f"?job_id={job_id}" if job_id else ""
+    expect_json(
+        ws.http("POST", f"/api/projects/{project_id}/render/cancel{query}"),
+        200,
+        "cancel follow-up render",
+    )
+    terminal = wait_for_render_terminal(ws.base_url(), project_id, timeout_sec=120.0, poll_sec=0.1)
+    if terminal["status"] != "cancelled" or terminal["phase"] != "cancelled":
+        raise ReleaseAcceptanceError(f"Follow-up render cancel state mismatch: {terminal}")
+    _wait_occupancy_released(ws.project_path(project_id))
+    wait_for_gpu_idle("follow-up cancellation")
+    download = ws.http_bytes(output_url)
+    if download.status != 200 or not download.body:
+        raise ReleaseAcceptanceError(
+            f"Previously published MP4 unavailable after cancel: {download.status} {output_url}"
+        )
+    preserved_path = ws.media_dir / "resume" / "after-cancel.mp4"
+    preserved_path.parent.mkdir(parents=True, exist_ok=True)
+    preserved_path.write_bytes(download.body)
+    after_sha = sha256_file(preserved_path)
+    if after_sha != before_sha:
+        raise ReleaseAcceptanceError(
+            f"Previously published MP4 changed after cancelled render: {before_sha} -> {after_sha}"
+        )
+    detail = expect_json(ws.http("GET", f"/api/projects/{project_id}"), 200, "GET after cancel")
+    filename = output_relpath.rsplit("/", 1)[-1]
+    published = detail.get("published_outputs") or []
+    if not any(item.get("filename") == filename for item in published):
+        raise ReleaseAcceptanceError(f"Published output record lost after cancel: {published}")
+    return {
+        "output_url": output_url,
+        "sha256_before": before_sha,
+        "sha256_after": after_sha,
+        "preserved_path": str(preserved_path),
+        "cancelled_followup_state": terminal,
+        "published_record_present": True,
+    }
+
+
 def check_queue_cancel_resume(ws: ReleaseWorkspace) -> dict[str, Any]:
     """Real cancel blocks delete, releases processes, and resume reuses verified frames."""
     assert_gpu_idle("queue cancel and resume")
@@ -168,6 +240,9 @@ def check_queue_cancel_resume(ws: ReleaseWorkspace) -> dict[str, Any]:
     )
     if int(project_after["edit_version"]) != edit_version:
         raise ReleaseAcceptanceError("Background render mutated project edit_version")
+    preserved = _verify_cancel_preserves_published_output(
+        ws, project_id, state, Path(str(resumed["mp4_path"]))
+    )
     return {
         "metrics": {
             "project_id": project_id,
@@ -175,9 +250,10 @@ def check_queue_cancel_resume(ws: ReleaseWorkspace) -> dict[str, Any]:
             "cancelled": cancelled,
             "resumed": resumed,
             "edit_version_unchanged": edit_version,
+            "previous_output_preserved_after_cancel": preserved,
             "pipeline_logs": project_after.get("pipeline_logs", [])[-5:],
         },
-        "artifacts": resumed["media"]["artifacts"],
+        "artifacts": [*resumed["media"]["artifacts"], preserved["preserved_path"]],
     }
 
 
