@@ -7,7 +7,21 @@ import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
-from hzloom.ai_agent import run_ai_kickstart, run_ai_tune
+from hzloom.ai_proposals import (
+    AiKickstartApplyRequest,
+    AiKickstartApplyResponse,
+    AiKickstartProposalResponse,
+    AiTuneApplyRequest,
+    AiTuneProposalResponse,
+)
+from hzloom.ai_workflows import (
+    apply_ai_kickstart_proposal,
+    apply_ai_tune_proposal,
+    propose_ai_kickstart,
+    propose_ai_tune,
+    run_protected_legacy_kickstart,
+    run_protected_legacy_tune,
+)
 from hzloom.asset_publishing import (
     AudioAnalysisError as AudioAnalysisError,
 )
@@ -20,7 +34,7 @@ from hzloom.asset_publishing import (
 from hzloom.audio import analyze_audio
 from hzloom.llm_gateway import LlmGateway, OpenAICompatibleGateway
 from hzloom.llm_settings import FilesystemLlmSettingsStore
-from hzloom.media_assets import MediaValidationError, guess_media_type
+from hzloom.media_assets import guess_media_type
 from hzloom.models import AudioFeatures
 from hzloom.project_errors import (
     AssetKind as AssetKind,
@@ -29,8 +43,8 @@ from hzloom.project_errors import (
     AssetNotFoundError as AssetNotFoundError,
 )
 from hzloom.project_models import (
+    AiTuneRequest,
     AiTuneResponse,
-    AiTuneSnapshot,
     AiTuneUndoResponse,
     CreateProjectRequest,
     PipelineLogEntry,
@@ -130,7 +144,14 @@ class ProjectService:
         if self._llm_settings_store is not None:
             public_cfg = self._llm_settings_store.get_public_view()
             if public_cfg.auto_kickstart and public_cfg.configured:
-                return self.kickstart_project(project_id)
+                return run_protected_legacy_kickstart(
+                    self._store,
+                    project_id,
+                    settings_store=self._llm_settings_store,
+                    gateway=self._llm_gateway,
+                    templates_root=self._templates_root,
+                    auto_triggered=True,
+                )
         return saved
 
     def upload_assets(
@@ -175,47 +196,33 @@ class ProjectService:
         )
         return self._maybe_auto_kickstart(project_id, saved)
 
-    def kickstart_project(self, project_id: str) -> SongProject:
-        """Run optional AI kickstart with strict Pydantic validation and deterministic fallback."""
-        project = self._store.get(project_id)
-        if project.audio_overview is None:
-            raise MediaValidationError("Run audio analysis before triggering AI kickstart")
-        if self._llm_settings_store is None:
-            raise MediaValidationError("LLM settings store is not configured")
-
-        outcome = run_ai_kickstart(
-            project,
+    def propose_kickstart_project(self, project_id: str) -> AiKickstartProposalResponse:
+        """Preview AI kickstart diffs and copyable notes draft without writing to storage."""
+        return propose_ai_kickstart(
+            self._store,
+            project_id,
             settings_store=self._llm_settings_store,
             gateway=self._llm_gateway,
             templates_root=self._templates_root,
         )
-        return self._store.update(
+
+    def apply_kickstart_proposal(
+        self, project_id: str, req: AiKickstartApplyRequest
+    ) -> AiKickstartApplyResponse:
+        """Apply user-confirmed AI kickstart diffs and/or explicit notes append/replace."""
+        return apply_ai_kickstart_proposal(
+            self._store, project_id, req, templates_root=self._templates_root
+        )
+
+    def kickstart_project(self, project_id: str) -> SongProject:
+        """Run optional AI kickstart with strict Pydantic validation & hand-edit protection."""
+        return run_protected_legacy_kickstart(
+            self._store,
             project_id,
-            lambda latest: latest.model_copy(
-                update={
-                    "name": (
-                        outcome.track_title
-                        if latest.name == "Untitled Track" and outcome.track_title
-                        else latest.name
-                    ),
-                    "template_id": outcome.template_id,
-                    "visual_components": outcome.visual_components,
-                    "recommended_preview_window": outcome.recommended_preview_window,
-                    "track": latest.track.model_copy(
-                        update={
-                            "title": outcome.track_title,
-                            "artist": outcome.track_artist,
-                            "genre": outcome.track_genre,
-                        }
-                    ),
-                    "steps": latest.steps.model_copy(update={"ai_kickstart": "completed"}),
-                    "ai_kickstart": outcome.state,
-                    "pipeline_logs": [*latest.pipeline_logs, outcome.log_entry][-50:],
-                }
-            ),
-            bump_edit_version=True,
-            bump_notes_version=True,
-            notes_content=outcome.notes_markdown,
+            settings_store=self._llm_settings_store,
+            gateway=self._llm_gateway,
+            templates_root=self._templates_root,
+            auto_triggered=False,
         )
 
     def get_notes(self, project_id: str) -> PublishingNotesResponse:
@@ -244,83 +251,33 @@ class ProjectService:
             updated_at=stored.updated_at,
         )
 
-    def tune_project(self, project_id: str, instruction: str) -> AiTuneResponse:
-        """Apply a strictly validated natural language parameter patch to a SongProject."""
-        project = self._store.get(project_id)
-        if self._llm_settings_store is None:
-            return AiTuneResponse(
-                status="unconfigured",
-                applied=False,
-                message="未配置 LLM 设置存储，暂无法使用自然语言调参。",
-                can_undo=project.last_ai_tune_snapshot is not None,
-                suggest_preview=False,
-                project=ProjectDetailResponse.from_project(project),
-            )
-
-        outcome = run_ai_tune(
-            project,
+    def propose_tune_project(self, project_id: str, instruction: str) -> AiTuneProposalResponse:
+        """Preview field-level AI natural language tuning diffs without mutating the project."""
+        return propose_ai_tune(
+            self._store,
+            project_id,
             instruction,
             settings_store=self._llm_settings_store,
             gateway=self._llm_gateway,
             templates_root=self._templates_root,
         )
-        if not outcome.applied or outcome.visual_components is None:
-            return AiTuneResponse(
-                status=outcome.status,
-                applied=False,
-                message=outcome.message,
-                patch={},
-                changed_fields=[],
-                can_undo=project.last_ai_tune_snapshot is not None,
-                suggest_preview=False,
-                project=ProjectDetailResponse.from_project(project),
-            )
 
-        def _apply_tune(latest: SongProject) -> SongProject:
-            snapshot = AiTuneSnapshot(
-                template_id=latest.template_id,
-                visual_components=latest.visual_components.model_copy(deep=True),
-                track=latest.track.model_copy(deep=True),
-                instruction=instruction,
-            )
-            next_track = latest.track.model_copy(
-                update={
-                    "title": outcome.track_title
-                    if outcome.track_title is not None
-                    else latest.track.title,
-                    "artist": outcome.track_artist
-                    if outcome.track_artist is not None
-                    else latest.track.artist,
-                    "genre": outcome.track_genre
-                    if outcome.track_genre is not None
-                    else latest.track.genre,
-                }
-            )
-            next_logs = (
-                [*latest.pipeline_logs, outcome.log_entry][-50:]
-                if outcome.log_entry is not None
-                else latest.pipeline_logs
-            )
-            return latest.model_copy(
-                update={
-                    "template_id": outcome.template_id or latest.template_id,
-                    "visual_components": outcome.visual_components,
-                    "track": next_track,
-                    "last_ai_tune_snapshot": snapshot,
-                    "pipeline_logs": next_logs,
-                }
-            )
+    def apply_tune_proposal(self, project_id: str, req: AiTuneApplyRequest) -> AiTuneResponse:
+        """Apply a user-confirmed AI tune proposal after version & validation checks."""
+        return apply_ai_tune_proposal(
+            self._store, project_id, req, templates_root=self._templates_root
+        )
 
-        saved = self._store.update(project_id, _apply_tune, bump_edit_version=True)
-        return AiTuneResponse(
-            status="applied",
-            applied=True,
-            message=outcome.message,
-            patch=outcome.patch,
-            changed_fields=outcome.changed_fields,
-            can_undo=True,
-            suggest_preview=True,
-            project=ProjectDetailResponse.from_project(saved),
+    def tune_project(self, project_id: str, request: str | AiTuneRequest) -> AiTuneResponse:
+        """Apply a strictly validated natural language parameter patch to a SongProject."""
+        req = AiTuneRequest(instruction=request) if isinstance(request, str) else request
+        return run_protected_legacy_tune(
+            self._store,
+            project_id,
+            req,
+            settings_store=self._llm_settings_store,
+            gateway=self._llm_gateway,
+            templates_root=self._templates_root,
         )
 
     def undo_ai_tune(self, project_id: str) -> AiTuneUndoResponse:

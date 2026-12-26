@@ -4,6 +4,11 @@ import {
   createHttpProjectApiClient,
   NotesEditConflictError,
   ProjectEditConflictError,
+  type AiKickstartApplyInput,
+  type AiKickstartApplyResponse,
+  type AiKickstartProposalResponse,
+  type AiTuneApplyInput,
+  type AiTuneProposalResponse,
   type AiTuneResponse,
   type AiTuneUndoResponse,
   type ClipPreviewInput,
@@ -1226,6 +1231,158 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
     [client, runScopedProjectMutation],
   );
 
+  const handleProposeKickstart = useCallback(
+    async (projectId: string): Promise<AiKickstartProposalResponse | null> => {
+      if (!client.proposeAiKickstart) return null;
+      beginOp(projectId, "ai");
+      if (activeProjectIdRef.current === projectId) setError(null);
+      try {
+        const res = await client.proposeAiKickstart(projectId);
+        return activeProjectIdRef.current === projectId ? res : null;
+      } catch (err) {
+        if (activeProjectIdRef.current === projectId) {
+          setError(errorMessage(err));
+        }
+        return null;
+      } finally {
+        endOp(projectId, "ai");
+      }
+    },
+    [beginOp, client, endOp],
+  );
+
+  const handleApplyKickstart = useCallback(
+    (
+      projectId: string,
+      input: AiKickstartApplyInput,
+    ): Promise<AiKickstartApplyResponse | null> =>
+      writeQueueRef.current.enqueue(projectId, async () => {
+        if (!client.applyAiKickstart) return null;
+        beginOp(projectId, "ai");
+        if (activeProjectIdRef.current === projectId) setError(null);
+        try {
+          const res = await client.applyAiKickstart(projectId, input);
+          if (activeProjectIdRef.current === projectId) {
+            setActiveProject(res.project);
+            if (res.notes) {
+              setActiveNotes(res.notes.content);
+              setActiveNotesVersion(res.notes.notes_version);
+              setNotesConflict(null);
+            }
+          }
+          setProjects((prev) =>
+            prev.map((item) =>
+              item.project_id === res.project.project_id ? res.project : item,
+            ),
+          );
+          await refreshProjects().catch(() => undefined);
+          return activeProjectIdRef.current === projectId ? res : null;
+        } catch (err) {
+          if (err instanceof ProjectEditConflictError) {
+            if (activeProjectIdRef.current === projectId) {
+              setProjectConflict({
+                projectId,
+                message: err.message,
+                expectedEditVersion: err.expectedEditVersion,
+                currentEditVersion: err.currentEditVersion,
+                latestProject: err.latestProject,
+              });
+            }
+            return null;
+          }
+          if (err instanceof NotesEditConflictError) {
+            if (activeProjectIdRef.current === projectId) {
+              setNotesConflict({
+                projectId,
+                message: err.message,
+                expectedNotesVersion: err.expectedNotesVersion,
+                currentNotesVersion: err.currentNotesVersion,
+                latestNotes: err.latestNotes,
+              });
+            }
+            return null;
+          }
+          if (activeProjectIdRef.current === projectId) {
+            setError(errorMessage(err));
+          }
+          return null;
+        } finally {
+          endOp(projectId, "ai");
+        }
+      }),
+    [beginOp, client, endOp, refreshProjects],
+  );
+
+  const handleProposeTuneProject = useCallback(
+    async (
+      projectId: string,
+      instruction: string,
+    ): Promise<AiTuneProposalResponse | null> => {
+      if (!client.proposeAiTune) return null;
+      beginOp(projectId, "ai");
+      if (activeProjectIdRef.current === projectId) setError(null);
+      try {
+        const res = await client.proposeAiTune(projectId, instruction);
+        return activeProjectIdRef.current === projectId ? res : null;
+      } catch (err) {
+        if (activeProjectIdRef.current === projectId) {
+          setError(errorMessage(err));
+        }
+        return null;
+      } finally {
+        endOp(projectId, "ai");
+      }
+    },
+    [beginOp, client, endOp],
+  );
+
+  const handleApplyTuneProject = useCallback(
+    (
+      projectId: string,
+      input: AiTuneApplyInput,
+    ): Promise<AiTuneResponse | null> =>
+      writeQueueRef.current.enqueue(projectId, async () => {
+        if (!client.applyAiTune) return null;
+        beginOp(projectId, "ai");
+        if (activeProjectIdRef.current === projectId) setError(null);
+        try {
+          const res = await client.applyAiTune(projectId, input);
+          if (res.applied) {
+            if (activeProjectIdRef.current === projectId) {
+              setActiveProject(res.project);
+            }
+            setProjects((prev) =>
+              prev.map((item) =>
+                item.project_id === res.project.project_id ? res.project : item,
+              ),
+            );
+            await refreshProjects().catch(() => undefined);
+          }
+          return activeProjectIdRef.current === projectId ? res : null;
+        } catch (err) {
+          if (err instanceof ProjectEditConflictError) {
+            if (activeProjectIdRef.current === projectId) {
+              setProjectConflict({
+                projectId,
+                message: err.message,
+                expectedEditVersion: err.expectedEditVersion,
+                currentEditVersion: err.currentEditVersion,
+                latestProject: err.latestProject,
+              });
+            }
+            return null;
+          }
+          if (activeProjectIdRef.current === projectId) {
+            setError(errorMessage(err));
+          }
+          return null;
+        } finally {
+          endOp(projectId, "ai");
+        }
+      }),
+    [beginOp, client, endOp, refreshProjects],
+  );
+
   const handleTuneProject = useCallback(
     async (
       projectId: string,
@@ -1651,7 +1808,19 @@ export function App({ api, tabId: explicitTabId, storage }: AppProps) {
             onAdoptLatestProject={handleAdoptLatestProject}
             onReanalyze={handleReanalyze}
             onKickstart={client.kickstartProject ? handleKickstart : undefined}
+            onProposeKickstart={
+              client.proposeAiKickstart ? handleProposeKickstart : undefined
+            }
+            onApplyKickstart={
+              client.applyAiKickstart ? handleApplyKickstart : undefined
+            }
             onTuneProject={client.tuneProject ? handleTuneProject : undefined}
+            onProposeTune={
+              client.proposeAiTune ? handleProposeTuneProject : undefined
+            }
+            onApplyTune={
+              client.applyAiTune ? handleApplyTuneProject : undefined
+            }
             onUndoAiTune={client.undoAiTune ? handleUndoAiTune : undefined}
             onOpenLlmSettings={
               client.updateLlmConfig
