@@ -83,6 +83,7 @@ from hzloom.render_service import (
     StepRerunRequest,
     StepRerunResponse,
 )
+from hzloom.render_speedup_policy import RenderSpeedupPolicy
 from hzloom.template_registry import discover_templates_with_errors
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ def create_app(
     render_stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC,
     render_terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC,
     render_env_signature_fn: EnvSignatureFn | None = None,
+    render_speedup_policy: RenderSpeedupPolicy | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application backed by the given ProjectStore."""
     resolved_store = store or FilesystemProjectStore(_default_projects_dir())
@@ -190,6 +192,7 @@ def create_app(
         now_fn=now_fn,
         templates_root=templates_root,
         env_signature_fn=render_env_signature_fn,
+        speedup_policy=render_speedup_policy,
     )
     escape_hatch_service = EscapeHatchService(
         store=resolved_store,

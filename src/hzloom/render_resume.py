@@ -8,13 +8,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from hzloom.asset_leases import ResolvedProjectInputs
 from hzloom.project_models import RenderPresetId, utc_now
 from hzloom.project_store_contract import ProjectStore
+from hzloom.render_artifacts import RENDER_PRESETS
 from hzloom.render_manifest import (
     FrameAuditResult,
+    RenderEnvironmentSignature,
     RenderInputSignature,
     RenderJobManifest,
     audit_frame_sequence,
+    build_render_input_signature,
     compute_manifest_fingerprint,
     describe_input_mismatch,
     ensure_bound_audio_snapshot,
@@ -23,6 +27,8 @@ from hzloom.render_manifest import (
     resolve_verified_bound_audio,
     save_render_manifest,
 )
+from hzloom.render_models import FullRenderRequest
+from hzloom.scene_source import ResolvedSceneBinding, resolve_requested_scene_source
 
 
 class RenderResumeError(RuntimeError):
@@ -482,3 +488,90 @@ def resolve_encode_only_plan(
             store, project_id, inputs, fingerprint, matched[0], matched[1]
         )
     return _resolve_unmatched_encode(store, project_id, inputs, fingerprint, audio_path)
+
+
+def _build_request_signature(
+    *,
+    request: FullRenderRequest,
+    inputs: ResolvedProjectInputs,
+    duration_sec: float,
+    binding: ResolvedSceneBinding,
+    render_env: RenderEnvironmentSignature,
+    templates_root: str | Path | None,
+) -> RenderInputSignature:
+    preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
+    width = request.width or preset_w
+    height = request.height or preset_h
+    fps = request.fps or preset_fps
+    total_frames = max(1, int(round(duration_sec * fps)))
+    return build_render_input_signature(
+        preset=request.preset,
+        width=width,
+        height=height,
+        fps=fps,
+        duration_sec=duration_sec,
+        total_frames=total_frames,
+        project=inputs.project,
+        audio_path=inputs.audio_path,
+        features_path=inputs.features_path,
+        cover_path=inputs.cover_path,
+        background_path=inputs.background_path,
+        custom_scene_blend=binding.custom_scene_blend,
+        render_env=render_env,
+        templates_root=templates_root,
+        bound_assets_dir=binding.bound_assets_dir,
+    )
+
+
+def resolve_request_frame_plan(
+    *,
+    store: ProjectStore,
+    project_id: str,
+    job_id: str,
+    request: FullRenderRequest,
+    inputs: ResolvedProjectInputs,
+    duration_sec: float,
+    binding: ResolvedSceneBinding,
+    render_env: RenderEnvironmentSignature,
+    png_compression: int,
+    templates_root: str | Path | None = None,
+    now_fn: Callable[[], datetime] = utc_now,
+) -> ResolvedFramePlan:
+    """Resolve dimensions, pinned signature, and frame/encode plan for a render request."""
+    sig = _build_request_signature(
+        request=request,
+        inputs=inputs,
+        duration_sec=duration_sec,
+        binding=binding,
+        render_env=render_env,
+        templates_root=templates_root,
+    )
+    if request.encode_only:
+        explicit_src = resolve_requested_scene_source(
+            scene_source=request.scene_source,
+            use_custom_scene=request.use_custom_scene,
+        )
+        requested_custom = None if explicit_src is None else (explicit_src == "custom_scene")
+        return resolve_encode_only_plan(
+            store=store,
+            project_id=project_id,
+            inputs=sig,
+            audio_path=inputs.audio_path,
+            source_job_id=request.source_job_id,
+            explicit_fields=set(request.model_fields_set),
+            requested_preset=request.preset,
+            requested_width=request.width,
+            requested_height=request.height,
+            requested_fps=request.fps,
+            requested_use_custom_scene=requested_custom,
+        )
+    return resolve_render_frames_plan(
+        store=store,
+        project_id=project_id,
+        job_id=job_id,
+        inputs=sig,
+        audio_path=inputs.audio_path,
+        resume=request.resume,
+        png_compression=png_compression,
+        now_fn=now_fn,
+    )
