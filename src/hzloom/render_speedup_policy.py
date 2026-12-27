@@ -388,6 +388,8 @@ DEFAULT_RENDER_SPEEDUP_POLICY = RenderSpeedupPolicy(
                 "Issue #49 RTX 4060 实测结论为 NO-GO：Blender 5.1.2 中 PNG 10/5/0 均坍缩为 "
                 "zlib level 0（无压缩），峰值磁盘增至 3.18x（超出 <=1.50x 门槛）；"
                 "批次 animation=True 仅快 1.88%（低于噪声）且破坏画面一致性与原子续渲。"
+                "Issue #20 异步 PNG 中位耗时降低 24.95%，但两组极差占中位数的比例"
+                "（19.40% 与 15.02%）均超过 10% 上限，详见 docs/research/async-png.md。"
                 "继续维持 png_compression=15 与逐帧 write_still=True。"
             ),
             report_path=BENCHMARK_REPORT_PATH,

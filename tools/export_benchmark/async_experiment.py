@@ -13,6 +13,23 @@ from png_experiment import _require_bench_pythonpath, _run_full_export_once
 from png_lifecycle import run_lifecycle_verification
 
 
+def _verify_run(detail: dict[str, Any], pair: int, condition: str) -> None:
+    metrics = detail["metrics"]
+    directory = Path(detail["frames_dir"])
+    job = json.loads((directory.parent / "render_job_clip.json").read_text())
+    mode = job.get("execution_mode", "single_frame_write_still")
+    expected = "async_png" if condition == "async_png" else "single_frame_write_still"
+    if (metrics["condition"], metrics["pair_index"], mode) != (condition, pair, expected):
+        raise ValueError("Benchmark record does not match requested pair or execution mode")
+    detail["execution_mode"] = mode
+    # Current Blender sets track time first, then updates the audio-driven scene.
+    for stats in (detail["all_frames"], detail["steady_frames"]):
+        for suffix in ("seconds", "median_ms"):
+            a, b = f"update_{suffix}", f"frame_set_{suffix}"
+            stats[a], stats[b] = stats[b], stats[a]
+            stats[f"render_return_to_commit_{suffix}"] = stats.pop(f"rename_{suffix}")
+
+
 def _archive_trace(root: Path, detail: dict[str, Any]) -> None:
     """Align frame and device samples on perf_counter, keeping raw data separate."""
     name = detail["metrics"]["run_name"]
@@ -66,6 +83,7 @@ def run(root: Path) -> None:
                 _, detail = _run_full_export_once(
                     root, directory, png_compression=15, pair_index=pair, condition=condition
                 )
+            _verify_run(detail, pair, condition)
             _archive_trace(root, detail)
             if not pair:
                 warmups[condition] = detail
@@ -90,9 +108,7 @@ def run(root: Path) -> None:
             "runs": runs,
             "pixel_parity": parity,
         },
-        "step_c_lifecycle_verification": json.loads(lifecycle.read_text())
-        if lifecycle.exists()
-        else None,
+        "step_c_lifecycle_verification": json.loads(lifecycle.read_text()),
     }
     data["decision"] = evaluate_benchmark_data(data).to_dict()
     (root / "results.json").write_text(json.dumps(data, indent=2))
