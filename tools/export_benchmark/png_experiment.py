@@ -20,11 +20,12 @@ if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
 
 from adoption_gate import (  # noqa: E402
-    AdoptionEvidence,
     ExportRunMetrics,
     check_exact_pixel_identity,
-    evaluate_adoption_gate,
 )
+from adoption_gate_report import evaluate_benchmark_data  # noqa: E402
+from benchmark_preflight import check_hardware, check_protocol  # noqa: E402
+from benchmark_versions import verify_versions, versions  # noqa: E402
 from experiment_probe import (  # noqa: E402
     PeakDiskSampler,
     collect_environment_metadata,
@@ -79,6 +80,8 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
         check=True,
     )
     env_info = collect_environment_metadata(REPO, root)
+    binding = versions(REPO, tree, commit)
+    env_info["versions"] = binding
     env_info["benchmarked_commit"] = commit
     (root / "environment.json").write_text(json.dumps(env_info, indent=2), encoding="utf-8")
     wav = root / "fixture" / "signal.wav"
@@ -88,6 +91,7 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
     features_rel = proj_data["audio_features_relpath"]
     source_meta = {
         "commit": commit,
+        "versions": binding,
         "source_audio": str(source),
         "source_audio_sha256": sha256_file(source),
         "signal_wav_sha256": sha256_file(wav),
@@ -211,6 +215,7 @@ def _run_full_export_once(
     pair_index: int,
     condition: str,
 ) -> tuple[ExportRunMetrics, dict[str, Any]]:
+    verify_versions(REPO, root)
     run_dir.mkdir(parents=True, exist_ok=False)
     fixture = root / "fixture"
     project_id = (fixture / "project-id").read_text(encoding="utf-8").strip()
@@ -289,20 +294,19 @@ def _load_lifecycle_evidence(root: Path, candidate: int) -> dict[str, Any] | Non
 
 
 def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> None:
+    check_protocol(candidate)
     full_root = root / f"full_png15_vs_png{candidate}"
     full_root.mkdir(exist_ok=True)
     out_json = full_root / "full_results.json"
     warmup_counts = run_full_condition_warmups(
         root, full_root, candidate=candidate, enabled=run_warmup
     )
-    base_metrics: list[ExportRunMetrics] = []
-    cand_metrics: list[ExportRunMetrics] = []
     details: list[dict[str, Any]] = []
     for pair_idx in range(1, pairs + 1):
         order = (15, candidate) if pair_idx % 2 == 1 else (candidate, 15)
         for level in order:
             cond = f"png{level}"
-            m, detail = _run_full_export_once(
+            _, detail = _run_full_export_once(
                 root,
                 full_root / f"p{pair_idx}_{cond}",
                 png_compression=level,
@@ -310,7 +314,6 @@ def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> Non
                 condition=cond,
             )
             details.append(detail)
-            (base_metrics if level == 15 else cand_metrics).append(m)
             out_json.write_text(json.dumps({"runs": details}, indent=2), encoding="utf-8")
     base_frames = Path(
         next(d["frames_dir"] for d in details if d["metrics"]["png_compression"] == 15)
@@ -318,25 +321,25 @@ def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> Non
     cand_frames = Path(
         next(d["frames_dir"] for d in details if d["metrics"]["png_compression"] == candidate)
     )
-    total_f = base_metrics[0].frames_rendered
+    total_f = details[0]["metrics"]["frames_rendered"]
     key_indices = sorted({1, 61, 300, 600, 900, total_f})
     parity = [
         item.to_dict() for item in check_exact_pixel_identity(base_frames, cand_frames, key_indices)
     ]
-    evidence = AdoptionEvidence(
-        warmup_runs_by_condition=warmup_counts,
-        pixel_parity=parity,
-        visual_mode="lossless_png",
-        lifecycle=_load_lifecycle_evidence(root, candidate),
-    )
-    decision = evaluate_adoption_gate(base_metrics, cand_metrics, evidence=evidence)
     summary = {
         "candidate_png_compression": candidate,
         "warmup_runs_by_condition": warmup_counts,
-        "decision": decision.to_dict(),
+        "versions": verify_versions(REPO, root),
         "pixel_parity": parity,
         "runs": details,
     }
+    decision = evaluate_benchmark_data(
+        {
+            "step_b_full_standard_export": summary,
+            "step_c_lifecycle_verification": _load_lifecycle_evidence(root, candidate),
+        }
+    )
+    summary["decision"] = decision.to_dict()
     out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
         f"Full benchmark verdict: {decision.verdict} (failed={decision.failed_gates})", flush=True
@@ -346,6 +349,36 @@ def cmd_full(root: Path, *, candidate: int, pairs: int, run_warmup: bool) -> Non
 def _require_bench_pythonpath(root: Path) -> None:
     if not Path(renderer.__file__).is_relative_to(root / "tree"):
         raise RuntimeError(f"Set PYTHONPATH={root / 'tree' / 'src'} before running this action")
+
+    verify_versions(REPO, root)
+    if (root / "tree/src/hzloom/async_png.py").exists():
+        check_protocol(15, asynchronous=True)
+
+
+def _preflight(root: Path, args: argparse.Namespace) -> None:
+    if args.async_png:
+        if not (root / "tree/src/hzloom/async_png.py").is_file():
+            raise RuntimeError("Render revision lacks async_png")
+        exports = 9  # four pairs including warmups, plus lifecycle headroom
+        candidate = "async_png"
+    else:
+        if args.pairs < 1:
+            raise ValueError("Expected at least one pair")
+        check_protocol(args.candidate)
+        exports = 2 * (args.pairs + int(not args.no_warmup))
+        candidate = f"png{args.candidate}"
+    hardware = check_hardware(root, exports, _wav_duration(root / "fixture/signal.wav"))
+    print(
+        json.dumps(
+            dict(
+                baseline="png15",
+                candidate=candidate,
+                versions=verify_versions(REPO, root),
+                **hardware,
+            ),
+            indent=2,
+        )
+    )
 
 
 def _dispatch_action(args: argparse.Namespace, root: Path) -> None:
@@ -398,13 +431,22 @@ def main() -> None:
     parser.add_argument("--no-warmup", action="store_true")
     parser.add_argument("--lifecycle-duration", type=float, default=4.0)
     parser.add_argument("--cancel-at-frames", type=int, default=40)
+    parser.add_argument("--preflight", action="store_true", help="Probe full export and exit")
+    parser.add_argument("--async-png", action="store_true", help="Probe async_png at level 15")
     args = parser.parse_args()
+    if args.preflight and args.action != "full":
+        parser.error("--preflight requires full")
+    if args.async_png and not args.preflight:
+        parser.error("--async-png requires --preflight")
     root = args.root.resolve()
     if args.action == "setup":
         cmd_setup(root, revision=args.revision, duration=args.duration, source=args.source)
         return
     _require_bench_pythonpath(root)
+    if args.preflight:
+        return _preflight(root, args)
     _dispatch_action(args, root)
+    verify_versions(REPO, root)
 
 
 if __name__ == "__main__":
