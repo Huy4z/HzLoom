@@ -1600,6 +1600,8 @@ def run_render_job(job_path: Path) -> None:
     clip_duration = float(job["duration_sec"])
     save_scene_path = None if custom_scene_mode else job.get("save_scene_blend")
 
+    if mode == "clip" and save_scene_path:
+        _save_scene_preserving_baselines(save_scene_path, ctx.start_sec + clip_duration * 0.5)
     if mode == "export_scene":
         target_time = float(job.get("frame_time_sec", ctx.start_sec + clip_duration * 0.5))
         if not save_scene_path:
@@ -1622,8 +1624,6 @@ def run_render_job(job_path: Path) -> None:
         frames_dir.mkdir(parents=True, exist_ok=True)
         total_frames = max(1, int(round(clip_duration * fps)))
         resume = bool(job.get("resume", False))
-        if save_scene_path:
-            _save_scene_preserving_baselines(save_scene_path, ctx.start_sec + clip_duration * 0.5)
         skipped_count = 0
         for frame_i in range(total_frames):
             frame_png = frames_dir / f"frame_{frame_i + 1:05d}.png"

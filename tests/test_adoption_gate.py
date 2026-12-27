@@ -430,8 +430,16 @@ def test_async_requires_exact_pixels_and_synchronized_media() -> None:
     lifecycle = _valid_lifecycle(15)
     lifecycle.update(execution_mode="async_png", rollback_execution_mode="single_frame_write_still")
     media = {"media": {"av_sync_delta_sec": 0.12}}
-    for stage in ("resume_stage", "encode_only_stage"):
-        lifecycle[stage]["media_check"].update(media)
+    for stage in ("resume_stage", "encode_only_stage", "rollback_resume_to_15"):
+        lifecycle[stage]["media_check"] = dict(
+            media,
+            audio_max_offset_ms=0.0,
+            cancel_execution_mode="async_png",
+            resume_execution_mode="single_frame_write_still"
+            if stage == "rollback_resume_to_15"
+            else "async_png",
+        )
+
     runs = []
     for i, (a, b) in enumerate(zip(base, cand, strict=True)):
         b = replace(b, condition="async_png")
@@ -479,3 +487,13 @@ def test_async_recorded_qualification_and_raw_traces() -> None:
                 a[5] > b[1]
                 for a, b in zip(trace["frames_ns"], trace["frames_ns"][1:], strict=False)
             )
+
+
+def test_monitor_counts_partial_png_separately_from_raw_staging(tmp_path: Path) -> None:
+    monitor = _load_tool_module("hzloom_test_resources", "resources.py")
+    (tmp_path / "frame_00001.part.png").write_bytes(b"abc")
+    (tmp_path / "frame_00001.part.tga").write_bytes(b"012345")
+    (tmp_path / "frame_00002.png").write_bytes(b"done")
+    assert monitor.staging_bytes(tmp_path) == (6, 9)
+    stats = monitor.gpu_statistics([[0, 0], [0.2, 3], [0.4, 5], [0.6, 80]])
+    assert stats["gpu_max_idle_gap_seconds"] == 0.4

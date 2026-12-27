@@ -301,11 +301,14 @@ def test_resumable_frames_kept_by_default_and_explicit_cleanup_warns_and_preserv
     assert unconfirmed.status_code == 400
     assert "重新渲染" in unconfirmed.json()["detail"]
 
+    stage = next(scene_path.parent.glob("render/frames_*/frame_*.png")).with_suffix(".part.tga")
+    stage.touch()
     confirmed = client.post(
         f"/api/projects/{pid}/cache/cleanup",
         json={"clear_resumable_frames": True, "confirm_lose_resume": True},
     )
     assert confirmed.status_code == 200
+    assert not stage.exists()
     cbody = confirmed.json()
     assert cbody["removed_frame_count"] > 0 and cbody["requires_rerender"] is True
     assert "重新渲染" in (cbody["warning"] or "")

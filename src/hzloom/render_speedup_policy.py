@@ -44,7 +44,7 @@ RenderSpeedupPathId = Literal[
 RenderExecutionMode = Literal["single_frame_write_still", "batch_animation", "async_png"]
 PathPolicyStatus = Literal["verified_enabled", "rejected_no_go", "unverified"]
 ResolutionSource = Literal[
-    "explicit_request", "verified_policy", "legacy_default", "policy_blocked"
+    "explicit_request", "benchmark_override", "verified_policy", "legacy_default", "policy_blocked"
 ]
 
 LEGACY_PNG_COMPRESSION: int = DEFAULT_PNG_COMPRESSION
@@ -324,7 +324,7 @@ class RenderSpeedupPolicy:
                 png_compression=LEGACY_PNG_COMPRESSION,
                 execution_mode="async_png",
                 speedup_enabled=True,
-                source="explicit_request",
+                source="benchmark_override",
                 policy_status=rule.status,
                 rationale="基准测试显式覆盖 async_png",
                 report_path=rule.report_path,

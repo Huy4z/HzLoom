@@ -132,8 +132,14 @@ def install_async(path: Path) -> None:
         '    render_async_frames(directory, total, bool(job.get("resume")), '
         "render, emit_frame_progress)"
     )
-    if source.count(call) != 1:
-        raise ValueError("Async frame loop changed")
+    for anchor in (
+        call,
+        "        track_t =",
+        "        update(ctx",
+        "        scene.render.filepath",
+    ):
+        if source.count(anchor) != 1:
+            raise ValueError(f"Async frame loop changed at {anchor!r}")
     source = source.replace("        track_t =", "        begun = clock()\n        track_t =")
     source = source.replace("        update(ctx", "        framed = clock()\n        update(ctx")
     source = source.replace(

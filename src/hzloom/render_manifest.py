@@ -20,7 +20,7 @@ from hzloom.atomic_io import atomic_write_text
 from hzloom.blender_env import BlenderGpuError, find_blender_executable
 from hzloom.project_models import RenderPresetId, SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
-from hzloom.render_artifacts import cleanup_partial_frames, is_valid_png_frame
+from hzloom.render_artifacts import cleanup_partial_frames, is_partial_frame, is_valid_png_frame
 from hzloom.scene_source import hash_directory_contents
 from hzloom.template_registry import TemplatePackError, load_template_pack
 
@@ -361,9 +361,7 @@ def audit_frame_sequence(
         else:
             invalid_indices.append(idx)
     partial_files = sum(
-        1
-        for entry in frames_dir.iterdir()
-        if entry.is_file() and entry.name.endswith((".part.png", ".part.tga"))
+        1 for entry in frames_dir.iterdir() if entry.is_file() and is_partial_frame(entry)
     )
     return FrameAuditResult(
         total_frames=total_frames,

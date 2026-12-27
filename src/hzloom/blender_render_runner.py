@@ -20,7 +20,7 @@ from hzloom.output_verification import (
 )
 from hzloom.overlay import OverlayAssets, build_overlay_assets
 from hzloom.process_control import DEFAULT_STALL_TIMEOUT_SEC, DEFAULT_TERMINATE_GRACE_SEC
-from hzloom.render_speedup_policy import RenderExecutionMode
+from hzloom.render_speedup_policy import LEGACY_EXECUTION_MODE, RenderExecutionMode
 from hzloom.renderer import load_template_pack, render_frame_sequence
 from hzloom.timeline_mapping import DEFAULT_PNG_COMPRESSION
 from hzloom.visual_components import VisualComponents
@@ -69,7 +69,7 @@ class _RunnerExecHooks:
     on_process_started: Callable[[int], Callable[[], None] | None] | None = None
     on_encode_progress: Callable[[int, float], None] | None = None
     png_compression: int = DEFAULT_PNG_COMPRESSION
-    execution_mode: RenderExecutionMode = "single_frame_write_still"
+    execution_mode: RenderExecutionMode = LEGACY_EXECUTION_MODE
 
 
 class BlenderFullRenderRunner:
@@ -88,7 +88,7 @@ class BlenderFullRenderRunner:
         on_process_started: Callable[[int], Callable[[], None] | None] | None = None,
         on_encode_progress: Callable[[int, float], None] | None = None,
         png_compression: int = DEFAULT_PNG_COMPRESSION,
-        execution_mode: RenderExecutionMode = "single_frame_write_still",
+        execution_mode: RenderExecutionMode = LEGACY_EXECUTION_MODE,
     ) -> Iterator[None]:
         prev = getattr(self._tls, "hooks", None)
         self._tls.hooks = _RunnerExecHooks(

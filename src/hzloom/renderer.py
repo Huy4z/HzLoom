@@ -7,7 +7,7 @@ import subprocess
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PIL import Image
@@ -37,6 +37,9 @@ from hzloom.template_registry import (
     load_template_pack,
 )
 from hzloom.visual_components import VisualComponents, resolve_visual_components
+
+if TYPE_CHECKING:
+    from hzloom.render_speedup_policy import RenderExecutionMode
 
 GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
 FRAME_PROGRESS_MARKER = "__HZLOOM_FRAME_PROGRESS__="
@@ -183,6 +186,8 @@ def _make_blender_progress_parser(
     saw_gpu_diag = [False]
 
     def _on_line(line: str) -> bool:
+        if line.startswith("__HZLOOM_PNG_ERROR__="):
+            raise RuntimeError(line.strip())
         if line.startswith(GPU_DIAG_MARKER) and not saw_gpu_diag[0]:
             saw_gpu_diag[0] = True
             return True
@@ -426,7 +431,7 @@ def render_frame_sequence(
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
     resume: bool = False,
-    execution_mode: str = "single_frame_write_still",
+    execution_mode: RenderExecutionMode = "single_frame_write_still",
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
     stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,

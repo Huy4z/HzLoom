@@ -46,6 +46,23 @@ def _warmup_counts_from_step(step: Mapping[str, Any]) -> dict[str, int]:
     return {str(condition): 1} if isinstance(condition, str) else {}
 
 
+def _verified_modes(lifecycle: Mapping[str, Any]) -> bool:
+    for key, field, expected in (
+        ("resume_stage", "execution_mode", "async_png"),
+        ("rollback_resume_to_15", "rollback_execution_mode", "single_frame_write_still"),
+    ):
+        stage = lifecycle.get(key)
+        observed = stage.get("media_check") if isinstance(stage, Mapping) else None
+        if (
+            not isinstance(observed, Mapping)
+            or lifecycle.get(field) != expected
+            or observed.get("cancel_execution_mode") != "async_png"
+            or observed.get("resume_execution_mode") != expected
+        ):
+            return False
+    return True
+
+
 def _async_protocol(
     runs: list[Mapping[str, Any]],
     metrics: list[ExportRunMetrics],
@@ -64,12 +81,9 @@ def _async_protocol(
         failures.append("invalid_async_metrics")
     checks = [run.get("media_check") for run in runs]
     if isinstance(lifecycle, Mapping):
-        if (
-            lifecycle.get("execution_mode") != "async_png"
-            or lifecycle.get("rollback_execution_mode") != "single_frame_write_still"
-        ):
+        if not _verified_modes(lifecycle):
             failures.append("lifecycle_mode_mismatch")
-        for key in ("resume_stage", "encode_only_stage"):
+        for key in ("resume_stage", "encode_only_stage", "rollback_resume_to_15"):
             stage = lifecycle.get(key)
             checks.append(stage.get("media_check") if isinstance(stage, Mapping) else None)
     for check in checks:

@@ -64,18 +64,22 @@ def aggregate_rss_bytes(root_pid: int) -> int:
     return total
 
 
-def staging_bytes(root: Path) -> int:
-    """Sum bytes of every ``*.part.tga`` under root, tolerating transient renames."""
-    total = 0
+def staging_bytes(root: Path) -> tuple[int, int]:
+    """Measure raw staging and all partial outputs separately."""
+    total = raw = 0
     for dirpath, _dirnames, filenames in os.walk(root, onerror=lambda _error: None):
         for name in filenames:
-            if not name.endswith(".part.tga"):
+            # The monitored tree may predate the host cleanup helper.
+            if not (name.endswith((".part.tga", ".part.png")) or name.startswith(".tmp_")):
                 continue
             try:
-                total += os.stat(os.path.join(dirpath, name)).st_size
+                size = os.stat(os.path.join(dirpath, name)).st_size
+                total += size
+                if name.endswith(".part.tga"):
+                    raw += size
             except OSError:
                 continue
-    return total
+    return raw, total
 
 
 class ResourceMonitor:
@@ -91,15 +95,17 @@ class ResourceMonitor:
         self._gpu_proc: subprocess.Popen[str] | None = None
         self._peak_rss_bytes = 0
         self._peak_staging_bytes = 0
+        self._peak_partial_bytes = 0
         self._gpu_samples: list[list[float]] = []
         self._gpu_note: str | None = None
 
     def sample_once(self) -> None:
         """Record one RSS and staging sample, keeping the running peaks."""
         rss = aggregate_rss_bytes(os.getpid())
-        staging = staging_bytes(self.root)
+        staging, partial = staging_bytes(self.root)
         with self._lock:
             self._peak_rss_bytes = max(self._peak_rss_bytes, rss)
+            self._peak_partial_bytes = max(self._peak_partial_bytes, partial)
             self._peak_staging_bytes = max(self._peak_staging_bytes, staging)
 
     def _run_sampler(self) -> None:
@@ -182,25 +188,33 @@ class ResourceMonitor:
             samples = [list(item) for item in self._gpu_samples]
             note = self._gpu_note
             peak_rss, peak_staging = self._peak_rss_bytes, self._peak_staging_bytes
-        idle_seconds = 0.0
-        max_idle_gap = gap_duration = 0.0
-        for (prev_time, prev_util), (cur_time, cur_util) in zip(samples, samples[1:], strict=False):
-            if prev_util <= IDLE_PCT and cur_util <= IDLE_PCT:
-                gap = max(0.0, cur_time - prev_time)
-                idle_seconds += gap
-                gap_duration += gap
-                max_idle_gap = max(max_idle_gap, gap_duration)
-            else:
-                gap_duration = 0.0
         measured = bool(samples)
-        mean_pct = sum(util for _time, util in samples) / len(samples) if measured else None
         return {
             "peak_rss_bytes": peak_rss,
             "peak_staging_bytes": peak_staging,
+            "peak_partial_bytes": self._peak_partial_bytes,
             "gpu_available": measured,
             "gpu_note": note,
             "gpu_samples": samples,
-            "gpu_mean_pct": round(mean_pct, 3) if mean_pct is not None else None,
-            "gpu_idle_seconds": round(idle_seconds, 3) if measured else None,
-            "gpu_max_idle_gap_seconds": round(max_idle_gap, 3) if measured else None,
+            **gpu_statistics(samples),
         }
+
+
+def gpu_statistics(samples: list[list[float]]) -> dict[str, float | None]:
+    idle_seconds = 0.0
+    max_idle_gap = gap_duration = 0.0
+    for (prev_time, prev_util), (cur_time, cur_util) in zip(samples, samples[1:], strict=False):
+        if prev_util <= IDLE_PCT and cur_util <= IDLE_PCT:
+            gap = max(0.0, cur_time - prev_time)
+            idle_seconds += gap
+            gap_duration += gap
+            max_idle_gap = max(max_idle_gap, gap_duration)
+        else:
+            gap_duration = 0.0
+    measured = bool(samples)
+    mean_pct = sum(util for _time, util in samples) / len(samples) if measured else None
+    return {
+        "gpu_mean_pct": round(mean_pct, 3) if mean_pct is not None else None,
+        "gpu_idle_seconds": round(idle_seconds, 3) if measured else None,
+        "gpu_max_idle_gap_seconds": round(max_idle_gap, 3) if measured else None,
+    }

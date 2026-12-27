@@ -65,6 +65,10 @@ def render_async_frames(
             _encode(stage, part)
             part.replace(final)
             progress(number, total, skipped)
+        except Exception as exc:
+            # The host can stop a concurrent blocking bpy call before the next result().
+            print(f"__HZLOOM_PNG_ERROR__={exc!r}", flush=True)
+            raise
         finally:
             stage.unlink(missing_ok=True)
             part.unlink(missing_ok=True)

@@ -148,6 +148,7 @@ def _run_v1_protection_step(
     cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
     if cancelled.status != "cancelled":
         raise RuntimeError(f"v1 protection cancel failed: {cancelled.status}")
+    _observed_mode(output_mp4, png_compression)
     preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
     if not preserved:
         raise RuntimeError("Previous published MP4 changed after cancelled export")
@@ -159,6 +160,7 @@ def _run_v1_protection_step(
     failed = _wait_terminal(service, project_id)
     if failed.status != "failed":
         raise RuntimeError(f"Expected failed export, got {failed.status}")
+    _observed_mode(output_mp4, png_compression)
     failure_preserved = hashlib.sha256(output_mp4.read_bytes()).hexdigest() == v1_sha
     if not failure_preserved:
         raise RuntimeError("Previous published MP4 changed after failed export")
@@ -168,6 +170,14 @@ def _run_v1_protection_step(
         "cancelled_frames_completed": cancelled.completed_frames,
         "failed_status": failed.status,
     }
+
+
+def _observed_mode(output_mp4: Path, level: int | None) -> str:
+    job = output_mp4.parents[1] / "render" / "render_job_clip.json"
+    mode = json.loads(job.read_text()).get("execution_mode", "single_frame_write_still")
+    if mode != _policy(level).benchmark_execution_mode:
+        raise RuntimeError(f"Unexpected lifecycle render mode: {mode}")
+    return mode
 
 
 def _run_partial_cancel_and_resume(
@@ -189,6 +199,7 @@ def _run_partial_cancel_and_resume(
     cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
     if cancelled.status != "cancelled":
         raise RuntimeError(f"Expected cancelled status, got {cancelled.status}")
+    cancelled_mode = _observed_mode(output_mp4, start_compression)
     service.start_render(
         project_id,
         _request(resume_compression, resume=True),
@@ -211,6 +222,8 @@ def _run_partial_cancel_and_resume(
         duration_sec=actual_dur,
         audio_positions=positions,
     )
+    media["cancel_execution_mode"] = cancelled_mode
+    media["resume_execution_mode"] = _observed_mode(output_mp4, resume_compression)
     return cancelled, resumed, media
 
 
@@ -251,7 +264,6 @@ def _run_encode_only_step(
 
 def _format_lifecycle_summary(
     *,
-    png_compression: int | None,
     actual_dur: float,
     v1_preserved: bool,
     v1_failure_preserved: bool,
@@ -262,11 +274,13 @@ def _format_lifecycle_summary(
     enc_elapsed: float,
     encode_only_media: dict[str, Any],
     rb_completed: RenderState,
+    png_compression: int,
+    rollback_media: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
-        "png_compression": cancelled.png_compression,
-        "execution_mode": _policy(png_compression).benchmark_execution_mode,
-        "rollback_execution_mode": "single_frame_write_still",
+        "png_compression": png_compression,
+        "execution_mode": resumed_media.get("cancel_execution_mode"),
+        "rollback_execution_mode": (rollback_media or {}).get("resume_execution_mode"),
         "duration_sec": round(actual_dur, 4),
         "total_frames": resumed.total_frames,
         "previous_mp4_preserved_on_cancel": v1_preserved,
@@ -290,6 +304,7 @@ def _format_lifecycle_summary(
         },
         "rollback_resume_to_15": {
             "status": rb_completed.status,
+            "media_check": rollback_media,
             "skipped_frames": rb_completed.skipped_frames,
             "png_compression": rb_completed.png_compression,
         },
@@ -313,7 +328,7 @@ def _run_rollback_fixture(
     duration_sec: float,
     cancel_at_frames: int,
     source: Path,
-) -> RenderState:
+) -> tuple[RenderState, dict[str, Any]]:
     p2_dir = out_dir / "rollback_fixture"
     p2_id = build_fixture(p2_dir, duration_sec, source)
     p2_wav = p2_dir / "signal.wav"
@@ -323,7 +338,7 @@ def _run_rollback_fixture(
         speedup_policy=_policy(png_compression),
     )
     p2_mp4 = p2_dir / "projects" / p2_id / "output" / "final_1080p60.mp4"
-    _, rb_completed, _ = _run_partial_cancel_and_resume(
+    _, rb_completed, media = _run_partial_cancel_and_resume(
         p2_svc,
         p2_id,
         p2_mp4,
@@ -334,7 +349,7 @@ def _run_rollback_fixture(
         actual_dur=actual_dur,
         positions=_verify_positions(actual_dur),
     )
-    return rb_completed
+    return rb_completed, media
 
 
 def _run_partial_and_encode_fixture(
@@ -404,7 +419,7 @@ def run_lifecycle_verification(
             source=source,
         )
     )
-    rb_completed = _run_rollback_fixture(
+    rb_completed, rollback_media = _run_rollback_fixture(
         out_dir,
         png_compression=png_compression,
         duration_sec=duration_sec,
@@ -412,7 +427,7 @@ def run_lifecycle_verification(
         source=source,
     )
     result = _format_lifecycle_summary(
-        png_compression=png_compression,
+        png_compression=cancelled.png_compression,
         actual_dur=actual_dur,
         v1_preserved=bool(v1_info["previous_mp4_preserved_on_cancel"]),
         v1_failure_preserved=bool(v1_info["previous_mp4_preserved_on_failure"]),
@@ -423,6 +438,7 @@ def run_lifecycle_verification(
         enc_elapsed=enc_elapsed,
         encode_only_media=encode_only_media,
         rb_completed=rb_completed,
+        rollback_media=rollback_media,
     )
     (out_dir / "lifecycle_results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result

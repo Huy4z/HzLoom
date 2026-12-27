@@ -50,15 +50,19 @@ def is_valid_png_frame(path: Path, *, expected_size: tuple[int, int] | None = No
         return False
 
 
+def is_partial_frame(path: Path) -> bool:
+    return path.name.endswith((".part.png", ".part.tga")) or path.name.startswith(".tmp_")
+
+
 def cleanup_partial_frames(frames_dir: Path) -> list[str]:
-    """Remove leftover half-written *.part.png and temp files from a frames directory."""
+    """Remove partial PNGs, staged TGAs and temp files from a frames directory."""
     if not frames_dir.is_dir():
         return []
     removed: list[str] = []
     for entry in frames_dir.iterdir():
         if not entry.is_file():
             continue
-        if entry.name.endswith((".part.png", ".part.tga")) or entry.name.startswith(".tmp_"):
+        if is_partial_frame(entry):
             try:
                 entry.unlink(missing_ok=True)
                 removed.append(entry.name)

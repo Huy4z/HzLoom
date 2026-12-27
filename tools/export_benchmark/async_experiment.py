@@ -11,6 +11,7 @@ from adoption_gate import check_exact_pixel_identity
 from adoption_gate_report import evaluate_benchmark_data
 from png_experiment import _require_bench_pythonpath, _run_full_export_once
 from png_lifecycle import run_lifecycle_verification
+from resources import gpu_statistics
 
 
 def _verify_run(detail: dict[str, Any], pair: int, condition: str) -> None:
@@ -42,25 +43,13 @@ def _archive_trace(root: Path, detail: dict[str, Any]) -> None:
     detail["trace"] = str(path.relative_to(root))
     steady = frames[60:]
     start, end = steady[0][1] / 1e9, steady[-1][-1] / 1e9
-    window = [(t, pct) for t, pct in samples if start <= t <= end]
+    window = [[t, pct] for t, pct in samples if start <= t <= end]
     durations = [(row[-1] - row[1]) / 1e6 for row in steady]
-    gaps = []
-    idle_since = None
-    for t, pct in window:
-        if pct > 5:
-            idle_since = None
-        elif idle_since is None:
-            idle_since = t
-            gaps.append(0.0)
-        else:
-            gaps[-1] = t - idle_since
     detail["steady_frames"].update(
         latency_p50_ms=round(median(durations), 3),
         latency_p95_ms=round(quantiles(durations, n=100)[94], 3),
         gpu_samples=len(window),
-        gpu_mean_pct=round(sum(pct for _, pct in window) / len(window), 3) if window else None,
-        gpu_idle_seconds=round(sum(gaps), 3) if window else None,
-        gpu_max_idle_gap_seconds=round(max(gaps, default=0), 3) if window else None,
+        **gpu_statistics(window),
     )
 
 

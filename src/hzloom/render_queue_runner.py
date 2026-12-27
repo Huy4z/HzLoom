@@ -28,7 +28,7 @@ from hzloom.project_store import ProjectStore
 from hzloom.published_artifacts import staged_output_path
 from hzloom.render_artifacts import cleanup_partial_frames
 from hzloom.render_manifest import purge_invalid_and_partial_frames, update_manifest_status
-from hzloom.render_speedup_policy import RenderExecutionMode
+from hzloom.render_speedup_policy import LEGACY_EXECUTION_MODE, RenderExecutionMode
 from hzloom.render_state_store import update_render_project
 from hzloom.scene_source import (
     PinnedInputChangedError,
@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RenderExecutionConfig:
+    """Configurable timeouts and polling cadence for monitored render execution."""
+
     stall_timeout_sec: float = DEFAULT_STALL_TIMEOUT_SEC
     terminate_grace_sec: float = DEFAULT_TERMINATE_GRACE_SEC
     watchdog_poll_sec: float = 0.04
@@ -51,6 +53,8 @@ class RenderExecutionConfig:
 
 @dataclass
 class RenderJobPlan:
+    """Pinned inputs, runtime events, and handles for a single queued render job."""
+
     project_id: str
     job_id: str
     template_id: str
@@ -72,20 +76,13 @@ class RenderJobPlan:
     lease: FileLeaseHandle
     occupancy: OccupancyHandle
     png_compression: int = 15
-    execution_mode: RenderExecutionMode = "single_frame_write_still"
+    execution_mode: RenderExecutionMode = LEGACY_EXECUTION_MODE
     scene_source: SceneSource = "workbench"
     bound_assets_dir: Path | None = None
     pinned_input_hashes: dict[str, str] = field(default_factory=dict)
     stop_event: threading.Event = field(default_factory=threading.Event)
     stall_event: threading.Event = field(default_factory=threading.Event)
     started_execution: threading.Event = field(default_factory=threading.Event)
-
-
-def _prepare_frames_directory(
-    frames_dir: Path, total_frames: int, expected_size: tuple[int, int]
-) -> None:
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    purge_invalid_and_partial_frames(frames_dir, total_frames, expected_size=expected_size)
 
 
 @dataclass
@@ -376,7 +373,7 @@ def _runner_context(
     if callable(ctx_factory):
         mode = tracker.plan.execution_mode
         return ctx_factory(
-            **({"execution_mode": mode} if mode != "single_frame_write_still" else {}),
+            **({"execution_mode": mode} if mode != LEGACY_EXECUTION_MODE else {}),
             stall_timeout_sec=tracker.config.stall_timeout_sec,
             terminate_grace_sec=tracker.config.terminate_grace_sec,
             on_process_started=tracker.register_subprocess,
@@ -531,10 +528,11 @@ def _run_preparing_and_phases(
         }
     )
     if not plan.encode_only:
-        _prepare_frames_directory(
+        plan.frames_dir.mkdir(parents=True, exist_ok=True)
+        purge_invalid_and_partial_frames(
             plan.frames_dir,
             tracker.state.total_frames,
-            (tracker.state.width, tracker.state.height),
+            expected_size=(tracker.state.width, tracker.state.height),
         )
     _check_aborted(tracker, queue_cancel_event)
     with _runner_context(runner, tracker):

@@ -103,9 +103,12 @@ def _monitor_until_exit(
     terminate_grace_sec: float,
     poll_interval_sec: float,
     last_progress_fn: Callable[[], float],
+    output_errors: list[Exception],
     on_cancelling: Callable[[], None] | None,
 ) -> int:
     while True:
+        if output_errors:
+            raise output_errors[0]
         rc = proc.poll()
         if rc is not None:
             return rc
@@ -191,14 +194,25 @@ def _start_readers(
     proc: subprocess.Popen[str],
     *,
     merge_stderr: bool,
+    output_errors: list[Exception],
     on_output_line: Callable[[str], bool] | None,
     touch_progress: Callable[[], None],
-) -> tuple[threading.Thread | None, threading.Thread | None, list[str], list[str]]:
+) -> tuple[tuple[threading.Thread | None, threading.Thread | None], list[str], list[str]]:
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
+
+    def _handle_line(line: str) -> bool:
+        if not on_output_line or output_errors:
+            return False
+        try:
+            return on_output_line(line)
+        except Exception as exc:
+            output_errors.append(exc)
+            return False
+
     readers = (
         _spawn_reader(
-            proc.stdout, stdout_lines, on_line=on_output_line, touch_progress=touch_progress
+            proc.stdout, stdout_lines, on_line=_handle_line, touch_progress=touch_progress
         ),
         _spawn_reader(
             None if merge_stderr else proc.stderr,
@@ -207,7 +221,7 @@ def _start_readers(
             touch_progress=touch_progress,
         ),
     )
-    return readers[0], readers[1], stdout_lines, stderr_lines
+    return readers, stdout_lines, stderr_lines
 
 
 def run_monitored_subprocess(
@@ -242,13 +256,14 @@ def run_monitored_subprocess(
         with progress_lock:
             last_progress[0] = time.monotonic()
 
-    reader_out, reader_err, stdout_lines, stderr_lines = _start_readers(
+    output_errors: list[Exception] = []
+    readers, stdout_lines, stderr_lines = _start_readers(
         proc,
         merge_stderr=merge_stderr,
         on_output_line=on_output_line,
+        output_errors=output_errors,
         touch_progress=_touch,
     )
-    readers = (reader_out, reader_err)
     try:
         rc = _monitor_until_exit(
             proc,
@@ -258,6 +273,7 @@ def run_monitored_subprocess(
             started_mono=started_mono,
             terminate_grace_sec=terminate_grace_sec,
             poll_interval_sec=poll_interval_sec,
+            output_errors=output_errors,
             last_progress_fn=lambda: last_progress[0],
             on_cancelling=on_cancelling,
         )
@@ -265,6 +281,6 @@ def run_monitored_subprocess(
         _cleanup_monitored_process(
             proc, readers, release_tracked, terminate_grace_sec=terminate_grace_sec
         )
-    return MonitoredProcessResult(
-        returncode=rc, stdout="".join(stdout_lines), stderr="".join(stderr_lines)
-    )
+    if output_errors:
+        raise output_errors[0]
+    return MonitoredProcessResult(rc, "".join(stdout_lines), "".join(stderr_lines))

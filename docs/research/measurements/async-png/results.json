@@ -523,8 +523,8 @@
           "latency_p95_ms": 372.355,
           "gpu_samples": 1576,
           "gpu_mean_pct": 59.873,
-          "gpu_idle_seconds": 0,
-          "gpu_max_idle_gap_seconds": 0
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
         },
         "media_check": {
           "media": {
@@ -658,8 +658,8 @@
           "latency_p95_ms": 451.459,
           "gpu_samples": 1887,
           "gpu_mean_pct": 70.112,
-          "gpu_idle_seconds": 0,
-          "gpu_max_idle_gap_seconds": 0
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
         },
         "media_check": {
           "media": {
@@ -793,8 +793,8 @@
           "latency_p95_ms": 485.705,
           "gpu_samples": 2523,
           "gpu_mean_pct": 62.257,
-          "gpu_idle_seconds": 0,
-          "gpu_max_idle_gap_seconds": 0
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
         },
         "media_check": {
           "media": {
@@ -928,8 +928,8 @@
           "latency_p95_ms": 500.161,
           "gpu_samples": 2539,
           "gpu_mean_pct": 59.61,
-          "gpu_idle_seconds": 0,
-          "gpu_max_idle_gap_seconds": 0
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
         },
         "media_check": {
           "media": {
@@ -1063,8 +1063,8 @@
           "latency_p95_ms": 460.178,
           "gpu_samples": 1852,
           "gpu_mean_pct": 65.578,
-          "gpu_idle_seconds": 0,
-          "gpu_max_idle_gap_seconds": 0
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
         },
         "media_check": {
           "media": {
@@ -1283,7 +1283,7 @@
       "png_compression": 15,
       "media_check": {
         "media": {
-          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-1ad43a/output/final_1080p60.mp4",
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-31dcae/output/final_1080p60.mp4",
           "width": 1920,
           "height": 1080,
           "fps": 60.0,
@@ -1314,15 +1314,17 @@
           }
         ],
         "audio_max_offset_ms": 0.0,
-        "mp4_valid": true
+        "mp4_valid": true,
+        "cancel_execution_mode": "async_png",
+        "resume_execution_mode": "async_png"
       }
     },
     "encode_only_stage": {
       "status": "completed",
-      "elapsed_sec": 4.9173,
+      "elapsed_sec": 4.9113,
       "media_check": {
         "media": {
-          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-1ad43a/output/final_1080p60.mp4",
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-31dcae/output/final_1080p60.mp4",
           "width": 1920,
           "height": 1080,
           "fps": 60.0,
@@ -1358,6 +1360,43 @@
     },
     "rollback_resume_to_15": {
       "status": "completed",
+      "media_check": {
+        "media": {
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/rollback_fixture/projects/export-benchmark-20261227-b85f15/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 3.9833,
+          "nb_video_frames": 239,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 3.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 12.6,
+          "max_luma": 24.6,
+          "min_frame_diff": 8.79
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 2.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999152832143385
+          }
+        ],
+        "audio_max_offset_ms": 0.0,
+        "mp4_valid": true,
+        "cancel_execution_mode": "async_png",
+        "resume_execution_mode": "single_frame_write_still"
+      },
       "skipped_frames": 47,
       "png_compression": 15
     }
