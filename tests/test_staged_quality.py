@@ -24,31 +24,29 @@ def prepare(root: Path) -> Path:
     (root / "src").mkdir()
     git(root, "init", "-q")
     git(root, "add", ".")
-    git(
-        root,
-        "-c",
-        "user.name=Gate test",
-        "-c",
-        "user.email=gate@example.invalid",
-        "commit",
-        "-qm",
-        "Freeze trusted gate files",
-    )
+    git(root, "config", "user.name", "Gate test")
+    git(root, "config", "user.email", "gate@example.invalid")
+    git(root, "commit", "-qm", "Freeze trusted gate files")
     return root / "src" / "scene.py"
 
 
-def check_index(root: Path) -> subprocess.CompletedProcess[str]:
+def gate_env(root: Path) -> dict[str, str]:
     env = {
         **os.environ,
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
         "HZLOOM_CHECK_BASE": "HEAD",
+        "UV_CACHE_DIR": str(root / ".uv-cache"),
     }
     env.pop("HZLOOM_CHECK_TREE", None)
     env.pop("HZLOOM_CHECK_ROOT", None)
+    return env
+
+
+def check_index(root: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "tools/development/quality.py", "--staged"],
         cwd=root,
-        env=env,
+        env=gate_env(root),
         capture_output=True,
         text=True,
     )
@@ -73,20 +71,14 @@ def test_pre_commit_protects_main_and_preserves_staged_checks(tmp_path: Path) ->
     path = prepare(tmp_path)
     git(tmp_path, "branch", "-M", "main")
     git(tmp_path, "config", "core.hooksPath", str(ROOT / ".githooks"))
-    git(tmp_path, "config", "user.name", "Gate test")
-    git(tmp_path, "config", "user.email", "gate@example.invalid")
 
     def commit() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", "commit", "-qm", "Check branch guard"],
             cwd=tmp_path,
-            env={
-                **os.environ,
-                "HZLOOM_CHECK_BASE": "HEAD",
-                "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
-                "UV_CACHE_DIR": str(tmp_path / ".uv-cache"),
-            },
-            capture_output=True,
+            env=gate_env(tmp_path),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
         )
 
@@ -94,15 +86,15 @@ def test_pre_commit_protects_main_and_preserves_staged_checks(tmp_path: Path) ->
     git(tmp_path, "add", "src/scene.py")
     blocked = commit()
     assert blocked.returncode != 0
-    assert "main" in blocked.stderr and "git switch -c" in blocked.stderr
+    assert "main" in blocked.stdout and "git switch -c" in blocked.stdout
 
     git(tmp_path, "switch", "-c", "feat/main")
     path.write_text("# line\n" * 601)
     git(tmp_path, "add", "src/scene.py")
     path.write_text("valid = True\n")
     invalid = commit()
-    assert invalid.returncode != 0 and "actual 601, ceiling 600" in invalid.stderr, invalid.stderr
+    assert invalid.returncode != 0 and "actual 601, ceiling 600" in invalid.stdout, invalid.stdout
 
     git(tmp_path, "add", "src/scene.py")
     accepted = commit()
-    assert accepted.returncode == 0, accepted.stderr
+    assert accepted.returncode == 0, accepted.stdout
