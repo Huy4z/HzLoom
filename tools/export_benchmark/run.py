@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from benchmark_versions import verify_versions, versions
 from fixture import SOURCE
 from instrument import install
 
@@ -229,7 +230,14 @@ def setup_benchmark(root: Path, revision_name: str, duration: float, source: Pat
     )
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     (root / "source.json").write_text(
-        json.dumps({"commit": revision, "source": str(source), "source_sha256": digest})
+        json.dumps(
+            {
+                "commit": revision,
+                "versions": versions(REPO, tree, revision),
+                "source": str(source),
+                "source_sha256": digest,
+            }
+        )
     )
 
 
@@ -257,6 +265,7 @@ def main() -> None:
         return
     if not Path(renderer.__file__).is_relative_to(root / "tree"):
         raise RuntimeError("Set PYTHONPATH to the benchmark tree's src directory")
+    verify_versions(REPO, root)
     if not args.name or Path(args.name).name != args.name or args.name in {".", ".."}:
         parser.error("--name must be a directory name inside the benchmark root")
     run = root / args.name

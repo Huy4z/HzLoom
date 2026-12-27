@@ -75,19 +75,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Classify rendering changes
+        id: rendering
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          classifier=tools/development/gpu_changes.py
+          if git cat-file -e "$BASE_SHA:$classifier"; then
+            git show "$BASE_SHA:$classifier" > "$RUNNER_TEMP/gpu_changes.py"
+            python3 -I "$RUNNER_TEMP/gpu_changes.py" "$BASE_SHA" >> "$GITHUB_OUTPUT"
+          else
+            # Bootstrap before the classifier lands on main. Fail on diff errors.
+            git diff --no-renames --name-only "$BASE_SHA"...HEAD -- src/hzloom templates uv.lock pyproject.toml .python-version > "$RUNNER_TEMP/production"
+            if [ ! -s "$RUNNER_TEMP/production" ]; then echo 'required=false' >> "$GITHUB_OUTPUT"; fi
+          fi
+
       - name: Require a trusted real GPU result for rendering changes
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REQUIRED: ${{ steps.rendering.outputs.required }}
         run: |
           set -euo pipefail
-          git diff --name-only "$BASE_SHA"...HEAD > "$RUNNER_TEMP/hzloom-changed"
-          if ! git cat-file -e "$BASE_SHA:.python-version" 2>/dev/null && [ "$(tr -d '[:space:]' < .python-version 2>/dev/null || true)" = "3.14.4" ]; then
-            grep -vxF '.python-version' "$RUNNER_TEMP/hzloom-changed" > "$RUNNER_TEMP/hzloom-changed.filtered" || true
-            mv "$RUNNER_TEMP/hzloom-changed.filtered" "$RUNNER_TEMP/hzloom-changed"
-          fi
-          if ! grep -Eq '^(templates/|src/hzloom/(blender[^/]*|renderer|render_service|preview_service|escape_hatch_service|ffmpeg_encoder|overlay|hud|visual_components|template_registry|audio|pipeline)(/|\.py$)|uv\.lock$|pyproject\.toml$|\.python-version$)' "$RUNNER_TEMP/hzloom-changed"; then
+          if [ "$REQUIRED" = false ]; then
             echo 'No production rendering changes require a GPU result.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi

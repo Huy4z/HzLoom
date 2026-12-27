@@ -42,6 +42,6 @@ git status -sb
 ## PR 与 GPU 验收
 
 1. 对照任务审查 `git diff origin/main...HEAD`，用 `git status -sb` 核对遗漏文件。提交修复后，推送当前功能分支并用 `gh pr create --base main` 创建 PR，附上验证结果与风险。
-2. 用 `gh pr view --json url,headRefOid,statusCheckRollup` 确认 PR 最新提交与 `git rev-parse HEAD` 一致。查看 [CI 的 gpu-evidence 路径判断](../../.github/workflows/ci.yml)，确定本次改动是否需要受控真机记录。
+2. 用 `gh pr view --json url,headRefOid,statusCheckRollup` 确认 PR 最新提交与 `git rev-parse HEAD` 一致。查看 [GPU 变更分类器](../../tools/development/gpu_changes.py) 和 [CI 调用逻辑](../../.github/workflows/ci.yml)，确定本次改动是否需要受控真机记录。
 3. 需要真机记录时，按[合并与发布检查](../development/legacy-baseline.md#合并与发布检查)让维护者确认专用 GPU 已空闲且保留给本次验收。在指向该 SHA 的受控 `hzloom-gpu-candidate/*` 分支或同一 SHA 的 `main` 上手动运行 [GPU verification](../../.github/workflows/gpu-verification.yml)，确认 `gpu_idle=true` 和环境审批。核对 `gpu-verification` 作业成功，再重跑先前失败的 PR 检查。本机 `HZLOOM_GPU_IDLE=1 make check-gpu` 仅用于已预留设备上的本地验证。
 4. 用 `gh pr checks --watch` 等待检查，核对最新 SHA 上的 `software-required` 成功。新推送需要重新核对 SHA 和对应证据。若检查失败、缺少审批或运行器不可用，报告 PR 链接、受阻检查、日志链接和待办事项，区分本地通过与远端验收状态。
