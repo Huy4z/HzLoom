@@ -1,0 +1,1436 @@
+{
+  "environment": {
+    "git_commit": "c8fcf6c329734c099dc39dabf23e4b99976611bf",
+    "git_branch": "main",
+    "python": "3.14.4",
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "cpu": "AMD Ryzen 7 7745HX with Radeon Graphics",
+    "ram_gib": 30.02,
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.73.04, 8188 MiB",
+    "blender_path": "/home/huy/.local/opt/blender-5.1.2-linux-x64/blender",
+    "blender_version": "Blender 5.1.2",
+    "ffmpeg_version": "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+    "storage_path": "/home/huy/workspace/manager/.scratch/issue20-ab",
+    "storage_df": "/dev/nvme0n1p2 ext4 982292956 161692328 770629172  18% /",
+    "benchmarked_commit": "c8fcf6c329734c099dc39dabf23e4b99976611bf"
+  },
+  "source": {
+    "commit": "c8fcf6c329734c099dc39dabf23e4b99976611bf",
+    "source_audio": "/usr/share/sounds/freedesktop/stereo/audio-test-signal.oga",
+    "source_audio_sha256": "9031709b87e34df81230db1c9fa2d208de9554ac74392d2d038ff81161f1a509",
+    "signal_wav_sha256": "c5d50658736e38a3ae0774d99ad7c353adcee2661074b37e4355979ffbaca71d",
+    "signal_wav_duration_sec": 19.962667,
+    "project_id": "export-benchmark-20261227-7d7dfe",
+    "project_json_sha256": "617e7efcf746069e7392e6fb9a87fb6baa4ee7797394d449153b2888aca44779",
+    "audio_features_relpath": "audio_features_41c4646a379f.json",
+    "audio_features_sha256": "94b04f6c8fc678b1c52cad00e8204d639599072389ac5b57197d49b6861f018a"
+  },
+  "step_b_full_standard_export": {
+    "candidate_execution_mode": "async_png",
+    "candidate_png_compression": 15,
+    "warmup_runs_by_condition": {
+      "async_png": 1,
+      "png15": 1
+    },
+    "warmups": {
+      "async_png": {
+        "metrics": {
+          "run_name": "p0_async_png",
+          "condition": "async_png",
+          "png_compression": 15,
+          "pair_index": 0,
+          "total_sec": 395.3465,
+          "blender_sec": 369.7912,
+          "ffmpeg_sec": 17.0605,
+          "verify_sec": 1.8575,
+          "png_bytes": 2324874428,
+          "peak_frames_and_temp_bytes": 2377801312,
+          "frames_rendered": 1198,
+          "steady_fps": 3.2479,
+          "frame_period_p50_ms": 302.236,
+          "frame_period_p95_ms": 354.844,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2484219904,
+          "peak_staging_bytes": 6221339,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 58.579,
+          "gpu_idle_seconds": 0.4,
+          "gpu_max_idle_gap_seconds": 0.4
+        },
+        "blender_spans_ns": [
+          [
+            3595255097155,
+            3965046298564
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            3966436089427,
+            3972666803504
+          ],
+          [
+            3972666880797,
+            3978083528488
+          ],
+          [
+            3978091333509,
+            3983504458532
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_async_png/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-680f220b",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.428330399,
+          "update_median_ms": 1.6780895,
+          "frame_set_seconds": 0.040663449,
+          "frame_set_median_ms": 0.02165,
+          "blender_call_seconds": 366.317505259,
+          "blender_call_median_ms": 299.908363,
+          "frame_period_p50_ms": 302.060765,
+          "frame_period_p95_ms": 354.844188,
+          "frame_stage_seconds": 368.973063114,
+          "frames_per_second": 3.246849485133984,
+          "render_return_to_commit_seconds": 81.082826482,
+          "render_return_to_commit_median_ms": 66.680196
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.307457506,
+          "update_median_ms": 1.680523,
+          "frame_set_seconds": 0.038662262,
+          "frame_set_median_ms": 0.02179,
+          "blender_call_seconds": 347.856454246,
+          "blender_call_median_ms": 300.049265,
+          "frame_period_p50_ms": 302.236233,
+          "frame_period_p95_ms": 354.844188,
+          "frame_stage_seconds": 350.382547503,
+          "frames_per_second": 3.2478786632209653,
+          "render_return_to_commit_seconds": 77.131818448,
+          "render_return_to_commit_median_ms": 66.744863,
+          "latency_p50_ms": 369.844,
+          "latency_p95_ms": 426.156,
+          "gpu_samples": 1750,
+          "gpu_mean_pct": 61.405,
+          "gpu_idle_seconds": 0.4,
+          "gpu_max_idle_gap_seconds": 0.4
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "async_png",
+        "trace": "traces/p0_async_png.json.gz"
+      },
+      "png15": {
+        "metrics": {
+          "run_name": "p0_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 0,
+          "total_sec": 471.3443,
+          "blender_sec": 445.1632,
+          "ffmpeg_sec": 16.8056,
+          "verify_sec": 2.4053,
+          "png_bytes": 2312533671,
+          "peak_frames_and_temp_bytes": 2365460434,
+          "frames_rendered": 1198,
+          "steady_fps": 2.7012,
+          "frame_period_p50_ms": 368.328,
+          "frame_period_p95_ms": 404.144,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2552889344,
+          "peak_staging_bytes": 0,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 48.233,
+          "gpu_idle_seconds": 1.812,
+          "gpu_max_idle_gap_seconds": 1.812
+        },
+        "blender_spans_ns": [
+          [
+            3997839741877,
+            4443002911640
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            4444475251819,
+            4450702072479
+          ],
+          [
+            4450702109160,
+            4456018215943
+          ],
+          [
+            4456025908669,
+            4461288608910
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_png15/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-cd14261a",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.176822667,
+          "update_median_ms": 1.504476,
+          "frame_set_seconds": 0.02481351,
+          "frame_set_median_ms": 0.019596,
+          "blender_call_seconds": 442.1258496,
+          "blender_call_median_ms": 366.410583,
+          "frame_period_p50_ms": 368.395144,
+          "frame_period_p95_ms": 405.198017,
+          "frame_stage_seconds": 444.49759092,
+          "frames_per_second": 2.6951777118081486,
+          "render_return_to_commit_seconds": 0.119068122,
+          "render_return_to_commit_median_ms": 0.097487
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.064293345,
+          "update_median_ms": 1.504476,
+          "frame_set_seconds": 0.022882977,
+          "frame_set_median_ms": 0.019677,
+          "blender_call_seconds": 419.046816943,
+          "blender_call_median_ms": 366.397533,
+          "frame_period_p50_ms": 368.327957,
+          "frame_period_p95_ms": 404.143897,
+          "frame_stage_seconds": 421.296337572,
+          "frames_per_second": 2.701186548543196,
+          "render_return_to_commit_seconds": 0.113856447,
+          "render_return_to_commit_median_ms": 0.0977995,
+          "latency_p50_ms": 368.282,
+          "latency_p95_ms": 404.107,
+          "gpu_samples": 2104,
+          "gpu_mean_pct": 49.926,
+          "gpu_idle_seconds": 1.812,
+          "gpu_max_idle_gap_seconds": 1.812
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p0_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "single_frame_write_still",
+        "trace": "traces/p0_png15.json.gz"
+      }
+    },
+    "runs": [
+      {
+        "metrics": {
+          "run_name": "p1_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 1,
+          "total_sec": 454.4402,
+          "blender_sec": 428.4777,
+          "ffmpeg_sec": 16.7033,
+          "verify_sec": 2.4047,
+          "png_bytes": 2312533671,
+          "peak_frames_and_temp_bytes": 2365460434,
+          "frames_rendered": 1198,
+          "steady_fps": 2.8081,
+          "frame_period_p50_ms": 354.137,
+          "frame_period_p95_ms": 380.117,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2622345216,
+          "peak_staging_bytes": 0,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 48.01,
+          "gpu_idle_seconds": 14.223,
+          "gpu_max_idle_gap_seconds": 3.805
+        },
+        "blender_spans_ns": [
+          [
+            4475935442104,
+            4904413190035
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            4905879326231,
+            4912106826380
+          ],
+          [
+            4912106870648,
+            4917319752151
+          ],
+          [
+            4917327201640,
+            4922590132803
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_png15/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-d4495b9d",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.128710259,
+          "update_median_ms": 1.4767995,
+          "frame_set_seconds": 0.024730275,
+          "frame_set_median_ms": 0.019457,
+          "blender_call_seconds": 425.535893982,
+          "blender_call_median_ms": 352.518043,
+          "frame_period_p50_ms": 354.492231,
+          "frame_period_p95_ms": 382.033984,
+          "frame_stage_seconds": 427.855997756,
+          "frames_per_second": 2.800007493837218,
+          "render_return_to_commit_seconds": 0.11559956,
+          "render_return_to_commit_median_ms": 0.094441
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.018963603,
+          "update_median_ms": 1.477099,
+          "frame_set_seconds": 0.022818008,
+          "frame_set_median_ms": 0.019527,
+          "blender_call_seconds": 403.048852802,
+          "blender_call_median_ms": 352.185947,
+          "frame_period_p50_ms": 354.136638,
+          "frame_period_p95_ms": 380.116959,
+          "frame_stage_seconds": 405.249567277,
+          "frames_per_second": 2.808146120047905,
+          "render_return_to_commit_seconds": 0.110443764,
+          "render_return_to_commit_median_ms": 0.0946605,
+          "latency_p50_ms": 354.084,
+          "latency_p95_ms": 380.091,
+          "gpu_samples": 2022,
+          "gpu_mean_pct": 51.043,
+          "gpu_idle_seconds": 14.223,
+          "gpu_max_idle_gap_seconds": 3.805
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "single_frame_write_still",
+        "trace": "traces/p1_png15.json.gz"
+      },
+      {
+        "metrics": {
+          "run_name": "p1_async_png",
+          "condition": "async_png",
+          "png_compression": 15,
+          "pair_index": 1,
+          "total_sec": 359.8889,
+          "blender_sec": 333.8144,
+          "ffmpeg_sec": 17.9607,
+          "verify_sec": 1.7673,
+          "png_bytes": 2324874428,
+          "peak_frames_and_temp_bytes": 2377801312,
+          "frames_rendered": 1198,
+          "steady_fps": 3.6072,
+          "frame_period_p50_ms": 275.463,
+          "frame_period_p95_ms": 305.475,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2684379136,
+          "peak_staging_bytes": 6221339,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 55.947,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "blender_spans_ns": [
+          [
+            4937122410605,
+            5270936767084
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            5271923765096,
+            5278201837359
+          ],
+          [
+            5278201890990,
+            5284069878963
+          ],
+          [
+            5284075859062,
+            5289890548278
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_async_png/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-7727ab3a",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.350572832,
+          "update_median_ms": 1.6347575,
+          "frame_set_seconds": 0.039311761,
+          "frame_set_median_ms": 0.02122,
+          "blender_call_seconds": 330.578224397,
+          "blender_call_median_ms": 273.2298415,
+          "frame_period_p50_ms": 275.851419,
+          "frame_period_p95_ms": 306.425916,
+          "frame_stage_seconds": 333.155750658,
+          "frames_per_second": 3.5959157169998943,
+          "render_return_to_commit_seconds": 79.184814323,
+          "render_return_to_commit_median_ms": 65.6242875
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.231866648,
+          "update_median_ms": 1.6361085,
+          "frame_set_seconds": 0.037262781,
+          "frame_set_median_ms": 0.02141,
+          "blender_call_seconds": 313.030668836,
+          "blender_call_median_ms": 272.9407955,
+          "frame_period_p50_ms": 275.463191,
+          "frame_period_p95_ms": 305.475359,
+          "frame_stage_seconds": 315.48083777,
+          "frames_per_second": 3.607192145310753,
+          "render_return_to_commit_seconds": 75.250157167,
+          "render_return_to_commit_median_ms": 65.654348,
+          "latency_p50_ms": 341.517,
+          "latency_p95_ms": 372.355,
+          "gpu_samples": 1576,
+          "gpu_mean_pct": 59.873,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p1_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "async_png",
+        "trace": "traces/p1_async_png.json.gz"
+      },
+      {
+        "metrics": {
+          "run_name": "p2_async_png",
+          "condition": "async_png",
+          "png_compression": 15,
+          "pair_index": 2,
+          "total_sec": 422.7564,
+          "blender_sec": 396.8635,
+          "ffmpeg_sec": 17.866,
+          "verify_sec": 1.7586,
+          "png_bytes": 2324874428,
+          "peak_frames_and_temp_bytes": 2377801312,
+          "frames_rendered": 1198,
+          "steady_fps": 3.0132,
+          "frame_period_p50_ms": 332.108,
+          "frame_period_p95_ms": 378.832,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2753388544,
+          "peak_staging_bytes": 6221339,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 67.133,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "blender_spans_ns": [
+          [
+            5305326248418,
+            5702189729064
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            5702986041427,
+            5709318468422
+          ],
+          [
+            5709318505311,
+            5715087411369
+          ],
+          [
+            5715095099262,
+            5720859721001
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_async_png/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-4ab0245f",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.579350035,
+          "update_median_ms": 1.7932715,
+          "frame_set_seconds": 0.042989455,
+          "frame_set_median_ms": 0.022401,
+          "blender_call_seconds": 393.338678646,
+          "blender_call_median_ms": 328.901611,
+          "frame_period_p50_ms": 331.025021,
+          "frame_period_p95_ms": 379.101746,
+          "frame_stage_seconds": 396.15600067,
+          "frames_per_second": 3.024061223290519,
+          "render_return_to_commit_seconds": 84.625690358,
+          "render_return_to_commit_median_ms": 70.3958815
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.456731419,
+          "update_median_ms": 1.800759,
+          "frame_set_seconds": 0.040964107,
+          "frame_set_median_ms": 0.0225475,
+          "blender_call_seconds": 374.986747085,
+          "blender_call_median_ms": 330.058807,
+          "frame_period_p50_ms": 332.107833,
+          "frame_period_p95_ms": 378.831501,
+          "frame_stage_seconds": 377.672844015,
+          "frames_per_second": 3.0131899024087687,
+          "render_return_to_commit_seconds": 80.579681987,
+          "render_return_to_commit_median_ms": 70.523963,
+          "latency_p50_ms": 403.105,
+          "latency_p95_ms": 451.459,
+          "gpu_samples": 1887,
+          "gpu_mean_pct": 70.112,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "async_png",
+        "trace": "traces/p2_async_png.json.gz"
+      },
+      {
+        "metrics": {
+          "run_name": "p2_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 2,
+          "total_sec": 557.525,
+          "blender_sec": 530.4645,
+          "ffmpeg_sec": 17.3826,
+          "verify_sec": 2.5712,
+          "png_bytes": 2312533671,
+          "peak_frames_and_temp_bytes": 2365460434,
+          "frames_rendered": 1198,
+          "steady_fps": 2.2534,
+          "frame_period_p50_ms": 445.661,
+          "frame_period_p95_ms": 485.735,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 1954754560,
+          "peak_staging_bytes": 0,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 60.316,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "blender_spans_ns": [
+          [
+            5735153615053,
+            6265618157870
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            6267255973507,
+            6272504260884
+          ],
+          [
+            6272504297974,
+            6278573185578
+          ],
+          [
+            6278581055311,
+            6284646450487
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_png15/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-37cfb25f",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.276127067,
+          "update_median_ms": 1.562619,
+          "frame_set_seconds": 0.026973176,
+          "frame_set_median_ms": 0.0208485,
+          "blender_call_seconds": 527.268176885,
+          "blender_call_median_ms": 442.4191145,
+          "frame_period_p50_ms": 444.684771,
+          "frame_period_p95_ms": 485.73545,
+          "frame_stage_seconds": 529.779593217,
+          "frames_per_second": 2.261317754285968,
+          "render_return_to_commit_seconds": 0.153787825,
+          "render_return_to_commit_median_ms": 0.106832
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.16143102,
+          "update_median_ms": 1.563789,
+          "frame_set_seconds": 0.02492797,
+          "frame_set_median_ms": 0.020934,
+          "blender_call_seconds": 502.629386817,
+          "blender_call_median_ms": 443.558317,
+          "frame_period_p50_ms": 445.66055,
+          "frame_period_p95_ms": 485.73545,
+          "frame_stage_seconds": 505.015686779,
+          "frames_per_second": 2.2533953494755505,
+          "render_return_to_commit_seconds": 0.148080745,
+          "render_return_to_commit_median_ms": 0.107128,
+          "latency_p50_ms": 445.606,
+          "latency_p95_ms": 485.705,
+          "gpu_samples": 2523,
+          "gpu_mean_pct": 62.257,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p2_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "single_frame_write_still",
+        "trace": "traces/p2_png15.json.gz"
+      },
+      {
+        "metrics": {
+          "run_name": "p3_png15",
+          "condition": "png15",
+          "png_compression": 15,
+          "pair_index": 3,
+          "total_sec": 562.6106,
+          "blender_sec": 535.9479,
+          "ffmpeg_sec": 17.0325,
+          "verify_sec": 2.5332,
+          "png_bytes": 2312533671,
+          "peak_frames_and_temp_bytes": 2365460434,
+          "frames_rendered": 1198,
+          "steady_fps": 2.2388,
+          "frame_period_p50_ms": 443.791,
+          "frame_period_p95_ms": 500.228,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2019618816,
+          "peak_staging_bytes": 0,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 58.821,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "blender_spans_ns": [
+          [
+            6301389214222,
+            6837337076443
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            6838949312337,
+            6844198347684
+          ],
+          [
+            6844198387308,
+            6850116929627
+          ],
+          [
+            6850121639721,
+            6855986580007
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_png15/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-17ab1dc1",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.286676228,
+          "update_median_ms": 1.5756655,
+          "frame_set_seconds": 0.027331941,
+          "frame_set_median_ms": 0.0210395,
+          "blender_call_seconds": 532.79253847,
+          "blender_call_median_ms": 441.5050065,
+          "frame_period_p50_ms": 443.476108,
+          "frame_period_p95_ms": 500.227998,
+          "frame_stage_seconds": 535.288864019,
+          "frames_per_second": 2.2380439432371175,
+          "render_return_to_commit_seconds": 0.12790896,
+          "render_return_to_commit_median_ms": 0.1031735
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.169812602,
+          "update_median_ms": 1.576992,
+          "frame_set_seconds": 0.025322988,
+          "frame_set_median_ms": 0.021165,
+          "blender_call_seconds": 505.931644899,
+          "blender_call_median_ms": 441.782707,
+          "frame_period_p50_ms": 443.791388,
+          "frame_period_p95_ms": 500.227998,
+          "frame_stage_seconds": 508.300603518,
+          "frames_per_second": 2.2388326752393892,
+          "render_return_to_commit_seconds": 0.122148278,
+          "render_return_to_commit_median_ms": 0.103354,
+          "latency_p50_ms": 443.747,
+          "latency_p95_ms": 500.161,
+          "gpu_samples": 2539,
+          "gpu_mean_pct": 59.61,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_png15/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "single_frame_write_still",
+        "trace": "traces/p3_png15.json.gz"
+      },
+      {
+        "metrics": {
+          "run_name": "p3_async_png",
+          "condition": "async_png",
+          "png_compression": 15,
+          "pair_index": 3,
+          "total_sec": 418.4251,
+          "blender_sec": 393.9336,
+          "ffmpeg_sec": 16.6131,
+          "verify_sec": 1.6981,
+          "png_bytes": 2324874428,
+          "peak_frames_and_temp_bytes": 2377801312,
+          "frames_rendered": 1198,
+          "steady_fps": 3.069,
+          "frame_period_p50_ms": 330.597,
+          "frame_period_p95_ms": 387.982,
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "resources": {
+          "peak_rss_bytes": 2946629632,
+          "peak_staging_bytes": 6221339,
+          "gpu_available": true,
+          "gpu_note": null,
+          "gpu_mean_pct": 63.126,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "blender_spans_ns": [
+          [
+            6871176684021,
+            7265110259007
+          ]
+        ],
+        "ffmpeg_spans_ns": [
+          [
+            7265846970741,
+            7271928341459
+          ],
+          [
+            7271928387142,
+            7277197158874
+          ],
+          [
+            7277202065412,
+            7282465032622
+          ]
+        ],
+        "frames_dir": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_async_png/projects/export-benchmark-20261227-7d7dfe/render/frames_1080p60__render-55100115",
+        "output_mp4": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+        "all_frames": {
+          "frames": 1198,
+          "update_seconds": 2.568639773,
+          "update_median_ms": 1.805533,
+          "frame_set_seconds": 0.041712655,
+          "frame_set_median_ms": 0.022471,
+          "blender_call_seconds": 390.450747664,
+          "blender_call_median_ms": 330.6415035,
+          "frame_period_p50_ms": 332.779004,
+          "frame_period_p95_ms": 389.099609,
+          "frame_stage_seconds": 393.250438635,
+          "frames_per_second": 3.0464047393267824,
+          "render_return_to_commit_seconds": 84.171656292,
+          "render_return_to_commit_median_ms": 70.3977
+        },
+        "steady_frames": {
+          "frames": 1138,
+          "update_seconds": 2.440695291,
+          "update_median_ms": 1.8071775,
+          "frame_set_seconds": 0.039624395,
+          "frame_set_median_ms": 0.0225915,
+          "blender_call_seconds": 368.137673043,
+          "blender_call_median_ms": 328.1153695,
+          "frame_period_p50_ms": 330.596992,
+          "frame_period_p95_ms": 387.981974,
+          "frame_stage_seconds": 370.800620868,
+          "frames_per_second": 3.0690347749043076,
+          "render_return_to_commit_seconds": 79.986710401,
+          "render_return_to_commit_median_ms": 70.4986605,
+          "latency_p50_ms": 401.474,
+          "latency_p95_ms": 460.178,
+          "gpu_samples": 1852,
+          "gpu_mean_pct": 65.578,
+          "gpu_idle_seconds": 0.0,
+          "gpu_max_idle_gap_seconds": 0.0
+        },
+        "media_check": {
+          "media": {
+            "path": "/home/huy/workspace/manager/.scratch/issue20-ab/p3_async_png/projects/export-benchmark-20261227-7d7dfe/output/final_1080p60.mp4",
+            "width": 1920,
+            "height": 1080,
+            "fps": 60.0,
+            "video_codec": "h264",
+            "pixel_format": "yuv420p",
+            "color_space": "bt709",
+            "color_primaries": "bt709",
+            "color_transfer": "bt709",
+            "color_range": "tv",
+            "video_duration_sec": 19.95,
+            "nb_video_frames": 1197,
+            "audio_codec": "aac",
+            "audio_sample_rate": 48000,
+            "audio_channels": 2,
+            "audio_duration_sec": 19.962,
+            "av_sync_delta_sec": 0.012
+          },
+          "quality": {
+            "min_luma": 23.61,
+            "max_luma": 24.36,
+            "min_frame_diff": 8.01
+          },
+          "audio_alignment": [
+            {
+              "time_sec": 2.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999152832143385
+            },
+            {
+              "time_sec": 10.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999183651466877
+            },
+            {
+              "time_sec": 18.0,
+              "audio_offset_ms": 0.0,
+              "similarity": 0.9999095609876677
+            }
+          ],
+          "audio_max_offset_ms": 0.0,
+          "mp4_valid": true
+        },
+        "render_state_png_compression": 15,
+        "execution_mode": "async_png",
+        "trace": "traces/p3_async_png.json.gz"
+      }
+    ],
+    "pixel_parity": [
+      {
+        "pair": 1,
+        "frame_index": 1,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 1,
+        "frame_index": 61,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 1,
+        "frame_index": 300,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 1,
+        "frame_index": 600,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 1,
+        "frame_index": 900,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 1,
+        "frame_index": 1198,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 1,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 61,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 300,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 600,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 900,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 2,
+        "frame_index": 1198,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 1,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 61,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 300,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 600,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 900,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      },
+      {
+        "pair": 3,
+        "frame_index": 1198,
+        "exact_match": true,
+        "mean_channel_diff_255": 0.0,
+        "max_channel_diff_255": 0.0,
+        "outlier_pixel_ratio": 0.0
+      }
+    ]
+  },
+  "step_c_lifecycle_verification": {
+    "png_compression": 15,
+    "execution_mode": "async_png",
+    "rollback_execution_mode": "single_frame_write_still",
+    "duration_sec": 3.9947,
+    "total_frames": 240,
+    "previous_mp4_preserved_on_cancel": true,
+    "previous_mp4_preserved_on_failure": true,
+    "cancel_stage": {
+      "status": "cancelled",
+      "completed_frames": 47,
+      "png_compression": 15
+    },
+    "resume_stage": {
+      "status": "completed",
+      "completed_frames": 240,
+      "skipped_frames": 47,
+      "png_compression": 15,
+      "media_check": {
+        "media": {
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-31dcae/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 3.9833,
+          "nb_video_frames": 239,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 3.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 12.6,
+          "max_luma": 24.6,
+          "min_frame_diff": 8.79
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 2.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999152832143385
+          }
+        ],
+        "audio_max_offset_ms": 0.0,
+        "mp4_valid": true,
+        "cancel_execution_mode": "async_png",
+        "resume_execution_mode": "async_png"
+      }
+    },
+    "encode_only_stage": {
+      "status": "completed",
+      "elapsed_sec": 4.9113,
+      "media_check": {
+        "media": {
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/partial_resume_fixture/projects/export-benchmark-20261227-31dcae/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 3.9833,
+          "nb_video_frames": 239,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 3.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 12.6,
+          "max_luma": 24.6,
+          "min_frame_diff": 8.79
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 2.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999152832143385
+          }
+        ],
+        "audio_max_offset_ms": 0.0,
+        "mp4_valid": true
+      }
+    },
+    "rollback_resume_to_15": {
+      "status": "completed",
+      "media_check": {
+        "media": {
+          "path": "/home/huy/workspace/manager/.scratch/issue20-ab/lifecycle/rollback_fixture/projects/export-benchmark-20261227-b85f15/output/final_1080p60.mp4",
+          "width": 1920,
+          "height": 1080,
+          "fps": 60.0,
+          "video_codec": "h264",
+          "pixel_format": "yuv420p",
+          "color_space": "bt709",
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_range": "tv",
+          "video_duration_sec": 3.9833,
+          "nb_video_frames": 239,
+          "audio_codec": "aac",
+          "audio_sample_rate": 48000,
+          "audio_channels": 2,
+          "audio_duration_sec": 3.994,
+          "av_sync_delta_sec": 0.0107
+        },
+        "quality": {
+          "min_luma": 12.6,
+          "max_luma": 24.6,
+          "min_frame_diff": 8.79
+        },
+        "audio_alignment": [
+          {
+            "time_sec": 2.0,
+            "audio_offset_ms": 0.0,
+            "similarity": 0.9999152832143385
+          }
+        ],
+        "audio_max_offset_ms": 0.0,
+        "mp4_valid": true,
+        "cancel_execution_mode": "async_png",
+        "resume_execution_mode": "single_frame_write_still"
+      },
+      "skipped_frames": 47,
+      "png_compression": 15
+    }
+  },
+  "decision": {
+    "passed": false,
+    "verdict": "retain_baseline",
+    "failed_gates": [
+      "baseline_spread_exceeds_limit",
+      "candidate_spread_exceeds_limit"
+    ],
+    "paired_run_count": 3,
+    "baseline_median_total_sec": 557.525,
+    "candidate_median_total_sec": 418.4251,
+    "median_reduction_sec": 139.0999,
+    "median_reduction_pct": 24.9495,
+    "baseline_spread_sec": 108.1704,
+    "baseline_spread_pct": 19.4019,
+    "candidate_spread_sec": 62.8675,
+    "candidate_spread_pct": 15.0248,
+    "all_pairs_faster": true,
+    "paired_deltas_sec": [
+      94.5513,
+      134.7686,
+      144.1855
+    ],
+    "exceeds_baseline_noise": true,
+    "non_overlapping_ranges": true,
+    "baseline_noise_warning": true,
+    "baseline_peak_disk_bytes": 2365460434,
+    "candidate_peak_disk_bytes": 2377801312,
+    "peak_disk_ratio": 1.0052,
+    "baseline_median_ffmpeg_sec": 17.0325,
+    "candidate_median_ffmpeg_sec": 17.866,
+    "ffmpeg_delta_sec": 0.8335
+  }
+}

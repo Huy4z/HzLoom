@@ -393,3 +393,34 @@ def test_custom_scene_keyframe_alignment_audio_seek_and_workbench_isolation(
     wb_rgb = _load_rgb(store.resolve_asset_path(pid, f"previews/{wb_art.filename}"))
     assert float(np.mean(np.abs(wb_rgb - single_rgb))) > 12.0
     assert compute_file_sha256(blend_path) == sha_before
+
+
+@pytest.mark.gpu
+def test_async_png_matches_animated_custom_scene_and_legacy_encode_only(tmp_path: Path) -> None:
+    from hzloom.render_speedup_policy import RenderSpeedupPolicy
+
+    store, _, legacy, pid, blend, digest = _setup_animated_custom_scene_project(tmp_path)
+    candidate = RenderService(
+        store=store,
+        speedup_policy=RenderSpeedupPolicy(
+            allow_benchmark_overrides=True, benchmark_execution_mode="async_png"
+        ),
+    )
+    request = FullRenderRequest(
+        preset="1080p30", width=640, height=360, fps=24, scene_source="custom_scene", resume=False
+    )
+    legacy.start_render(pid, request)
+    original = _wait_gpu_render_complete(legacy, pid)
+    indices = (1, 13, 37, 49)
+    reference = [
+        _load_rgb(store.resolve_asset_path(pid, f"{original}/frame_{i:05}.png")) for i in indices
+    ]
+    candidate.start_render(pid, request)
+    actual = _wait_gpu_render_complete(candidate, pid)
+    for i, pixels in zip(indices, reference, strict=True):
+        np.testing.assert_array_equal(
+            _load_rgb(store.resolve_asset_path(pid, f"{actual}/frame_{i:05}.png")), pixels
+        )
+    legacy.start_render(pid, request.model_copy(update={"encode_only": True, "resume": True}))
+    assert _wait_gpu_render_complete(legacy, pid) == actual
+    assert compute_file_sha256(blend) == digest

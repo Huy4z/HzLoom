@@ -14,7 +14,7 @@ from hzloom.media_assets import MediaValidationError
 from hzloom.project_errors import InvalidProjectPathError, ProjectNotFoundError
 from hzloom.project_models import PublishedPreviewRecord, SongProject, utc_now
 from hzloom.project_store_contract import ProjectStore
-from hzloom.render_artifacts import is_valid_png_frame
+from hzloom.render_artifacts import is_partial_frame, is_valid_png_frame
 
 DEFAULT_PREVIEW_RETENTION_DAYS = 7
 PRESERVED_ARTIFACTS_NOTE = (
@@ -201,7 +201,7 @@ def _unlink_frame_entry(entry: Path) -> tuple[int, int]:
     is_frame = entry.name.startswith("frame_") and entry.suffix.lower() == ".png"
     is_meta = (
         entry.name in {".render_fingerprint", "render_manifest.json"}
-        or entry.name.endswith(".part.png")
+        or is_partial_frame(entry)
         or entry.name.startswith("bound_audio.")
     )
     if not is_frame and not is_meta:

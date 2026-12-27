@@ -270,3 +270,23 @@ def test_blender_runner_cancels_silent_fake_blender_executable(tmp_path: Path) -
 
     assert len(started_pids) == 1
     assert not is_process_alive(started_pids[0])
+
+
+def test_output_error_stops_running_process_before_returning() -> None:
+    pids: list[int] = []
+
+    def report(line: str) -> bool:
+        raise RuntimeError(line.strip())
+
+    with pytest.raises(RuntimeError, match="PNG write failed"):
+        run_monitored_subprocess(
+            [
+                sys.executable,
+                "-c",
+                "import time; print('PNG write failed', flush=True); time.sleep(5)",
+            ],
+            on_output_line=report,
+            on_process_started=_record_pid(pids),
+            timeout_sec=2,
+        )
+    assert not is_process_alive(pids[0])

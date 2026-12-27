@@ -106,6 +106,8 @@ HzLoom/
 │   ├── audio.py                  # 极速音频特征分析（FFT / 响度 / BPM / 高潮段 / 封面配色）
 │   ├── blender_env.py            # Blender 5.x 探测与 NVIDIA 独显强校验
 │   ├── blender_driver.py         # 通用 Blender 渲染驱动（5 组组件 / PNG 续渲 / 逃生舱兼容）
+│   ├── blender_output.py         # Blender 全片异步输出适配和 GPU 诊断
+│   ├── async_png.py              # 有界后台 PNG 编码与逐帧原子提交（默认关闭）
 │   ├── template_registry.py      # TemplatePack v2.0 自动发现与清单校验
 │   ├── visual_components.py      # 5 组 VisualComponents Pydantic 契约
 │   ├── project_store.py          # ProjectStore 抽象与文件系统 JSON 仓储实现

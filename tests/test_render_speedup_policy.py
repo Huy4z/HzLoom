@@ -366,3 +366,175 @@ def test_benchmark_only_policy_opt_in_allows_unverified_experiments() -> None:
     )
     assert (benchmark.png_compression, benchmark.speedup_enabled) == (5, True)
     assert benchmark.source == "explicit_request"
+
+
+def _async_passing_evidence(
+    path_id: RenderSpeedupPathId = "workbench_1080p60",
+) -> PathQualificationEvidence:
+    return replace(
+        _passing_evidence(path_id),
+        execution_mode="async_png",
+        non_overlap_passed=True,
+        cancel_passed=True,
+        previous_mp4_preserved_passed=True,
+        rollback_passed=True,
+    )
+
+
+def _async_verified_1080p60_policy(
+    *, png_compression: int = LEGACY_PNG_COMPRESSION
+) -> RenderSpeedupPolicy:
+    return RenderSpeedupPolicy(
+        rules={
+            "workbench_1080p60": RenderSpeedupPathRule(
+                path_id="workbench_1080p60",
+                status="verified_enabled",
+                png_compression=png_compression,
+                execution_mode="async_png",
+                rationale="Hypothetical verified async_png 1080p60 path",
+                qualification=_async_passing_evidence("workbench_1080p60"),
+            ),
+        }
+    )
+
+
+def test_async_verified_rule_enables_async_png_only_on_qualified_path() -> None:
+    policy = _async_verified_1080p60_policy()
+    resolved = policy.resolve(
+        preset="1080p60", width=1920, height=1080, fps=60, scene_source="workbench"
+    )
+    assert resolved.execution_mode == "async_png"
+    assert resolved.png_compression == LEGACY_PNG_COMPRESSION
+    assert resolved.speedup_enabled is True
+    assert resolved.source == "verified_policy"
+
+    paths: tuple[tuple[RenderPresetId, int, int, SceneSource], ...] = (
+        ("4k60", 3840, 2160, "workbench"),
+        ("1080p60", 1920, 1080, "custom_scene"),
+        ("1080p30", 1920, 1080, "workbench"),
+    )
+    for preset, width, height, source in paths:
+        kept = policy.resolve(
+            preset=preset, width=width, height=height, fps=60, scene_source=source
+        )
+        assert kept.execution_mode == LEGACY_EXECUTION_MODE
+        assert kept.png_compression == LEGACY_PNG_COMPRESSION
+        assert kept.speedup_enabled is False
+        assert kept.source == "legacy_default"
+
+
+def test_async_evidence_is_bound_to_execution_mode_and_all_async_flags() -> None:
+    async_ev = _async_passing_evidence("workbench_1080p60")
+    assert validate_qualification_evidence(async_ev) == ()
+
+    # Evidence recorded for the legacy loop cannot qualify an async_png rule.
+    with pytest.raises(ValueError, match="execution_mode"):
+        RenderSpeedupPathRule(
+            path_id="workbench_1080p60",
+            status="verified_enabled",
+            execution_mode="async_png",
+            rationale="legacy evidence must not enable async_png",
+            qualification=_passing_evidence("workbench_1080p60"),
+        )
+    # Async evidence cannot qualify a legacy rule either.
+    with pytest.raises(ValueError, match="execution_mode"):
+        RenderSpeedupPathRule(
+            path_id="workbench_1080p60",
+            status="verified_enabled",
+            png_compression=10,
+            rationale="async evidence must not qualify legacy mode",
+            qualification=async_ev,
+        )
+
+    async_failure_cases: list[tuple[dict[str, Any], str]] = [
+        ({"non_overlap_passed": False}, "non_overlap_failed"),
+        ({"non_overlap_passed": None}, "non_overlap_failed"),
+        ({"cancel_passed": False}, "cancel_failed"),
+        ({"previous_mp4_preserved_passed": False}, "previous_mp4_not_preserved"),
+        ({"rollback_passed": False}, "rollback_failed"),
+    ]
+    for override, expected_code in async_failure_cases:
+        ev = replace(async_ev, **override)
+        failures = validate_qualification_evidence(ev)
+        assert expected_code in failures
+        with pytest.raises(ValueError, match=expected_code):
+            RenderSpeedupPathRule(
+                path_id="workbench_1080p60",
+                status="verified_enabled",
+                execution_mode="async_png",
+                rationale="missing async evidence",
+                qualification=ev,
+            )
+
+
+def test_unknown_and_batch_execution_modes_are_rejected_everywhere() -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        RenderSpeedupPathRule(
+            path_id="workbench_1080p60",
+            status="verified_enabled",
+            execution_mode="turbo_async",  # type: ignore[arg-type]
+            rationale="unknown mode",
+            qualification=_passing_evidence("workbench_1080p60"),
+        )
+    with pytest.raises(ValueError, match="batch"):
+        RenderSpeedupPathRule(
+            path_id="workbench_1080p60",
+            status="verified_enabled",
+            execution_mode="batch_animation",
+            rationale="batch remains NO-GO",
+            qualification=_passing_evidence("workbench_1080p60"),
+        )
+    with pytest.raises(ValueError, match="legacy"):
+        RenderSpeedupPathRule(
+            path_id="workbench_1080p60",
+            status="unverified",
+            execution_mode="async_png",
+            rationale="unverified paths stay legacy",
+        )
+    with pytest.raises(ValueError, match="unknown"):
+        RenderSpeedupPolicy(
+            allow_benchmark_overrides=True,
+            benchmark_execution_mode="turbo_async",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="batch"):
+        RenderSpeedupPolicy(
+            allow_benchmark_overrides=True, benchmark_execution_mode="batch_animation"
+        )
+    with pytest.raises(ValueError, match="allow_benchmark_overrides"):
+        RenderSpeedupPolicy(benchmark_execution_mode="async_png")
+
+
+def test_async_benchmark_only_and_explicit_rollback() -> None:
+    policy = RenderSpeedupPolicy(
+        allow_benchmark_overrides=True, benchmark_execution_mode="async_png"
+    )
+    assert (
+        policy.resolve(
+            preset="1080p60", width=1920, height=1080, fps=60, scene_source="workbench"
+        ).execution_mode
+        == "async_png"
+    )
+    for selected in (policy, _async_verified_1080p60_policy()):
+        rollback = selected.resolve(
+            preset="1080p60",
+            width=1920,
+            height=1080,
+            fps=60,
+            scene_source="workbench",
+            explicit_png_compression=15,
+        )
+        assert rollback.execution_mode == LEGACY_EXECUTION_MODE
+        assert not rollback.speedup_enabled
+
+
+def test_async_qualification_does_not_unlock_rejected_compression_levels() -> None:
+    resolved = _async_verified_1080p60_policy().resolve(
+        preset="1080p60",
+        width=1920,
+        height=1080,
+        fps=60,
+        scene_source="workbench",
+        explicit_png_compression=5,
+    )
+    assert (resolved.source, resolved.png_compression) == ("policy_blocked", 15)
+    assert resolved.execution_mode == LEGACY_EXECUTION_MODE

@@ -123,3 +123,43 @@ def install(path: Path) -> None:
         .replace(STOP, WRITE_SNIPPET + STOP)
     )
     path.write_text(patched, encoding="utf-8")
+
+
+def install_async(path: Path) -> None:
+    """Add matching timestamps to the async driver copy, including actual writer commits."""
+    source = path.read_text()
+    call = (
+        '    render_async_frames(directory, total, bool(job.get("resume")), '
+        "render, emit_frame_progress)"
+    )
+    for anchor in (
+        call,
+        "        track_t =",
+        "        update(ctx",
+        "        scene.render.filepath",
+    ):
+        if source.count(anchor) != 1:
+            raise ValueError(f"Async frame loop changed at {anchor!r}")
+    source = source.replace("        track_t =", "        begun = clock()\n        track_t =")
+    source = source.replace("        update(ctx", "        framed = clock()\n        update(ctx")
+    source = source.replace(
+        "        scene.render.filepath", "        prepared = clock()\n        scene.render.filepath"
+    )
+    path.write_text(
+        source.replace(
+            call,
+            """        rows.append([number, begun, framed, prepared, clock()])
+
+    import os
+    from time import perf_counter_ns as clock
+    rows = []
+    def committed(number, count, skipped):
+        if "HZLOOM_BENCH_TRACE" in os.environ:
+            rows[number-1].append(clock())
+        emit_frame_progress(number, count, skipped)
+
+    render_async_frames(directory, total, bool(job.get("resume")), render, committed)
+    if "HZLOOM_BENCH_TRACE" in os.environ:
+        Path(os.environ["HZLOOM_BENCH_TRACE"]).write_text(json.dumps(rows))""",
+        )
+    )

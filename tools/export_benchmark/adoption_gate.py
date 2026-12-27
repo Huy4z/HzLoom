@@ -56,6 +56,7 @@ class AdoptionGateThresholds:
     min_paired_runs: int = DEFAULT_MIN_PAIRED_RUNS
     max_noise_spread_pct: float = DEFAULT_MAX_NOISE_SPREAD_PCT
     max_audio_offset_ms: float = DEFAULT_MAX_AUDIO_OFFSET_MS
+    max_av_sync_delta_sec: float = 0.12
     min_warmup_runs: int = DEFAULT_MIN_WARMUP_RUNS
     max_visual_mean_diff_255: float = DEFAULT_MAX_VISUAL_MEAN_DIFF_255
     max_visual_outlier_ratio: float = DEFAULT_MAX_VISUAL_OUTLIER_RATIO
@@ -83,6 +84,7 @@ class AdoptionEvidence:
     pixel_parity: Sequence[PixelParityResult | Mapping[str, Any]] | None = None
     visual_mode: VisualChangeMode = "lossless_png"
     lifecycle: Mapping[str, Any] | None = None
+    protocol_failures: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -401,6 +403,7 @@ def _collect_failed_gates(
         peak_disk_ratio=peak_disk_ratio,
         thresholds=thresholds,
     )
+    failed.extend(evidence.protocol_failures)
     failed.extend(_identity_failures(baseline_runs, candidate_runs))
     failed.extend(_media_failures(runs, thresholds))
     failed.extend(_warmup_failures(evidence, runs, thresholds))

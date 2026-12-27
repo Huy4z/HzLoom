@@ -421,3 +421,79 @@ def test_adoption_gate_adopts_each_lossless_candidate_with_valid_evidence(
     decision = gate.evaluate_adoption_gate(base, cand, evidence=evidence)
     assert decision.passed is True
     assert decision.verdict == "adopt"
+
+
+def test_async_requires_exact_pixels_and_synchronized_media() -> None:
+    gate = _load_tool_module("hzloom_test_async_gate", "adoption_gate.py")
+    report = _load_tool_module("hzloom_test_async_report", "adoption_gate_report.py")
+    base, cand, _ = _passing_pair(gate, 15)
+    lifecycle = _valid_lifecycle(15)
+    lifecycle.update(execution_mode="async_png", rollback_execution_mode="single_frame_write_still")
+    media = {"media": {"av_sync_delta_sec": 0.12}}
+    for stage in ("resume_stage", "encode_only_stage", "rollback_resume_to_15"):
+        lifecycle[stage]["media_check"] = dict(
+            media,
+            audio_max_offset_ms=0.0,
+            cancel_execution_mode="async_png",
+            resume_execution_mode="single_frame_write_still"
+            if stage == "rollback_resume_to_15"
+            else "async_png",
+        )
+
+    runs = []
+    for i, (a, b) in enumerate(zip(base, cand, strict=True)):
+        b = replace(b, condition="async_png")
+        for run in (b, a) if i % 2 else (a, b):
+            runs.append({"metrics": run.to_dict(), "media_check": copy.deepcopy(media)})
+    step: dict[str, Any] = {
+        "candidate_execution_mode": "async_png",
+        "candidate_png_compression": 15,
+        "warmup_runs_by_condition": {"png15": 1, "async_png": 1},
+        "runs": runs,
+        "pixel_parity": _exact_parity(),
+    }
+    data = {"step_b_full_standard_export": step, "step_c_lifecycle_verification": lifecycle}
+    assert report.evaluate_benchmark_data(data).passed
+    runs[1]["media_check"]["media"]["av_sync_delta_sec"] = 0.121
+    assert "av_sync_failed" in report.evaluate_benchmark_data(data).failed_gates
+    step["pixel_parity"][0].update(exact_match=False, max_channel_diff_255=1)
+    assert "pixel_parity_failed" in report.evaluate_benchmark_data(data).failed_gates
+
+
+def test_async_recorded_qualification_and_raw_traces() -> None:
+    import gzip
+
+    report = _load_tool_module("hzloom_async_evidence", "adoption_gate_report.py")
+    root = REPO_ROOT / "docs/research/measurements/async-png"
+    data = json.loads((root / "results.json").read_text())
+    decision = report.evaluate_benchmark_data(data)
+    assert decision.to_dict() == data["decision"]
+    assert decision.verdict == "retain_baseline"
+    assert decision.failed_gates == [
+        "baseline_spread_exceeds_limit",
+        "candidate_spread_exceeds_limit",
+    ]
+    step = data["step_b_full_standard_export"]
+    assert len(step["pixel_parity"]) == 18
+    for record in [*step["warmups"].values(), *step["runs"]]:
+        trace = json.loads(gzip.decompress((root / record["trace"]).read_bytes()))
+        assert [row[0] for row in trace["frames_ns"]] == list(range(1, 1199))
+        assert all(row[1:] == sorted(row[1:]) for row in trace["frames_ns"])
+        assert trace["gpu_sec_pct"]
+        assert record["resources"]["peak_rss_bytes"] > 0
+        if record["execution_mode"] == "async_png":
+            assert record["resources"]["peak_staging_bytes"] > 0
+            assert any(
+                a[5] > b[1]
+                for a, b in zip(trace["frames_ns"], trace["frames_ns"][1:], strict=False)
+            )
+
+
+def test_monitor_counts_partial_png_separately_from_raw_staging(tmp_path: Path) -> None:
+    monitor = _load_tool_module("hzloom_test_resources", "resources.py")
+    (tmp_path / "frame_00001.part.png").write_bytes(b"abc")
+    (tmp_path / "frame_00001.part.tga").write_bytes(b"012345")
+    (tmp_path / "frame_00002.png").write_bytes(b"done")
+    assert monitor.staging_bytes(tmp_path) == (6, 9)
+    stats = monitor.gpu_statistics([[0, 0], [0.2, 3], [0.4, 5], [0.6, 80]])
+    assert stats["gpu_max_idle_gap_seconds"] == 0.4
