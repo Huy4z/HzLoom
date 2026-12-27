@@ -421,3 +421,32 @@ def test_adoption_gate_adopts_each_lossless_candidate_with_valid_evidence(
     decision = gate.evaluate_adoption_gate(base, cand, evidence=evidence)
     assert decision.passed is True
     assert decision.verdict == "adopt"
+
+
+def test_async_requires_exact_pixels_and_synchronized_media() -> None:
+    gate = _load_tool_module("hzloom_test_async_gate", "adoption_gate.py")
+    report = _load_tool_module("hzloom_test_async_report", "adoption_gate_report.py")
+    base, cand, _ = _passing_pair(gate, 15)
+    lifecycle = _valid_lifecycle(15)
+    lifecycle.update(execution_mode="async_png", rollback_execution_mode="single_frame_write_still")
+    media = {"media": {"av_sync_delta_sec": 0.12}}
+    for stage in ("resume_stage", "encode_only_stage"):
+        lifecycle[stage]["media_check"].update(media)
+    runs = []
+    for i, (a, b) in enumerate(zip(base, cand, strict=True)):
+        b = replace(b, condition="async_png")
+        for run in (b, a) if i % 2 else (a, b):
+            runs.append({"metrics": run.to_dict(), "media_check": copy.deepcopy(media)})
+    step: dict[str, Any] = {
+        "candidate_execution_mode": "async_png",
+        "candidate_png_compression": 15,
+        "warmup_runs_by_condition": {"png15": 1, "async_png": 1},
+        "runs": runs,
+        "pixel_parity": _exact_parity(),
+    }
+    data = {"step_b_full_standard_export": step, "step_c_lifecycle_verification": lifecycle}
+    assert report.evaluate_benchmark_data(data).passed
+    runs[1]["media_check"]["media"]["av_sync_delta_sec"] = 0.121
+    assert "av_sync_failed" in report.evaluate_benchmark_data(data).failed_gates
+    step["pixel_parity"][0].update(exact_match=False, max_channel_diff_255=1)
+    assert "pixel_parity_failed" in report.evaluate_benchmark_data(data).failed_gates

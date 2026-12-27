@@ -18,6 +18,7 @@ from hzloom.project_models import CreateProjectRequest
 from hzloom.project_service import ProjectService, UploadedPayload
 from hzloom.project_store import FilesystemProjectStore
 from hzloom.render_service import FullRenderRequest, RenderJobResponse, RenderService
+from hzloom.render_speedup_policy import LEGACY_RENDER_SPEEDUP_POLICY, RenderSpeedupPolicy
 
 
 def _synth_wav_bytes(duration_sec: float = 2.0, sr: int = 44100) -> bytes:
@@ -133,11 +134,30 @@ def _simulate_crash_with_corrupt_frame(
     return frames_dir, len(valid_before) - 1
 
 
+def _assert_quiescent(store1: FilesystemProjectStore, pid: str, stopped: dict[str, object]) -> None:
+    folder = store1.resolve_asset_path(pid, str(stopped["frames_dir_relpath"]))
+    assert not list(folder.glob("*.part.*"))
+    committed = sorted(folder.glob("frame_*.png"))
+    assert len(committed) == stopped["completed_frames"]
+    time.sleep(0.3)
+    assert sorted(folder.glob("frame_*.png")) == committed
+
+
 @pytest.mark.gpu
-def test_real_gpu_interrupt_restart_resume_encode_only_and_download(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "policy",
+    [
+        LEGACY_RENDER_SPEEDUP_POLICY,
+        RenderSpeedupPolicy(allow_benchmark_overrides=True, benchmark_execution_mode="async_png"),
+    ],
+    ids=["legacy", "async_png"],
+)
+def test_real_gpu_interrupt_restart_resume_encode_only_and_download(
+    tmp_path: Path, policy: RenderSpeedupPolicy
+) -> None:
     root = tmp_path / "projects"
     store1 = FilesystemProjectStore(root)
-    client1 = TestClient(create_app(store=store1))
+    client1 = TestClient(create_app(store=store1, render_speedup_policy=policy))
     pid = str(
         client1.post("/api/projects", json={"name": "GPU Restart Resume"}).json()["project_id"]
     )
@@ -151,6 +171,7 @@ def test_real_gpu_interrupt_restart_resume_encode_only_and_download(tmp_path: Pa
     assert client1.post(f"/api/projects/{pid}/render", json=req).status_code == 202
     stopped = _interrupt_after_min_frames(client1, pid, min_frames=3)
     assert stopped["status"] != "failed", stopped.get("error")
+    _assert_quiescent(store1, pid, stopped)
     frames_dir, expected_valid = _simulate_crash_with_corrupt_frame(
         store1, pid, str(stopped["frames_dir_relpath"])
     )

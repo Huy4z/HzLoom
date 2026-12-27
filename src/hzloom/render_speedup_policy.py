@@ -61,19 +61,16 @@ _FOUR_K_PRESETS = frozenset({"4k60", "4k30"})
 _KNOWN_EXECUTION_MODES = frozenset({"single_frame_write_still", "batch_animation", "async_png"})
 
 
-def _validate_execution_mode(
-    value: object, *, label: str = "execution_mode", reject_batch: bool = True
-) -> RenderExecutionMode:
+def _validate_execution_mode(value: object, *, label: str = "execution_mode") -> None:
     if not isinstance(value, str) or value not in _KNOWN_EXECUTION_MODES:
         raise ValueError(
             f"{label} has unknown value {value!r}; expected one of {sorted(_KNOWN_EXECUTION_MODES)}"
         )
-    if reject_batch and value == "batch_animation":
+    if value == "batch_animation":
         raise ValueError(
             f"{label}={value!r} is rejected: batch animation is NO-GO per Issue #49 and "
             f"must retain legacy execution_mode={LEGACY_EXECUTION_MODE!r}"
         )
-    return value  # type: ignore[return-value]
 
 
 @dataclass(frozen=True)
@@ -267,8 +264,11 @@ class RenderSpeedupPolicy:
     def _resolve_explicit(
         self, path_id: RenderSpeedupPathId, rule: RenderSpeedupPathRule, level: int
     ) -> ResolvedRenderSpeedup:
-        if level != LEGACY_PNG_COMPRESSION and (
-            rule.status != "verified_enabled" and not self.allow_benchmark_overrides
+        compression_verified = (
+            rule.status == "verified_enabled" and rule.execution_mode == LEGACY_EXECUTION_MODE
+        )
+        if level != LEGACY_PNG_COMPRESSION and not (
+            compression_verified or self.allow_benchmark_overrides
         ):
             return ResolvedRenderSpeedup(
                 path_id=path_id,

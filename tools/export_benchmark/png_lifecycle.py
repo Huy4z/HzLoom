@@ -26,7 +26,19 @@ from hzloom.render_models import FullRenderRequest  # noqa: E402
 from hzloom.render_service import RenderService  # noqa: E402
 from hzloom.render_speedup_policy import RenderSpeedupPolicy  # noqa: E402
 
-BENCHMARK_SPEEDUP_POLICY = RenderSpeedupPolicy(allow_benchmark_overrides=True)
+
+def _policy(level: int | None) -> RenderSpeedupPolicy:
+    return RenderSpeedupPolicy(
+        allow_benchmark_overrides=True,
+        benchmark_execution_mode="async_png" if level is None else "single_frame_write_still",
+    )
+
+
+def _request(level: int | None, *, resume: bool) -> FullRenderRequest:
+    # Omitting compression selects the policy. An explicit 15 rolls back to legacy.
+    if level is None:
+        return FullRenderRequest(preset="1080p60", resume=resume)
+    return FullRenderRequest(preset="1080p60", resume=resume, png_compression=level)
 
 
 class _FailOnceOutputVerifier:
@@ -114,7 +126,7 @@ def validate_resume_skipped_frames(
 def _run_v1_protection_step(
     out_dir: Path,
     *,
-    png_compression: int,
+    png_compression: int | None,
     duration_sec: float,
     cancel_at_frames: int,
     source: Path,
@@ -125,13 +137,13 @@ def _run_v1_protection_step(
     service = RenderService(
         store=FilesystemProjectStore(fixture_dir / "projects"),
         output_verifier=verifier,
-        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+        speedup_policy=_policy(png_compression),
     )
     output_mp4 = fixture_dir / "projects" / project_id / "output" / "final_1080p60.mp4"
     v1_sha = _render_baseline_v1(service, project_id, output_mp4)
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression),
+        _request(png_compression, resume=False),
     )
     cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
     if cancelled.status != "cancelled":
@@ -142,7 +154,7 @@ def _run_v1_protection_step(
     verifier.fail_next = True
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression),
+        _request(png_compression, resume=False),
     )
     failed = _wait_terminal(service, project_id)
     if failed.status != "failed":
@@ -164,22 +176,22 @@ def _run_partial_cancel_and_resume(
     output_mp4: Path,
     wav: Path,
     *,
-    start_compression: int,
-    resume_compression: int,
+    start_compression: int | None,
+    resume_compression: int | None,
     cancel_at_frames: int,
     actual_dur: float,
     positions: list[float],
 ) -> tuple[RenderState, RenderState, dict[str, Any]]:
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", resume=False, png_compression=start_compression),
+        _request(start_compression, resume=False),
     )
     cancelled = _wait_and_cancel(service, project_id, cancel_at_frames=cancel_at_frames)
     if cancelled.status != "cancelled":
         raise RuntimeError(f"Expected cancelled status, got {cancelled.status}")
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", resume=True, png_compression=resume_compression),
+        _request(resume_compression, resume=True),
     )
     resumed = _wait_terminal(service, project_id)
     if resumed.status != "completed":
@@ -208,14 +220,18 @@ def _run_encode_only_step(
     output_mp4: Path,
     wav: Path,
     *,
-    png_compression: int,
+    png_compression: int | None,
     actual_dur: float,
     positions: list[float],
 ) -> tuple[RenderState, float, dict[str, Any]]:
     enc_start = time.perf_counter()
     service.start_render(
         project_id,
-        FullRenderRequest(preset="1080p60", encode_only=True, png_compression=png_compression),
+        FullRenderRequest(
+            preset="1080p60",
+            encode_only=True,
+            png_compression=15 if png_compression is None else png_compression,
+        ),
     )
     encoded = _wait_terminal(service, project_id)
     enc_elapsed = round(time.perf_counter() - enc_start, 4)
@@ -235,7 +251,7 @@ def _run_encode_only_step(
 
 def _format_lifecycle_summary(
     *,
-    png_compression: int,
+    png_compression: int | None,
     actual_dur: float,
     v1_preserved: bool,
     v1_failure_preserved: bool,
@@ -248,7 +264,9 @@ def _format_lifecycle_summary(
     rb_completed: RenderState,
 ) -> dict[str, Any]:
     return {
-        "png_compression": png_compression,
+        "png_compression": cancelled.png_compression,
+        "execution_mode": _policy(png_compression).benchmark_execution_mode,
+        "rollback_execution_mode": "single_frame_write_still",
         "duration_sec": round(actual_dur, 4),
         "total_frames": resumed.total_frames,
         "previous_mp4_preserved_on_cancel": v1_preserved,
@@ -291,7 +309,7 @@ def _render_baseline_v1(service: RenderService, project_id: str, output_mp4: Pat
 def _run_rollback_fixture(
     out_dir: Path,
     *,
-    png_compression: int,
+    png_compression: int | None,
     duration_sec: float,
     cancel_at_frames: int,
     source: Path,
@@ -302,7 +320,7 @@ def _run_rollback_fixture(
     actual_dur = _wav_duration(p2_wav)
     p2_svc = RenderService(
         store=FilesystemProjectStore(p2_dir / "projects"),
-        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+        speedup_policy=_policy(png_compression),
     )
     p2_mp4 = p2_dir / "projects" / p2_id / "output" / "final_1080p60.mp4"
     _, rb_completed, _ = _run_partial_cancel_and_resume(
@@ -322,7 +340,7 @@ def _run_rollback_fixture(
 def _run_partial_and_encode_fixture(
     out_dir: Path,
     *,
-    png_compression: int,
+    png_compression: int | None,
     duration_sec: float,
     cancel_at_frames: int,
     source: Path,
@@ -334,7 +352,7 @@ def _run_partial_and_encode_fixture(
     positions = _verify_positions(actual_dur)
     p1_svc = RenderService(
         store=FilesystemProjectStore(p1_dir / "projects"),
-        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+        speedup_policy=_policy(png_compression),
     )
     p1_mp4 = p1_dir / "projects" / p1_id / "output" / "final_1080p60.mp4"
     cancelled, resumed, resumed_media = _run_partial_cancel_and_resume(
@@ -363,7 +381,7 @@ def _run_partial_and_encode_fixture(
 def run_lifecycle_verification(
     out_dir: Path,
     *,
-    png_compression: int,
+    png_compression: int | None,
     duration_sec: float = 4.0,
     cancel_at_frames: int = 40,
     source: Path = SOURCE,

@@ -525,3 +525,16 @@ def test_async_benchmark_only_and_explicit_rollback() -> None:
         )
         assert rollback.execution_mode == LEGACY_EXECUTION_MODE
         assert not rollback.speedup_enabled
+
+
+def test_async_qualification_does_not_unlock_rejected_compression_levels() -> None:
+    resolved = _async_verified_1080p60_policy().resolve(
+        preset="1080p60",
+        width=1920,
+        height=1080,
+        fps=60,
+        scene_source="workbench",
+        explicit_png_compression=5,
+    )
+    assert (resolved.source, resolved.png_compression) == ("policy_blocked", 15)
+    assert resolved.execution_mode == LEGACY_EXECUTION_MODE

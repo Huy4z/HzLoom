@@ -15,6 +15,7 @@ if _BENCH_DIR not in sys.path:
 from adoption_gate import (  # noqa: E402
     AdoptionDecision,
     AdoptionEvidence,
+    AdoptionGateThresholds,
     ExportRunMetrics,
     VisualChangeMode,
     evaluate_adoption_gate,
@@ -45,6 +46,44 @@ def _warmup_counts_from_step(step: Mapping[str, Any]) -> dict[str, int]:
     return {str(condition): 1} if isinstance(condition, str) else {}
 
 
+def _async_protocol(
+    runs: list[Mapping[str, Any]],
+    metrics: list[ExportRunMetrics],
+    lifecycle: Any,
+) -> tuple[str, ...]:
+    failures = []
+    expected = []
+    for pair in range(1, len(runs) // 2 + 1):
+        modes = ["png15", "async_png"]
+        if pair % 2 == 0:
+            modes.reverse()
+        expected.extend((pair, mode) for mode in modes)
+    if [(m.pair_index, m.condition) for m in metrics] != expected:
+        failures.append("invalid_pair_order")
+    if any(m.png_compression != 15 or m.peak_frames_and_temp_bytes <= 0 for m in metrics):
+        failures.append("invalid_async_metrics")
+    checks = [run.get("media_check") for run in runs]
+    if isinstance(lifecycle, Mapping):
+        if (
+            lifecycle.get("execution_mode") != "async_png"
+            or lifecycle.get("rollback_execution_mode") != "single_frame_write_still"
+        ):
+            failures.append("lifecycle_mode_mismatch")
+        for key in ("resume_stage", "encode_only_stage"):
+            stage = lifecycle.get(key)
+            checks.append(stage.get("media_check") if isinstance(stage, Mapping) else None)
+    for check in checks:
+        media = check.get("media") if isinstance(check, Mapping) else None
+        delta = media.get("av_sync_delta_sec") if isinstance(media, Mapping) else None
+        if (
+            not isinstance(delta, (float, int))
+            or not 0 <= delta <= AdoptionGateThresholds().max_av_sync_delta_sec
+        ):
+            failures.append("av_sync_failed")
+            break
+    return tuple(failures)
+
+
 def evaluate_benchmark_data(data: Mapping[str, Any]) -> AdoptionDecision:
     """Evaluate the committed benchmark JSON structure against the adoption gate."""
     step = data.get("step_b_full_standard_export")
@@ -56,16 +95,21 @@ def evaluate_benchmark_data(data: Mapping[str, Any]) -> AdoptionDecision:
     candidate = int(step.get("candidate_png_compression", 5))
     metrics = [_metric_from_mapping(item) for item in runs if isinstance(item, Mapping)]
     base = [item for item in metrics if item.condition == "png15"]
-    cand = [item for item in metrics if item.condition == f"png{candidate}"]
+    async_output = step.get("candidate_execution_mode") == "async_png"
+    condition = "async_png" if async_output else f"png{candidate}"
+    cand = [item for item in metrics if item.condition == condition]
     if not base or not cand:
         raise ValueError("step_b runs must include png15 baseline and candidate condition")
     raw_parity = step.get("pixel_parity")
     lifecycle = data.get("step_c_lifecycle_verification")
-    mode: VisualChangeMode = "lossless_png" if candidate != 15 else "render_mode_change"
+    mode: VisualChangeMode = (
+        "lossless_png" if async_output or candidate != 15 else "render_mode_change"
+    )
     evidence = AdoptionEvidence(
         warmup_runs_by_condition=_warmup_counts_from_step(step),
         pixel_parity=raw_parity if isinstance(raw_parity, list) else None,
         visual_mode=mode,
+        protocol_failures=_async_protocol(runs, metrics, lifecycle) if async_output else (),
         lifecycle=lifecycle if isinstance(lifecycle, Mapping) else None,
     )
     return evaluate_adoption_gate(base, cand, evidence=evidence)
