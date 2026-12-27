@@ -55,13 +55,11 @@ from hzloom.render_recovery import (
     enrich_idle_render_state,
     reconcile_render_startup,
 )
-from hzloom.render_resume import (
-    ResolvedFramePlan,
-    resolve_request_frame_plan,
-)
+from hzloom.render_resume import ResolvedFramePlan, resolve_request_frame_plan
 from hzloom.render_speedup_policy import (
     DEFAULT_RENDER_SPEEDUP_POLICY,
     RenderSpeedupPolicy,
+    ResolvedRenderSpeedup,
 )
 from hzloom.render_state_store import (
     enrich_render_state_with_queue,
@@ -395,7 +393,7 @@ class RenderService:
         inputs: ResolvedProjectInputs,
         duration_sec: float,
         binding: ResolvedSceneBinding,
-    ) -> tuple[ResolvedFramePlan, int]:
+    ) -> tuple[ResolvedFramePlan, ResolvedRenderSpeedup]:
         preset_w, preset_h, preset_fps, _ = RENDER_PRESETS[request.preset]
         width = request.width or preset_w
         height = request.height or preset_h
@@ -432,7 +430,7 @@ class RenderService:
             now_fn=self._now_fn,
             legacy_fingerprint=legacy_fingerprint,
         )
-        return plan, speedup.png_compression
+        return plan, speedup
 
     def _pin_render_inputs(
         self,
@@ -461,7 +459,7 @@ class RenderService:
         occupancy: OccupancyHandle,
         stop_event: threading.Event,
     ) -> RenderJobPlan:
-        resolved, effective_compression = self._resolve_frame_plan(
+        resolved, speedup = self._resolve_frame_plan(
             project_id, job_id, request, inputs, duration_sec, binding
         )
         effective_source: SceneSource = (
@@ -477,7 +475,7 @@ class RenderService:
             resolved=resolved,
             project=inputs.project,
             scene_source=effective_source,
-            png_compression=effective_compression,
+            png_compression=speedup.png_compression,
         )
         return RenderJobPlan(
             project_id=project_id,
@@ -500,7 +498,8 @@ class RenderService:
             custom_scene_blend=binding.custom_scene_blend,
             lease=inputs.lease,
             occupancy=occupancy,
-            png_compression=effective_compression,
+            png_compression=speedup.png_compression,
+            execution_mode=speedup.execution_mode,
             scene_source=binding.scene_source,
             bound_assets_dir=binding.bound_assets_dir,
             pinned_input_hashes=self._pin_render_inputs(binding, inputs, resolved.audio_path),

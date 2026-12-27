@@ -361,7 +361,9 @@ def audit_frame_sequence(
         else:
             invalid_indices.append(idx)
     partial_files = sum(
-        1 for entry in frames_dir.iterdir() if entry.is_file() and entry.name.endswith(".part.png")
+        1
+        for entry in frames_dir.iterdir()
+        if entry.is_file() and entry.name.endswith((".part.png", ".part.tga"))
     )
     return FrameAuditResult(
         total_frames=total_frames,

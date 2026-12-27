@@ -426,6 +426,7 @@ def render_frame_sequence(
     blender_path: str | None = None,
     templates_root: str | Path | None = None,
     resume: bool = False,
+    execution_mode: str = "single_frame_write_still",
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
     stall_timeout_sec: float | None = DEFAULT_STALL_TIMEOUT_SEC,
@@ -449,6 +450,8 @@ def render_frame_sequence(
     )
     job_payload["output_dir"] = str(frames_dir.resolve())
     job_payload["resume"] = resume
+    if execution_mode != "single_frame_write_still":
+        job_payload["execution_mode"] = execution_mode
     gpu_result = _run_blender_job(
         pack=pack,
         job_payload=job_payload,

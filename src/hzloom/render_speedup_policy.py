@@ -11,6 +11,12 @@ across every path (`workbench_1080p60`, `workbench_4k`, `custom_scene`, `workben
 Any future change to a path default—including 4K or custom scenes—requires its own
 warmup + 3-run paired benchmark evidence passing every #32 adoption gate.
 
+Issue #20 adds the opt-in `async_png` execution mode. It may only be enabled through a
+verified per-path rule whose evidence is bound to `async_png` and records non-overlapping
+timings, cancellation, previous-MP4 preservation, and explicit rollback checks, or through
+an isolated `allow_benchmark_overrides=True` policy with `benchmark_execution_mode`.
+Unknown modes and enabling the rejected `batch_animation` mode are always rejected.
+
 Public HTTP render requests without a verified rule always run with the legacy default; an
 explicit non-default `png_compression` on an `unverified` or `rejected_no_go` path is
 downgraded fail-closed (never reported as `speedup_enabled=True`). Only a policy explicitly
@@ -35,7 +41,7 @@ RenderSpeedupPathId = Literal[
     "custom_scene",
     "workbench_other",
 ]
-RenderExecutionMode = Literal["single_frame_write_still", "batch_animation"]
+RenderExecutionMode = Literal["single_frame_write_still", "batch_animation", "async_png"]
 PathPolicyStatus = Literal["verified_enabled", "rejected_no_go", "unverified"]
 ResolutionSource = Literal[
     "explicit_request", "verified_policy", "legacy_default", "policy_blocked"
@@ -52,6 +58,22 @@ MIN_MEDIAN_REDUCTION_PCT = 10.0
 MAX_PEAK_DISK_RATIO = 1.5
 
 _FOUR_K_PRESETS = frozenset({"4k60", "4k30"})
+_KNOWN_EXECUTION_MODES = frozenset({"single_frame_write_still", "batch_animation", "async_png"})
+
+
+def _validate_execution_mode(
+    value: object, *, label: str = "execution_mode", reject_batch: bool = True
+) -> RenderExecutionMode:
+    if not isinstance(value, str) or value not in _KNOWN_EXECUTION_MODES:
+        raise ValueError(
+            f"{label} has unknown value {value!r}; expected one of {sorted(_KNOWN_EXECUTION_MODES)}"
+        )
+    if reject_batch and value == "batch_animation":
+        raise ValueError(
+            f"{label}={value!r} is rejected: batch animation is NO-GO per Issue #49 and "
+            f"must retain legacy execution_mode={LEGACY_EXECUTION_MODE!r}"
+        )
+    return value  # type: ignore[return-value]
 
 
 @dataclass(frozen=True)
@@ -69,11 +91,16 @@ class PathQualificationEvidence:
     visual_parity_passed: bool
     av_sync_passed: bool
     resume_and_encode_only_passed: bool
+    execution_mode: RenderExecutionMode = LEGACY_EXECUTION_MODE
+    non_overlap_passed: bool | None = None
+    cancel_passed: bool | None = None
+    previous_mp4_preserved_passed: bool | None = None
+    rollback_passed: bool | None = None
 
 
 def validate_qualification_evidence(evidence: PathQualificationEvidence) -> tuple[str, ...]:
     """Return failed #32 / Spec #34 adoption gate codes (empty tuple means qualified)."""
-    checks: tuple[tuple[bool, str], ...] = (
+    checks: list[tuple[bool, str]] = [
         (bool(evidence.report_path.strip()), "missing_report_path"),
         (evidence.warmup_runs >= MIN_WARMUP_RUNS, "insufficient_warmup_runs"),
         (evidence.paired_full_runs >= MIN_FORMAL_PAIRED_RUNS, "insufficient_paired_runs"),
@@ -87,7 +114,16 @@ def validate_qualification_evidence(evidence: PathQualificationEvidence) -> tupl
         (evidence.visual_parity_passed, "visual_parity_failed"),
         (evidence.av_sync_passed, "av_sync_failed"),
         (evidence.resume_and_encode_only_passed, "resume_or_encode_only_failed"),
-    )
+    ]
+    if evidence.execution_mode == "async_png":
+        checks.extend(
+            [
+                (evidence.non_overlap_passed is True, "non_overlap_failed"),
+                (evidence.cancel_passed is True, "cancel_failed"),
+                (evidence.previous_mp4_preserved_passed is True, "previous_mp4_not_preserved"),
+                (evidence.rollback_passed is True, "rollback_failed"),
+            ]
+        )
     return tuple(code for ok, code in checks if not ok)
 
 
@@ -110,11 +146,14 @@ class RenderSpeedupPathRule:
     qualification: PathQualificationEvidence | None = None
 
     def __post_init__(self) -> None:
+        _validate_execution_mode(self.execution_mode)
         _validate_png_compression(self.png_compression)
         is_non_legacy = (
             self.png_compression != LEGACY_PNG_COMPRESSION
             or self.execution_mode != LEGACY_EXECUTION_MODE
         )
+        if self.execution_mode == "async_png" and self.png_compression != LEGACY_PNG_COMPRESSION:
+            raise ValueError("async_png requires png_compression=15")
         if self.status == "verified_enabled":
             if self.qualification is None:
                 raise ValueError(
@@ -124,6 +163,12 @@ class RenderSpeedupPathRule:
                 raise ValueError(
                     f"Qualification path_id {self.qualification.path_id!r} "
                     f"does not match rule path_id {self.path_id!r}"
+                )
+            if self.qualification.execution_mode != self.execution_mode:
+                raise ValueError(
+                    f"Qualification execution_mode {self.qualification.execution_mode!r} "
+                    f"does not match rule execution_mode {self.execution_mode!r} for path "
+                    f"{self.path_id!r}"
                 )
             failures = validate_qualification_evidence(self.qualification)
             if failures:
@@ -190,8 +235,18 @@ class RenderSpeedupPolicy:
 
     rules: Mapping[RenderSpeedupPathId, RenderSpeedupPathRule] = field(default_factory=dict)
     allow_benchmark_overrides: bool = False
+    benchmark_execution_mode: RenderExecutionMode = LEGACY_EXECUTION_MODE
 
     def __post_init__(self) -> None:
+        _validate_execution_mode(self.benchmark_execution_mode, label="benchmark_execution_mode")
+        if (
+            self.benchmark_execution_mode != LEGACY_EXECUTION_MODE
+            and not self.allow_benchmark_overrides
+        ):
+            raise ValueError(
+                "benchmark_execution_mode != "
+                f"{LEGACY_EXECUTION_MODE!r} requires allow_benchmark_overrides=True"
+            )
         for key, rule in self.rules.items():
             if key != rule.path_id:
                 raise ValueError(
@@ -263,12 +318,18 @@ class RenderSpeedupPolicy:
         if explicit_png_compression is not None:
             level = _validate_png_compression(explicit_png_compression)
             return self._resolve_explicit(path_id, rule, level)
+        if self.benchmark_execution_mode == "async_png":
+            return ResolvedRenderSpeedup(
+                path_id=path_id,
+                png_compression=LEGACY_PNG_COMPRESSION,
+                execution_mode="async_png",
+                speedup_enabled=True,
+                source="explicit_request",
+                policy_status=rule.status,
+                rationale="基准测试显式覆盖 async_png",
+                report_path=rule.report_path,
+            )
         if rule.status == "verified_enabled":
-            if rule.path_id != path_id:
-                raise ValueError(
-                    f"Resolved rule path_id {rule.path_id!r} does not match classified "
-                    f"path {path_id!r}"
-                )
             return ResolvedRenderSpeedup(
                 path_id=path_id,
                 png_compression=rule.png_compression,

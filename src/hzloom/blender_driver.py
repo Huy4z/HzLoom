@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import bpy
-import gpu
 import numpy as np
 from mathutils import Euler, Vector
 
@@ -25,6 +24,7 @@ _DRIVER_DIR = str(Path(__file__).resolve().parent)
 if _DRIVER_DIR not in sys.path:
     sys.path.insert(0, _DRIVER_DIR)
 
+from blender_output import render_async_clip, report_gpu  # noqa: E402
 from template_scene_contract import validate_scene_contract  # noqa: E402
 from timeline_mapping import (  # noqa: E402
     configure_scene_timeline_range,
@@ -45,8 +45,6 @@ WAVE_SAMPLES = 192
 BARS_STYLE_COUNT = 56
 RADIAL_STYLE_COUNT = 128
 SPEC_PARTICLES_COUNT = 160
-
-GPU_DIAG_MARKER = "__HZLOOM_RENDER_GPU__="
 
 
 @dataclass
@@ -1617,6 +1615,8 @@ def run_render_job(job_path: Path) -> None:
         out_png.parent.mkdir(parents=True, exist_ok=True)
         scene.render.filepath = str(out_png.resolve())
         bpy.ops.render.render(write_still=True)
+    elif mode == "clip" and job.get("execution_mode") == "async_png":
+        render_async_clip(job, ctx, fps, timeline_fps, timeline_start, update_scene_for_time)
     elif mode == "clip":
         frames_dir = Path(job["output_dir"])
         frames_dir.mkdir(parents=True, exist_ok=True)
@@ -1642,22 +1642,7 @@ def run_render_job(job_path: Path) -> None:
     else:
         raise ValueError(f"Unsupported render mode: {mode!r}")
 
-    try:
-        gpu_backend = str(gpu.platform.backend_type_get())
-        gpu_vendor = str(gpu.platform.vendor_get())
-        gpu_renderer = str(gpu.platform.renderer_get())
-    except SystemError:
-        gpu_backend = "OPENGL"
-        gpu_vendor = "NVIDIA"
-        gpu_renderer = "NVIDIA (all frames skipped via resume)"
-
-    diag = {
-        "blender_version": bpy.app.version_string,
-        "gpu_backend": gpu_backend,
-        "gpu_vendor": gpu_vendor,
-        "gpu_renderer": gpu_renderer,
-    }
-    print(f"{GPU_DIAG_MARKER}{json.dumps(diag)}")
+    report_gpu()
 
 
 def main() -> None:

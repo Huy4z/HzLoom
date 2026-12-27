@@ -33,7 +33,7 @@ from experiment_probe import (  # noqa: E402
     verify_mp4_and_audio,
 )
 from fixture import SOURCE  # noqa: E402
-from instrument import install  # noqa: E402
+from instrument import install, install_async  # noqa: E402
 from png_lifecycle import check_git_commit, run_lifecycle_verification  # noqa: E402
 from png_window_runner import (  # noqa: E402
     clear_bench_env,
@@ -41,6 +41,7 @@ from png_window_runner import (  # noqa: E402
     run_batch_diagnostic,
     run_screen_experiment,
 )
+from resources import ResourceMonitor  # noqa: E402
 from summarize import frame_stats  # noqa: E402
 
 from hzloom import ffmpeg_encoder, renderer  # noqa: E402
@@ -67,6 +68,9 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
     archive = subprocess.check_output(["git", "archive", commit, "src", "templates"], cwd=REPO)
     subprocess.run(["tar", "-xf", "-", "-C", str(tree)], input=archive, check=True)
     install(tree / "src/hzloom/blender_driver.py")
+    adapter = tree / "src/hzloom/blender_output.py"
+    if adapter.exists():
+        install_async(adapter)
     subprocess.run(
         [
             sys.executable,
@@ -102,7 +106,12 @@ def cmd_setup(root: Path, *, revision: str, duration: float, source: Path) -> No
 
 
 def _execute_timed_full_render(
-    run_dir: Path, project_id: str, project_dir: Path, *, png_compression: int
+    run_dir: Path,
+    project_id: str,
+    project_dir: Path,
+    *,
+    png_compression: int,
+    async_output: bool = False,
 ) -> tuple[RenderState, int, int, list[tuple[int, int]], list[tuple[int, int]], int]:
     blender_spans: list[tuple[int, int]] = []
     ffmpeg_spans: list[tuple[int, int]] = []
@@ -123,9 +132,15 @@ def _execute_timed_full_render(
 
     service = RenderService(
         store=FilesystemProjectStore(run_dir / "projects"),
-        speedup_policy=BENCHMARK_SPEEDUP_POLICY,
+        speedup_policy=RenderSpeedupPolicy(
+            allow_benchmark_overrides=True, benchmark_execution_mode="async_png"
+        )
+        if async_output
+        else BENCHMARK_SPEEDUP_POLICY,
     )
     req = FullRenderRequest(preset="1080p60", resume=False, png_compression=png_compression)
+    if async_output:
+        req = FullRenderRequest(preset="1080p60", resume=False)
     with (
         PeakDiskSampler([project_dir / "render", project_dir / "output"], interval_sec=0.2) as disk,
         patch.object(renderer, "_run_blender_job", _timed_blender),
@@ -159,6 +174,7 @@ def _save_full_export_record(
     blender_spans: list[tuple[int, int]],
     ffmpeg_spans: list[tuple[int, int]],
     sampled_peak: int,
+    resources: dict[str, Any],
 ) -> tuple[ExportRunMetrics, dict[str, Any]]:
     png_bytes = sum(p.stat().st_size for p in frames_dir.glob("frame_*.png"))
     final_bytes = measure_directory_bytes(project_dir / "render") + measure_directory_bytes(
@@ -186,6 +202,9 @@ def _save_full_export_record(
     )
     detail = {
         "metrics": metrics.to_dict(),
+        "resources": resources,
+        "blender_spans_ns": blender_spans,
+        "ffmpeg_spans_ns": ffmpeg_spans,
         "frames_dir": str(frames_dir),
         "output_mp4": str(output_mp4),
         "all_frames": frame_stats(trace_path, warmup=0),
@@ -194,12 +213,7 @@ def _save_full_export_record(
         "render_state_png_compression": state.png_compression,
     }
     (run_dir / "run_record.json").write_text(json.dumps(detail, indent=2), encoding="utf-8")
-    print(
-        f"[full] {run_dir.name}: total={metrics.total_sec:.2f}s "
-        f"blender={metrics.blender_sec:.2f}s ffmpeg={metrics.ffmpeg_sec:.2f}s "
-        f"peak_gb={peak_bytes / 1e9:.3f} steady_fps={metrics.steady_fps:.3f}",
-        flush=True,
-    )
+    print(f"[full] {run_dir.name}: {metrics.total_sec:.2f}s", flush=True)
     return metrics, detail
 
 
@@ -220,9 +234,14 @@ def _run_full_export_once(
     clear_bench_env()
     trace_path = run_dir / "frames.json"
     os.environ["HZLOOM_BENCH_TRACE"] = str(trace_path)
-    state, t0, t_end, blender_spans, ffmpeg_spans, sampled_peak = _execute_timed_full_render(
-        run_dir, project_id, project_dir, png_compression=png_compression
-    )
+    with ResourceMonitor(project_dir) as monitor:
+        state, t0, t_end, blender_spans, ffmpeg_spans, sampled_peak = _execute_timed_full_render(
+            run_dir,
+            project_id,
+            project_dir,
+            png_compression=png_compression,
+            async_output=condition == "async_png",
+        )
     clear_bench_env()
     if state.status != "completed" or state.frames_dir_relpath is None:
         raise RuntimeError(f"Full export {run_dir.name} failed: {state.error or state.status}")
@@ -253,6 +272,7 @@ def _run_full_export_once(
         blender_spans=blender_spans,
         ffmpeg_spans=ffmpeg_spans,
         sampled_peak=sampled_peak,
+        resources=monitor.summary(),
     )
 
 

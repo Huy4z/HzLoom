@@ -58,7 +58,7 @@ def cleanup_partial_frames(frames_dir: Path) -> list[str]:
     for entry in frames_dir.iterdir():
         if not entry.is_file():
             continue
-        if entry.name.endswith(".part.png") or entry.name.startswith(".tmp_"):
+        if entry.name.endswith((".part.png", ".part.tga")) or entry.name.startswith(".tmp_"):
             try:
                 entry.unlink(missing_ok=True)
                 removed.append(entry.name)
