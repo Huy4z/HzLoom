@@ -1,5 +1,13 @@
 # HzLoom
 
+## Development
+
+Start each independent change on a dedicated branch from freshly fetched `origin/main`. Commit there and open a separate PR into `main`.
+
+For setup, checks, subagent delegation and PR delivery, see [the development guide](docs/agents/development.md). Check GitHub CI on the latest PR head before reporting completion.
+
+For rendering, template or dependency changes, read [the GPU verification requirements](docs/development/legacy-baseline.md#合并与发布检查) before planning tests.
+
 ## Agent skills
 
 ### Issue tracker
